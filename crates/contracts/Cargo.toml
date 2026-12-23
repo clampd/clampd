@@ -1,0 +1,25 @@
+[package]
+name = "clampd-contracts"
+description = "Clampd wire contracts: shared types, call binding hashes and test vectors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.23.1"
+hex = "0.4.3"
+schemars = "1.2.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+jsonschema = "0.67.0"
+

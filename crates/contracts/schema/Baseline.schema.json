@@ -1,0 +1,266 @@
+{
+  "$defs": {
+    "AgentId": {
+      "description": "UUIDv7 with the `agt_` prefix.",
+      "pattern": "^agt_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "AgentKey": {
+      "description": "Identifies whose behaviour a baseline describes: one agent on one surface,\nso an agent used both in CI and on a laptop keeps two baselines.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Agent."
+        },
+        "surface": {
+          "$ref": "#/$defs/Surface",
+          "description": "Surface the calls came through."
+        },
+        "tenant": {
+          "$ref": "#/$defs/TenantId",
+          "description": "Tenant."
+        }
+      },
+      "required": [
+        "tenant",
+        "agent",
+        "surface"
+      ],
+      "type": "object"
+    },
+    "FreqHistogram": {
+      "description": "Counts in power-of-two buckets: bucket `i` holds values up to `2^i`\n(bucket 0 also holds 0; bucket 15 also holds everything above 32768).",
+      "properties": {
+        "buckets": {
+          "description": "Count per bucket.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 16,
+          "minItems": 16,
+          "type": "array"
+        },
+        "count": {
+          "description": "Total count.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "buckets",
+        "count"
+      ],
+      "type": "object"
+    },
+    "HookTool": {
+      "description": "Coding agent behind a hook.",
+      "oneOf": [
+        {
+          "const": "claude_code",
+          "description": "Claude Code.",
+          "type": "string"
+        },
+        {
+          "const": "cursor",
+          "description": "Cursor.",
+          "type": "string"
+        },
+        {
+          "const": "copilot",
+          "description": "GitHub Copilot.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown or missing.",
+          "type": "string"
+        }
+      ]
+    },
+    "MinuteBucket": {
+      "description": "Calls in the minute that starts at `start`.",
+      "properties": {
+        "calls": {
+          "description": "Calls seen in it, whatever their verdict.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "clean": {
+          "description": "True while every call in it may be learned; only clean minutes are\nadded to `per_minute`, so blocked bursts do not train the baseline.",
+          "type": "boolean"
+        },
+        "start": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "Start of the minute (a multiple of 60000 ms)."
+        }
+      },
+      "required": [
+        "start",
+        "calls",
+        "clean"
+      ],
+      "type": "object"
+    },
+    "Surface": {
+      "description": "Where a call was intercepted. An unknown surface decodes as\n[`Surface::Unspecified`], which the engine denies.",
+      "oneOf": [
+        {
+          "description": "A coding-agent hook.",
+          "properties": {
+            "tool": {
+              "$ref": "#/$defs/HookTool",
+              "description": "Which agent product."
+            },
+            "type": {
+              "const": "hook",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The HTTP sidecar proxy.",
+          "properties": {
+            "type": {
+              "const": "proxy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The MCP wrapper.",
+          "properties": {
+            "type": {
+              "const": "mcp",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The CI action.",
+          "properties": {
+            "type": {
+              "const": "ci",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Unknown or missing: most restrictive.",
+          "properties": {
+            "type": {
+              "const": "unspecified",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "TenantId": {
+      "description": "UUIDv7 with the `ten_` prefix.",
+      "pattern": "^ten_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "Timestamp": {
+      "description": "Unix time in milliseconds, UTC. The engine never reads the clock; callers pass it in.",
+      "format": "int64",
+      "type": "integer"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What an agent normally does, learned from calls that ran while the agent\nwas not contained (doc 01 §8.6).",
+  "properties": {
+    "actions": {
+      "additionalProperties": false,
+      "description": "Calls learned per action class (at most 256 classes).",
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "first_seen": {
+      "$ref": "#/$defs/Timestamp",
+      "description": "When the baseline was created. Set once and never changed: the old\ncode read the last update here, so no baseline ever matured."
+    },
+    "hours": {
+      "description": "Calls learned per UTC hour of event time.",
+      "items": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "maxItems": 24,
+      "minItems": 24,
+      "type": "array"
+    },
+    "key": {
+      "$ref": "#/$defs/AgentKey",
+      "description": "Whose baseline."
+    },
+    "minute": {
+      "$ref": "#/$defs/MinuteBucket",
+      "description": "The current minute."
+    },
+    "per_minute": {
+      "$ref": "#/$defs/FreqHistogram",
+      "description": "Calls per completed minute."
+    },
+    "samples": {
+      "description": "Calls learned.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "updated_at": {
+      "$ref": "#/$defs/Timestamp",
+      "description": "Last learned call."
+    },
+    "v": {
+      "description": "Wire version.",
+      "maximum": 1,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "v",
+    "key",
+    "first_seen",
+    "updated_at",
+    "samples",
+    "per_minute",
+    "minute",
+    "hours",
+    "actions"
+  ],
+  "title": "Baseline",
+  "type": "object"
+}

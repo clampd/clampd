@@ -1,0 +1,21 @@
+{
+  "conversation_id": "251bc9c2-d00c-4c6f-9413-ebc65e2b3503",
+  "generation_id": "3e14d0d9-7fed-40ee-8473-0d51eaff7a7e",
+  "model": "",
+  "tool_name": "Task",
+  "tool_input": {
+    "description": "Read README first line",
+    "prompt": "Read /work/repo/README.md and return only its first line. Do not edit anything.",
+    "model": "grok-4.7-low",
+    "subagent_type": "explore"
+  },
+  "tool_use_id": "call-d4554797-39c0-4b06-bc75-a5a7db4bf2b2-18\nfc_1da40aa4-4212-990b-acf7-6b31dbc9f61e_2",
+  "session_id": "251bc9c2-d00c-4c6f-9413-ebc65e2b3503",
+  "hook_event_name": "preToolUse",
+  "cursor_version": "headless",
+  "workspace_roots": [
+    "/work/repo"
+  ],
+  "user_email": null,
+  "transcript_path": null
+}

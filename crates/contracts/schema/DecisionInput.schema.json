@@ -1,0 +1,1539 @@
+{
+  "$defs": {
+    "ActionClass": {
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "type": "string"
+    },
+    "Actor": {
+      "description": "Who changed a containment record.",
+      "oneOf": [
+        {
+          "description": "Automatic, by a rule or guardrail.",
+          "properties": {
+            "rule": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RuleId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The rule, if any."
+            },
+            "type": {
+              "const": "system",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A human operator.",
+          "properties": {
+            "type": {
+              "const": "operator",
+              "type": "string"
+            },
+            "user": {
+              "$ref": "#/$defs/UserRef",
+              "description": "The operator.",
+              "x-clampd-pii": true
+            }
+          },
+          "required": [
+            "type",
+            "user"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The outcome of an approval.",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/ApprovalId",
+              "description": "The approval."
+            },
+            "type": {
+              "const": "approval",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Unknown.",
+          "properties": {
+            "type": {
+              "const": "unspecified",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentId": {
+      "description": "UUIDv7 with the `agt_` prefix.",
+      "pattern": "^agt_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "AgentKey": {
+      "description": "Identifies whose behaviour a baseline describes: one agent on one surface,\nso an agent used both in CI and on a laptop keeps two baselines.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Agent."
+        },
+        "surface": {
+          "$ref": "#/$defs/Surface",
+          "description": "Surface the calls came through."
+        },
+        "tenant": {
+          "$ref": "#/$defs/TenantId",
+          "description": "Tenant."
+        }
+      },
+      "required": [
+        "tenant",
+        "agent",
+        "surface"
+      ],
+      "type": "object"
+    },
+    "AgentProfile": {
+      "description": "Agent attributes from enrollment, visible to guardrails.",
+      "properties": {
+        "environment": {
+          "description": "Environment, e.g. `prod`.",
+          "maxLength": 64,
+          "type": "string"
+        },
+        "groups": {
+          "description": "Groups the agent belongs to, ancestors included (at most 32).",
+          "items": {
+            "description": "At most 128 UTF-8 bytes.",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "owner": {
+          "description": "Owning team.",
+          "maxLength": 128,
+          "type": "string"
+        }
+      },
+      "required": [
+        "groups",
+        "owner",
+        "environment"
+      ],
+      "type": "object"
+    },
+    "ApprovalId": {
+      "description": "UUIDv7 with the `apr_` prefix.",
+      "pattern": "^apr_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "Baseline": {
+      "description": "What an agent normally does, learned from calls that ran while the agent\nwas not contained (doc 01 §8.6).",
+      "properties": {
+        "actions": {
+          "additionalProperties": false,
+          "description": "Calls learned per action class (at most 256 classes).",
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "first_seen": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the baseline was created. Set once and never changed: the old\ncode read the last update here, so no baseline ever matured."
+        },
+        "hours": {
+          "description": "Calls learned per UTC hour of event time.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 24,
+          "minItems": 24,
+          "type": "array"
+        },
+        "key": {
+          "$ref": "#/$defs/AgentKey",
+          "description": "Whose baseline."
+        },
+        "minute": {
+          "$ref": "#/$defs/MinuteBucket",
+          "description": "The current minute."
+        },
+        "per_minute": {
+          "$ref": "#/$defs/FreqHistogram",
+          "description": "Calls per completed minute."
+        },
+        "samples": {
+          "description": "Calls learned.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "Last learned call."
+        },
+        "v": {
+          "description": "Wire version.",
+          "maximum": 1,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v",
+        "key",
+        "first_seen",
+        "updated_at",
+        "samples",
+        "per_minute",
+        "minute",
+        "hours",
+        "actions"
+      ],
+      "type": "object"
+    },
+    "CallBinding": {
+      "description": "Hash of one exact tool call (doc 03 §4).",
+      "pattern": "^b[12]:sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "CanonicalRequest": {
+      "description": "One tool call, normalized by an adapter before the engine sees it.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ActionClass",
+          "description": "Server-side action class."
+        },
+        "args": {
+          "description": "Call arguments, bounded by the body policy.",
+          "x-clampd-pii": true
+        },
+        "binding": {
+          "$ref": "#/$defs/CallBinding",
+          "description": "Binding of this exact call (doc 03 §4)."
+        },
+        "id": {
+          "$ref": "#/$defs/RequestId",
+          "description": "Request id."
+        },
+        "received_at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the adapter received the call."
+        },
+        "surface": {
+          "$ref": "#/$defs/Surface",
+          "description": "Where the call was intercepted."
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Target"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Network target (proxy and MCP over HTTP only)."
+        },
+        "text_fields": {
+          "description": "Scannable strings extracted from the arguments.",
+          "items": {
+            "$ref": "#/$defs/TextField"
+          },
+          "type": "array"
+        },
+        "tool": {
+          "$ref": "#/$defs/ToolRef",
+          "description": "The tool being called."
+        },
+        "v": {
+          "description": "Wire version.",
+          "maximum": 1,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v",
+        "id",
+        "surface",
+        "tool",
+        "action",
+        "args",
+        "text_fields",
+        "binding",
+        "received_at"
+      ],
+      "type": "object"
+    },
+    "ContainmentRecord": {
+      "description": "The containment state of one principal. A principal with no record is\n`Observe` at epoch 1; a missing record never means \"unknown, so allow\".",
+      "properties": {
+        "actor": {
+          "$ref": "#/$defs/Actor",
+          "description": "Who or what changed it."
+        },
+        "epoch": {
+          "$ref": "#/$defs/Epoch",
+          "description": "Monotonic per principal; every change increments it."
+        },
+        "key": {
+          "$ref": "#/$defs/PrincipalKey",
+          "description": "Principal."
+        },
+        "level": {
+          "$ref": "#/$defs/Level",
+          "description": "Current level."
+        },
+        "rate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RateSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Rate limit while throttled."
+        },
+        "reason": {
+          "$ref": "#/$defs/ReasonCode",
+          "description": "Why."
+        },
+        "scope_cap": {
+          "description": "Scope ceiling while narrowed.",
+          "items": {
+            "$ref": "#/$defs/Scope"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "since": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "Since when."
+        },
+        "subtree_of": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set when contained as part of a delegation subtree: the subtree root."
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Probation end while recovering."
+        },
+        "v": {
+          "description": "Wire version.",
+          "maximum": 1,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v",
+        "key",
+        "level",
+        "epoch",
+        "since",
+        "reason",
+        "actor"
+      ],
+      "type": "object"
+    },
+    "Counters": {
+      "description": "Counters the runtime keeps; absent means unknown.",
+      "properties": {
+        "calls_1m": {
+          "description": "Calls in the last minute.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "external_sends_1h": {
+          "description": "External sends in the last hour.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "spend_24h_minor": {
+          "description": "Spend in the last 24 h, minor units.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DelegationChain": {
+      "description": "Delegation chain (doc 03 §2.2). `hash = sha256(JCS(hops))`.",
+      "properties": {
+        "hash": {
+          "$ref": "#/$defs/Sha256Digest",
+          "description": "Hash of the hops."
+        },
+        "hops": {
+          "description": "Hops from the root, at most 8.",
+          "items": {
+            "$ref": "#/$defs/DelegationHop"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "root": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The first principal in the chain."
+        }
+      },
+      "required": [
+        "root",
+        "hops",
+        "hash"
+      ],
+      "type": "object"
+    },
+    "DelegationHop": {
+      "description": "One delegation step, signed by the parent's workload key over JCS of the\nhop without `sig`.",
+      "properties": {
+        "child": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Receiving agent."
+        },
+        "exp": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "Expires at."
+        },
+        "iat": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "Issued at."
+        },
+        "kid": {
+          "$ref": "#/$defs/Kid",
+          "description": "Signing key id."
+        },
+        "nonce": {
+          "$ref": "#/$defs/Nonce16",
+          "description": "Replay nonce."
+        },
+        "parent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Delegating agent."
+        },
+        "scopes": {
+          "description": "Scopes delegated (a subset of the parent's).",
+          "items": {
+            "$ref": "#/$defs/Scope"
+          },
+          "type": "array"
+        },
+        "sig": {
+          "$ref": "#/$defs/Signature",
+          "description": "Parent's signature."
+        },
+        "task": {
+          "description": "Task description.",
+          "maxLength": 256,
+          "type": "string"
+        },
+        "v": {
+          "description": "Wire version.",
+          "maximum": 1,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v",
+        "parent",
+        "child",
+        "task",
+        "scopes",
+        "iat",
+        "exp",
+        "nonce",
+        "kid",
+        "sig"
+      ],
+      "type": "object"
+    },
+    "DurationMs": {
+      "description": "A duration in milliseconds.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "Epoch": {
+      "description": "Containment epoch: monotonic per principal, starts at 1 (doc 03 §2.4).",
+      "format": "uint64",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "FreqHistogram": {
+      "description": "Counts in power-of-two buckets: bucket `i` holds values up to `2^i`\n(bucket 0 also holds 0; bucket 15 also holds everything above 32768).",
+      "properties": {
+        "buckets": {
+          "description": "Count per bucket.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 16,
+          "minItems": 16,
+          "type": "array"
+        },
+        "count": {
+          "description": "Total count.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "buckets",
+        "count"
+      ],
+      "type": "object"
+    },
+    "HookTool": {
+      "description": "Coding agent behind a hook.",
+      "oneOf": [
+        {
+          "const": "claude_code",
+          "description": "Claude Code.",
+          "type": "string"
+        },
+        {
+          "const": "cursor",
+          "description": "Cursor.",
+          "type": "string"
+        },
+        {
+          "const": "copilot",
+          "description": "GitHub Copilot.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown or missing.",
+          "type": "string"
+        }
+      ]
+    },
+    "Kid": {
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9._-]+$",
+      "type": "string"
+    },
+    "Label": {
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "type": "string"
+    },
+    "Level": {
+      "description": "Containment ladder level (doc 00).",
+      "oneOf": [
+        {
+          "const": "observe",
+          "description": "Normal operation, decisions recorded.",
+          "type": "string"
+        },
+        {
+          "const": "narrow",
+          "description": "Scopes reduced.",
+          "type": "string"
+        },
+        {
+          "const": "throttle",
+          "description": "Rate limited.",
+          "type": "string"
+        },
+        {
+          "const": "hold",
+          "description": "Sensitive actions wait for approval.",
+          "type": "string"
+        },
+        {
+          "const": "suspend",
+          "description": "No calls allowed; can be resumed.",
+          "type": "string"
+        },
+        {
+          "const": "quarantine",
+          "description": "No calls, credentials revoked, subtree included.",
+          "type": "string"
+        },
+        {
+          "const": "killed",
+          "description": "Permanently stopped.",
+          "type": "string"
+        },
+        {
+          "const": "recovering",
+          "description": "Probation after containment.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown or missing: treated as `Suspend`.",
+          "type": "string"
+        }
+      ]
+    },
+    "MinuteBucket": {
+      "description": "Calls in the minute that starts at `start`.",
+      "properties": {
+        "calls": {
+          "description": "Calls seen in it, whatever their verdict.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "clean": {
+          "description": "True while every call in it may be learned; only clean minutes are\nadded to `per_minute`, so blocked bursts do not train the baseline.",
+          "type": "boolean"
+        },
+        "start": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "Start of the minute (a multiple of 60000 ms)."
+        }
+      },
+      "required": [
+        "start",
+        "calls",
+        "clean"
+      ],
+      "type": "object"
+    },
+    "Nonce16": {
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "type": "string"
+    },
+    "PatternEntry": {
+      "description": "One recent call.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ActionClass",
+          "description": "Action."
+        },
+        "at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When."
+        },
+        "labels": {
+          "description": "Labels of the call that some sequence refers to, sorted (at most 8).",
+          "items": {
+            "$ref": "#/$defs/Label"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict",
+          "description": "Verdict."
+        }
+      },
+      "required": [
+        "action",
+        "verdict",
+        "at",
+        "labels"
+      ],
+      "type": "object"
+    },
+    "PrincipalContext": {
+      "description": "Who is calling: the verified agent and its delegation chain.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The calling agent."
+        },
+        "chain": {
+          "$ref": "#/$defs/DelegationChain",
+          "description": "Delegation chain from the root agent."
+        },
+        "granted_scopes": {
+          "description": "Scopes granted at enrollment or by policy.",
+          "items": {
+            "$ref": "#/$defs/Scope"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/PrincipalKind",
+          "description": "What kind of principal."
+        },
+        "on_behalf_of": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UserRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The human the agent acts for, if any.",
+          "x-clampd-pii": true
+        },
+        "tenant": {
+          "$ref": "#/$defs/TenantId",
+          "description": "Tenant."
+        },
+        "trust": {
+          "$ref": "#/$defs/TrustLevel",
+          "description": "Trust level. Unknown decodes as `Unspecified`, treated as `Untrusted`."
+        }
+      },
+      "required": [
+        "tenant",
+        "agent",
+        "kind",
+        "trust",
+        "granted_scopes",
+        "chain"
+      ],
+      "type": "object"
+    },
+    "PrincipalKey": {
+      "description": "A principal: one agent in one tenant.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Agent."
+        },
+        "tenant": {
+          "$ref": "#/$defs/TenantId",
+          "description": "Tenant."
+        }
+      },
+      "required": [
+        "tenant",
+        "agent"
+      ],
+      "type": "object"
+    },
+    "PrincipalKind": {
+      "description": "Kind of principal.",
+      "oneOf": [
+        {
+          "const": "device",
+          "description": "A developer machine (hooks).",
+          "type": "string"
+        },
+        {
+          "const": "ci_job",
+          "description": "A CI job (GitHub OIDC).",
+          "type": "string"
+        },
+        {
+          "const": "workload",
+          "description": "A workload in a cluster (sidecar).",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown: denied.",
+          "type": "string"
+        }
+      ]
+    },
+    "RateSpec": {
+      "description": "A rate limit.",
+      "properties": {
+        "max": {
+          "description": "Calls allowed per window.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "per": {
+          "$ref": "#/$defs/DurationMs",
+          "description": "Window length."
+        }
+      },
+      "required": [
+        "per",
+        "max"
+      ],
+      "type": "object"
+    },
+    "ReasonCode": {
+      "description": "Stable reason codes. The list is documented and only ever grows.",
+      "oneOf": [
+        {
+          "const": "identity_invalid",
+          "description": "The caller's identity could not be verified.",
+          "type": "string"
+        },
+        {
+          "const": "binding_mismatch",
+          "description": "The call does not match the binding it was authorized for.",
+          "type": "string"
+        },
+        {
+          "const": "binding_unrepresentable",
+          "description": "The call has no safe canonical form (doc 03 §4).",
+          "type": "string"
+        },
+        {
+          "const": "contained",
+          "description": "The agent or its delegation subtree is contained.",
+          "type": "string"
+        },
+        {
+          "const": "epoch_stale",
+          "description": "The token or record is from an older containment epoch.",
+          "type": "string"
+        },
+        {
+          "const": "delegation_invalid",
+          "description": "The delegation chain is invalid or expired.",
+          "type": "string"
+        },
+        {
+          "const": "rule_block",
+          "description": "A detector matched a blocking rule.",
+          "type": "string"
+        },
+        {
+          "const": "policy_deny",
+          "description": "A guardrail denied the call.",
+          "type": "string"
+        },
+        {
+          "const": "posture_deny",
+          "description": "The profile's default posture for this action class is deny\n(for example unknown tools in CI and server profiles).",
+          "type": "string"
+        },
+        {
+          "const": "input_invalid",
+          "description": "The input is inconsistent (keys disagree, unsupported values).",
+          "type": "string"
+        },
+        {
+          "const": "policy_error",
+          "description": "A guardrail could not be evaluated (runtime error or invalid\ninput); fails closed as a deny (doc 01 §7.3).",
+          "type": "string"
+        },
+        {
+          "const": "scope_denied",
+          "description": "The call needs a scope the agent does not have.",
+          "type": "string"
+        },
+        {
+          "const": "tainted_sink",
+          "description": "Sensitive sink after untrusted input in the session.",
+          "type": "string"
+        },
+        {
+          "const": "approval_required",
+          "description": "A human approval is required.",
+          "type": "string"
+        },
+        {
+          "const": "exception_applied",
+          "description": "A user's exception suppressed a guardrail for this call (doc 10\n§7.2.1); the key is `exception.<id>`.",
+          "type": "string"
+        },
+        {
+          "const": "coverage_incomplete",
+          "description": "Inspection was incomplete and policy requires completeness.",
+          "type": "string"
+        },
+        {
+          "const": "rate_limited",
+          "description": "A rate limit was hit.",
+          "type": "string"
+        },
+        {
+          "const": "bundle_stale",
+          "description": "The policy bundle is too old.",
+          "type": "string"
+        },
+        {
+          "const": "version_unsupported",
+          "description": "A contract version newer than this reader supports.",
+          "type": "string"
+        },
+        {
+          "const": "engine_error",
+          "description": "Internal engine error (never a panic).",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown code.",
+          "type": "string"
+        }
+      ]
+    },
+    "RequestId": {
+      "description": "UUIDv7 with the `req_` prefix.",
+      "pattern": "^req_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "RiskEma": {
+      "description": "Exponentially smoothed risk, in basis points (0 to 10000), so no NaN or\ninfinity can enter.",
+      "properties": {
+        "alpha_bp": {
+          "description": "Smoothing factor used.",
+          "format": "uint16",
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last_at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "Last update."
+        },
+        "value_bp": {
+          "description": "Current value at `last_at`, before any decay since.",
+          "format": "uint16",
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "value_bp",
+        "alpha_bp",
+        "last_at"
+      ],
+      "type": "object"
+    },
+    "RuleId": {
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._/:-]+$",
+      "type": "string"
+    },
+    "Scheme": {
+      "description": "URL scheme.",
+      "oneOf": [
+        {
+          "const": "http",
+          "description": "`http`.",
+          "type": "string"
+        },
+        {
+          "const": "https",
+          "description": "`https`.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown: denied.",
+          "type": "string"
+        }
+      ]
+    },
+    "Scope": {
+      "maxLength": 128,
+      "pattern": "^[a-z0-9_*.-]+(:[a-z0-9_*.-]+)*$",
+      "type": "string"
+    },
+    "SessionId": {
+      "description": "UUIDv7 with the `ses_` prefix.",
+      "pattern": "^ses_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "SessionKey": {
+      "description": "Identifies one session.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Agent."
+        },
+        "root": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Delegation root, so a subtree can be contained as a whole."
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId",
+          "description": "Session."
+        },
+        "tenant": {
+          "$ref": "#/$defs/TenantId",
+          "description": "Tenant."
+        }
+      },
+      "required": [
+        "tenant",
+        "agent",
+        "session",
+        "root"
+      ],
+      "type": "object"
+    },
+    "SessionState": {
+      "description": "What the engine remembers between calls in a session.",
+      "properties": {
+        "counters": {
+          "additionalProperties": false,
+          "description": "Calls per action class in the window.",
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "Created."
+        },
+        "fired": {
+          "description": "Sequences already signalled in this session (each signals once).",
+          "items": {
+            "$ref": "#/$defs/RuleId"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "key": {
+          "$ref": "#/$defs/SessionKey",
+          "description": "Session."
+        },
+        "recent": {
+          "description": "Recent calls, oldest dropped first (at most 64).",
+          "items": {
+            "$ref": "#/$defs/PatternEntry"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "risk": {
+          "$ref": "#/$defs/RiskEma",
+          "description": "Smoothed risk."
+        },
+        "seq": {
+          "description": "Calls seen in this session.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "taint": {
+          "description": "Current taint flags.",
+          "items": {
+            "$ref": "#/$defs/TaintFlag"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "taint_sources": {
+          "description": "Where each taint came from, oldest dropped first (at most 16).",
+          "items": {
+            "$ref": "#/$defs/TaintSource"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "Last updated."
+        },
+        "v": {
+          "description": "Wire version.",
+          "maximum": 1,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v",
+        "key",
+        "seq",
+        "taint",
+        "taint_sources",
+        "risk",
+        "fired",
+        "recent",
+        "counters",
+        "created_at",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "Sha256Digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "Signature": {
+      "description": "Ed25519 signature, base64url without padding.",
+      "pattern": "^[A-Za-z0-9_-]{86}$",
+      "type": "string"
+    },
+    "Surface": {
+      "description": "Where a call was intercepted. An unknown surface decodes as\n[`Surface::Unspecified`], which the engine denies.",
+      "oneOf": [
+        {
+          "description": "A coding-agent hook.",
+          "properties": {
+            "tool": {
+              "$ref": "#/$defs/HookTool",
+              "description": "Which agent product."
+            },
+            "type": {
+              "const": "hook",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The HTTP sidecar proxy.",
+          "properties": {
+            "type": {
+              "const": "proxy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The MCP wrapper.",
+          "properties": {
+            "type": {
+              "const": "mcp",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The CI action.",
+          "properties": {
+            "type": {
+              "const": "ci",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Unknown or missing: most restrictive.",
+          "properties": {
+            "type": {
+              "const": "unspecified",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "TaintFlag": {
+      "description": "A session taint flag. An unknown flag decodes as `Unspecified`, which\nguardrails must treat as tainted by every kind.",
+      "oneOf": [
+        {
+          "const": "untrusted_input",
+          "description": "The session read input from an untrusted source.",
+          "type": "string"
+        },
+        {
+          "const": "confidential_read",
+          "description": "The session read confidential data.",
+          "type": "string"
+        },
+        {
+          "const": "external_contact",
+          "description": "The session contacted an external party.",
+          "type": "string"
+        },
+        {
+          "const": "financial_context",
+          "description": "The session is in a financial context.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown: treat as all taints.",
+          "type": "string"
+        }
+      ]
+    },
+    "TaintSource": {
+      "description": "Where a taint came from.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ActionClass",
+          "description": "The action that set it."
+        },
+        "at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When."
+        },
+        "flag": {
+          "$ref": "#/$defs/TaintFlag",
+          "description": "The flag set."
+        },
+        "request_id": {
+          "$ref": "#/$defs/RequestId",
+          "description": "The request."
+        }
+      },
+      "required": [
+        "flag",
+        "action",
+        "at",
+        "request_id"
+      ],
+      "type": "object"
+    },
+    "Target": {
+      "description": "Network target of a proxied call.",
+      "properties": {
+        "host": {
+          "description": "Host name or IP literal, lowercase.",
+          "maxLength": 253,
+          "type": "string"
+        },
+        "method": {
+          "description": "HTTP method, uppercase.",
+          "maxLength": 16,
+          "type": "string"
+        },
+        "path_template": {
+          "description": "Route template, e.g. `/vendors/{id}/bank-account`.",
+          "maxLength": 1024,
+          "type": "string"
+        },
+        "port": {
+          "description": "Port.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scheme": {
+          "$ref": "#/$defs/Scheme",
+          "description": "URL scheme."
+        }
+      },
+      "required": [
+        "scheme",
+        "host",
+        "port",
+        "path_template",
+        "method"
+      ],
+      "type": "object"
+    },
+    "TenantId": {
+      "description": "UUIDv7 with the `ten_` prefix.",
+      "pattern": "^ten_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "TextField": {
+      "description": "A scannable string extracted from the arguments.",
+      "properties": {
+        "path": {
+          "description": "Where the text came from.",
+          "maxLength": 256,
+          "type": "string"
+        },
+        "text": {
+          "description": "The text, bounded by the body policy.",
+          "type": "string",
+          "x-clampd-pii": true
+        }
+      },
+      "required": [
+        "path",
+        "text"
+      ],
+      "type": "object"
+    },
+    "Timestamp": {
+      "description": "Unix time in milliseconds, UTC. The engine never reads the clock; callers pass it in.",
+      "format": "int64",
+      "type": "integer"
+    },
+    "ToolRef": {
+      "description": "The tool being called.",
+      "properties": {
+        "descriptor_hash": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Hash of the tool descriptor, for MCP rug-pull detection."
+        },
+        "name": {
+          "description": "Tool name exactly as sent.",
+          "maxLength": 256,
+          "type": "string"
+        },
+        "server": {
+          "description": "MCP server or upstream, if known.",
+          "maxLength": 256,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "TrustLevel": {
+      "description": "Trust level of a principal.",
+      "oneOf": [
+        {
+          "const": "untrusted",
+          "description": "Untrusted.",
+          "type": "string"
+        },
+        {
+          "const": "standard",
+          "description": "Standard.",
+          "type": "string"
+        },
+        {
+          "const": "elevated",
+          "description": "Elevated.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown: treated as `Untrusted`.",
+          "type": "string"
+        }
+      ]
+    },
+    "UserRef": {
+      "description": "Reference to a human user. The id is opaque (it may come from an IdP).",
+      "properties": {
+        "display": {
+          "description": "Display name, shown only in the UI.",
+          "maxLength": 256,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Opaque user id.",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Verdict": {
+      "description": "Outcome of a decision.",
+      "oneOf": [
+        {
+          "const": "deny",
+          "description": "Do not run the call.",
+          "type": "string"
+        },
+        {
+          "const": "hold",
+          "description": "Wait for an approval.",
+          "type": "string"
+        },
+        {
+          "const": "allow_with_obligations",
+          "description": "Run the call and apply the obligations.",
+          "type": "string"
+        },
+        {
+          "const": "allow",
+          "description": "Run the call.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown or missing: treated as `Deny`.",
+          "type": "string"
+        }
+      ]
+    },
+    "Workspace": {
+      "description": "Paths from the calling environment, never from the engine's process.",
+      "properties": {
+        "cwd": {
+          "description": "Working directory of the agent.",
+          "maxLength": 4096,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "extra_roots": {
+          "default": [],
+          "description": "Other directories that count as inside the workspace (temp\ndirectory, tool caches), chosen by the adapter; at most 8.",
+          "items": {
+            "description": "At most 4096 UTF-8 bytes.",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "home": {
+          "description": "The user's home directory (for `~`).",
+          "maxLength": 4096,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "root": {
+          "description": "Workspace root.",
+          "maxLength": 4096,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Input of `Engine::decide`.",
+  "properties": {
+    "agent": {
+      "$ref": "#/$defs/AgentProfile",
+      "description": "The agent's enrollment attributes."
+    },
+    "baseline": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Baseline"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The agent's baseline on this surface, if any."
+    },
+    "containment": {
+      "$ref": "#/$defs/ContainmentRecord",
+      "description": "The principal's containment record (a fresh `Observe` record if none)."
+    },
+    "counters": {
+      "$ref": "#/$defs/Counters",
+      "description": "Counters maintained by the runtime (03b §4.4)."
+    },
+    "nonce": {
+      "$ref": "#/$defs/Nonce16",
+      "description": "Random nonce for the decision id."
+    },
+    "now": {
+      "$ref": "#/$defs/Timestamp",
+      "description": "Decision time."
+    },
+    "principal": {
+      "$ref": "#/$defs/PrincipalContext",
+      "description": "Who is calling; verified by the runtime's identity port."
+    },
+    "request": {
+      "$ref": "#/$defs/CanonicalRequest",
+      "description": "The call."
+    },
+    "session": {
+      "$ref": "#/$defs/SessionState",
+      "description": "The session before this call (a new session if none)."
+    },
+    "v": {
+      "description": "Wire version.",
+      "maximum": 1,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "workspace": {
+      "$ref": "#/$defs/Workspace",
+      "description": "Paths for resolving file facts."
+    }
+  },
+  "required": [
+    "v",
+    "request",
+    "principal",
+    "agent",
+    "containment",
+    "session",
+    "counters",
+    "workspace",
+    "now",
+    "nonce"
+  ],
+  "title": "DecisionInput",
+  "type": "object"
+}

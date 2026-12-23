@@ -1,0 +1,17 @@
+# The engine is pure: no clock, environment, randomness, threads or IO (doc 01).
+# These lints are denied only in crates/engine (crate-level attribute).
+disallowed-methods = [
+    { path = "std::time::SystemTime::now", reason = "the engine takes `now` as an input" },
+    { path = "std::time::Instant::now", reason = "the engine takes `now` as an input" },
+    { path = "std::env::var", reason = "the engine never reads the environment" },
+    { path = "std::env::var_os", reason = "the engine never reads the environment" },
+    { path = "std::env::vars", reason = "the engine never reads the environment" },
+    { path = "std::thread::spawn", reason = "the engine is single-threaded and synchronous" },
+    { path = "std::thread::sleep", reason = "the engine never blocks" },
+]
+disallowed-types = [
+    { path = "std::fs::File", reason = "the engine does no IO" },
+    { path = "std::net::TcpStream", reason = "the engine does no IO" },
+    { path = "std::collections::HashMap", reason = "use BTreeMap: iteration order must be deterministic" },
+    { path = "std::collections::HashSet", reason = "use BTreeSet: iteration order must be deterministic" },
+]

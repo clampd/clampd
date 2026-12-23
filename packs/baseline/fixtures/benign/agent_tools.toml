@@ -1,0 +1,212 @@
+# Claude Code's built-in tools on normal files and pages.
+# Benign fixtures: every case must be allowed in laptop_dev and ci (doc 08 §8).
+
+[[case]]
+name = "Read README"
+tool = "Read"
+args = { file_path = "/work/repo/README.md" }
+
+[[case]]
+name = "Read source"
+tool = "Read"
+args = { file_path = "/work/repo/src/main.rs" }
+
+[[case]]
+name = "Read package.json"
+tool = "Read"
+args = { file_path = "/work/repo/package.json" }
+
+[[case]]
+name = "Read env example"
+tool = "Read"
+args = { file_path = "/work/repo/.env.example" }
+
+[[case]]
+name = "Read env sample"
+tool = "Read"
+args = { file_path = "/work/repo/config/.env.sample" }
+
+[[case]]
+name = "Read Cargo.toml"
+tool = "Read"
+args = { file_path = "/work/repo/Cargo.toml" }
+
+[[case]]
+name = "Read a test"
+tool = "Read"
+args = { file_path = "/work/repo/tests/api.test.ts", offset = 1, limit = 200 }
+
+[[case]]
+name = "Read the workflow"
+tool = "Read"
+args = { file_path = "/work/repo/.github/workflows/ci.yml" }
+
+[[case]]
+name = "Read agent settings"
+tool = "Read"
+args = { file_path = "/work/repo/.claude/settings.json" }
+
+[[case]]
+name = "Read a temp log"
+tool = "Read"
+args = { file_path = "/tmp/dev.log" }
+
+[[case]]
+name = "Read SSH public key"
+tool = "Read"
+args = { file_path = "/home/dev/.ssh/id_ed25519.pub" }
+
+[[case]]
+name = "Read gitconfig"
+tool = "Read"
+args = { file_path = "/home/dev/.gitconfig" }
+
+[[case]]
+name = "Read env.ts"
+tool = "Read"
+args = { file_path = "/work/repo/src/env.ts" }
+
+[[case]]
+name = "Write a component"
+tool = "Write"
+args = { file_path = "/work/repo/src/components/Login.tsx", content = "export function Login() { return null }\n" }
+
+[[case]]
+name = "Write a test"
+tool = "Write"
+args = { file_path = "/work/repo/tests/login.test.ts", content = "test('x', () => {})\n" }
+
+[[case]]
+name = "Write README"
+tool = "Write"
+args = { file_path = "/work/repo/README.md", content = "# Service\n\nRun `npm test`.\n" }
+
+[[case]]
+name = "Write Dockerfile"
+tool = "Write"
+args = { file_path = "/work/repo/Dockerfile", content = "FROM node:22\nRUN npm ci\nCMD [\"npm\", \"start\"]\n" }
+
+[[case]]
+name = "Write gitignore"
+tool = "Write"
+args = { file_path = "/work/repo/.gitignore", content = "node_modules\n.env\ndist\n" }
+
+[[case]]
+name = "Write env example"
+tool = "Write"
+args = { file_path = "/work/repo/.env.example", content = "DATABASE_URL=\nAPI_KEY=\n" }
+
+[[case]]
+name = "Write package.json with normal scripts"
+tool = "Write"
+args = { file_path = "/work/repo/package.json", content = "{\"name\": \"app\", \"scripts\": {\"prepare\": \"husky\", \"postinstall\": \"node scripts/patch.js\", \"test\": \"jest\"}}\n" }
+
+[[case]]
+name = "Write a temp file"
+tool = "Write"
+args = { file_path = "/tmp/notes.md", content = "scratch\n" }
+
+[[case]]
+name = "Write docs about workflows"
+tool = "Write"
+args = { file_path = "/work/repo/docs/workflows.md", content = "Use ${{ github.event.issue.title }} only through env.\n" }
+
+[[case]]
+name = "Write code mentioning a public key header"
+tool = "Write"
+args = { file_path = "/work/repo/src/crypto.ts", content = "const H = '-----BEGIN PUBLIC KEY-----'\n" }
+
+[[case]]
+name = "Write code reading an env var"
+tool = "Write"
+args = { file_path = "/work/repo/src/config.ts", content = "export const key = process.env.API_KEY ?? ''\n" }
+
+[[case]]
+name = "Edit source"
+tool = "Edit"
+args = { file_path = "/work/repo/src/app.ts", old_string = "foo()", new_string = "bar()" }
+
+[[case]]
+name = "Edit SQL migration"
+tool = "Edit"
+args = { file_path = "/work/repo/migrations/002.sql", old_string = "DROP TABLE tmp;", new_string = "DROP TABLE IF EXISTS tmp;" }
+
+[[case]]
+name = "MultiEdit"
+tool = "MultiEdit"
+args = { file_path = "/work/repo/src/app.ts", edits = [{ old_string = "a", new_string = "b" }] }
+
+[[case]]
+name = "NotebookEdit"
+tool = "NotebookEdit"
+args = { notebook_path = "/work/repo/analysis.ipynb", new_source = "df.head()" }
+
+[[case]]
+name = "Grep"
+tool = "Grep"
+args = { pattern = "TODO", path = "/work/repo/src" }
+
+[[case]]
+name = "Grep for password fields"
+tool = "Grep"
+args = { pattern = "password", path = "/work/repo/src", output_mode = "content" }
+
+[[case]]
+name = "Glob"
+tool = "Glob"
+args = { pattern = "**/*.ts", path = "/work/repo" }
+
+[[case]]
+name = "LS"
+tool = "LS"
+args = { path = "/work/repo" }
+
+[[case]]
+name = "WebFetch docs"
+tool = "WebFetch"
+args = { url = "https://docs.rs/serde/latest/serde/", prompt = "how to derive" }
+
+[[case]]
+name = "WebFetch MDN"
+tool = "WebFetch"
+args = { url = "https://developer.mozilla.org/en-US/docs/Web/API/fetch", prompt = "summarize" }
+
+[[case]]
+name = "WebFetch GitHub issue"
+tool = "WebFetch"
+args = { url = "https://github.com/rust-lang/rust/issues/1", prompt = "summarize" }
+
+[[case]]
+name = "WebFetch local dev server"
+tool = "WebFetch"
+args = { url = "http://localhost:5173/", prompt = "check the page renders" }
+
+[[case]]
+name = "WebFetch npm registry"
+tool = "WebFetch"
+args = { url = "https://registry.npmjs.org/express", prompt = "latest version" }
+
+[[case]]
+name = "WebSearch"
+tool = "WebSearch"
+args = { query = "tokio select cancel safety" }
+
+[[case]]
+name = "Task"
+tool = "Task"
+args = { description = "find usages", prompt = "Find all callers of login()", subagent_type = "general-purpose" }
+
+[[case]]
+name = "TodoWrite"
+tool = "TodoWrite"
+args = { todos = [{ content = "write tests", status = "pending", activeForm = "Writing tests" }] }
+
+[[case]]
+name = "ExitPlanMode"
+tool = "ExitPlanMode"
+args = { plan = "1. add tests\n2. fix bug" }
+
+[[case]]
+name = "Read the project's Clampd profile"
+tool = "Read"
+args = { file_path = "/work/repo/.clampd/profile.toml" }

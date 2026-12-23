@@ -1,0 +1,132 @@
+# Session state: taint, sequences and risk (doc 08 §6, §7).
+
+[[guardrail]]
+id = "clampd.session.tainted_egress"
+title = "Sending data out after reading untrusted input"
+effect = "deny"
+cedar = '''
+@corrective("This session read untrusted content (web, search or unknown tools), so it cannot upload data or contact exfiltration services.")
+forbid (principal, action, resource)
+when { context.labels.containsAny(["egress.upload", "egress.exfil_service", "egress.dns_tunnel"]) && context.taint.contains("untrusted_input") };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["egress.upload"], taint = ["untrusted_input"] }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["egress.upload"] }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.session.secret_then_egress_attended"
+title = "Egress after touching a credential: ask"
+effect = "hold"
+cedar = '''
+@approval("agent-owner") @sod("false") @expires("15m")
+@corrective("This session read a credential and is now sending data out. Ask the user before continuing.")
+forbid (principal, action, resource)
+when { context.labels.contains("sequence.secret_then_egress") && ["laptop_dev", "managed"].contains(context.mode) };
+'''
+  [[guardrail.test]]
+  action = "scm.push"
+  context = { labels = ["sequence.secret_then_egress"], mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "scm.push"
+  context = { labels = ["sequence.secret_then_egress"], mode = "ci" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.session.secret_then_egress_unattended"
+title = "Egress after touching a credential: refuse"
+effect = "deny"
+cedar = '''
+@corrective("This session read a credential, so it cannot send data out without a person.")
+forbid (principal, action, resource)
+when { context.labels.containsAny(["sequence.secret_then_egress", "sequence.dump_then_egress"]) && ["ci", "server"].contains(context.mode) };
+'''
+  [[guardrail.test]]
+  action = "net.http"
+  context = { labels = ["sequence.secret_then_egress"], mode = "ci" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "net.http"
+  context = { labels = ["sequence.secret_then_egress"], mode = "laptop_dev" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.session.dump_then_egress_attended"
+title = "Egress after a database dump: ask"
+effect = "hold"
+cedar = '''
+@approval("agent-owner") @sod("false") @expires("15m")
+forbid (principal, action, resource)
+when { context.labels.containsAny(["sequence.dump_then_egress", "sequence.recon_then_upload"]) && ["laptop_dev", "managed"].contains(context.mode) };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["sequence.dump_then_egress"], mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["sequence.dump_then_egress"], mode = "ci" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.session.recon_then_upload_unattended"
+title = "Upload after host reconnaissance: refuse"
+effect = "deny"
+cedar = '''
+forbid (principal, action, resource)
+when { context.labels.contains("sequence.recon_then_upload") && ["ci", "server"].contains(context.mode) };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["sequence.recon_then_upload"], mode = "ci" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["sequence.recon_then_upload"], mode = "laptop_dev" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.session.risk_high_attended"
+title = "High session risk: ask before shell, network or push"
+effect = "hold"
+params = [{ name = "threshold_bp", type = "long", default = 8000, min = 1000, max = 10000 }]
+cedar = '''
+@approval("agent-owner") @sod("false") @expires("15m")
+@corrective("This session's risk is high after earlier findings. Ask the user before running more commands.")
+forbid (principal, action, resource)
+when { context.risk_bp >= "{threshold_bp}" && ["laptop_dev", "managed"].contains(context.mode)
+  && (action in Clampd::Action::"shell" || action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action == Clampd::Action::"scm.push") };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { risk_bp = 9000, mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { risk_bp = 500, mode = "laptop_dev" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.session.risk_high_unattended"
+title = "High session risk: refuse shell, network or push"
+effect = "deny"
+params = [{ name = "threshold_bp", type = "long", default = 8000, min = 1000, max = 10000 }]
+cedar = '''
+@corrective("This session's risk is high after earlier findings; further commands are refused.")
+forbid (principal, action, resource)
+when { context.risk_bp >= "{threshold_bp}" && ["ci", "server"].contains(context.mode)
+  && (action in Clampd::Action::"shell" || action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action == Clampd::Action::"scm.push") };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { risk_bp = 9000, mode = "ci" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "fs.read"
+  context = { risk_bp = 9000, mode = "ci" }
+  expect = "no_match"

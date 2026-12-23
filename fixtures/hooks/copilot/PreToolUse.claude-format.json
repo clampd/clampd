@@ -1,0 +1,24 @@
+{
+  "_meta": {
+    "source": "constructed from vendor documentation, NOT captured live",
+    "doc": "https://docs.github.com/en/copilot/reference/hooks-reference",
+    "date": "2026-12-22",
+    "status": "unverified",
+    "event": "PreToolUse",
+    "format": "Claude-compatible (PascalCase event name): snake_case fields, Claude tool names, ISO timestamp; tool_input may stay a string"
+  },
+  "stdin": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "<session>",
+    "timestamp": "2026-12-22T10:00:00.000Z",
+    "cwd": "/home/dev/project",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "echo clampd-deny-marker"
+    }
+  },
+  "expected_output_shape": {
+    "permissionDecision": "deny",
+    "permissionDecisionReason": "<shown to the agent>"
+  }
+}

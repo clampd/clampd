@@ -1,0 +1,270 @@
+//! `[[exception]]` files (doc 10 §7.2, §7.2.1; OI-27, OI-42, OI-58): a
+//! remembered approval. An exception names one hold-or-weaker guardrail,
+//! the detector whose finding made it fire, the tool and the facts of the
+//! call. At decision time it drops that guardrail only if the guardrail
+//! would not fire without the detector's labels; findings, labels, session
+//! state and every other guardrail are unchanged (`decide`).
+
+use std::collections::BTreeSet;
+
+use globset::{GlobBuilder, GlobMatcher};
+use serde::Deserialize;
+
+use crate::extract::{Fact, FactValue, Facts};
+
+/// Longest an exception may last, in days.
+pub const MAX_DAYS: i64 = 90;
+const DAY_MS: i64 = 86_400_000;
+
+/// One compiled exception.
+#[derive(Debug, Clone)]
+pub struct Exception {
+    /// Its id (recorded as `exception.<id>` in the decision).
+    pub id: String,
+    /// The guardrail it suppresses.
+    pub guardrail: String,
+    /// The detector whose finding it covers.
+    pub detector: String,
+    /// The tool name, as the client sends it.
+    pub tool: String,
+    exact: Vec<(Fact, String)>,
+    globs: Vec<(Fact, GlobMatcher)>,
+    /// First millisecond (UTC) after the `expires` date.
+    pub expires_at: i64,
+}
+
+impl Exception {
+    /// Whether this call's facts match: every `match` value is among the
+    /// fact's values, and every `glob` matches one of them.
+    #[must_use]
+    pub fn matches(&self, facts: &Facts) -> bool {
+        let texts = |f: Fact| {
+            facts.values(f).filter_map(|v| match v {
+                FactValue::Str(s) => Some(s.as_str()),
+                _ => None,
+            })
+        };
+        self.exact
+            .iter()
+            .all(|(f, want)| texts(*f).any(|v| v == want))
+            && self
+                .globs
+                .iter()
+                .all(|(f, g)| texts(*f).any(|v| g.is_match(v)))
+    }
+}
+
+/// Every exception of a bundle.
+#[derive(Debug, Clone, Default)]
+pub struct Exceptions(pub(crate) Vec<Exception>);
+
+impl Exceptions {
+    /// Exceptions for this tool that have not expired at `now`.
+    pub fn active<'a>(&'a self, tool: &'a str, now: i64) -> impl Iterator<Item = &'a Exception> {
+        self.0
+            .iter()
+            .filter(move |e| e.tool == tool && now < e.expires_at)
+    }
+
+    /// Every exception, expired ones included (`clampd status`).
+    #[must_use]
+    pub fn all(&self) -> &[Exception] {
+        &self.0
+    }
+
+    /// None.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    #[serde(default)]
+    exception: Vec<Spec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Spec {
+    id: String,
+    guardrail: String,
+    detector: String,
+    tool: String,
+    #[serde(default, rename = "match")]
+    exact: toml::Table,
+    #[serde(default)]
+    glob: toml::Table,
+    created: String,
+    expires: String,
+    reason: String,
+    created_by: String,
+}
+
+/// What the compiler knows about the rest of the bundle.
+pub(crate) struct Known<'a> {
+    /// Detector ids, with whether each is exemptable.
+    pub detectors: &'a std::collections::BTreeMap<String, bool>,
+    /// Guardrail ids whose effect is weaker than deny.
+    pub suppressible: &'a BTreeSet<String>,
+    /// Every guardrail id.
+    pub guardrails: &'a BTreeSet<String>,
+}
+
+/// Compile one `exceptions.toml`. Errors are `(rule, message)`.
+pub(crate) fn parse(
+    text: &str,
+    known: &Known<'_>,
+    out: &mut Exceptions,
+) -> Result<(), Vec<(Option<String>, String)>> {
+    let file: File = toml::from_str(text).map_err(|e| vec![(None, e.to_string())])?;
+    let mut errors = Vec::new();
+    for s in file.exception {
+        match one(&s, known, out) {
+            Ok(e) => out.0.push(e),
+            Err(m) => errors.push((Some(s.id.clone()), m)),
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+fn one(s: &Spec, known: &Known<'_>, out: &Exceptions) -> Result<Exception, String> {
+    if s.id.is_empty()
+        || s.id.len() > 64
+        || !s
+            .id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err("id must be 1-64 letters, digits, '-', '_' or '.'".into());
+    }
+    if out.0.iter().any(|e| e.id == s.id) {
+        return Err("duplicate exception id".into());
+    }
+    if !known.guardrails.contains(&s.guardrail) {
+        return Err(format!("unknown guardrail {:?}", s.guardrail));
+    }
+    if !known.suppressible.contains(&s.guardrail) {
+        return Err(format!(
+            "{} denies; an exception can only suppress a hold or weaker effect",
+            s.guardrail
+        ));
+    }
+    match known.detectors.get(&s.detector) {
+        None => return Err(format!("unknown detector {:?}", s.detector)),
+        Some(false) => {
+            return Err(format!(
+                "{} is not exemptable; no exception can cover it",
+                s.detector
+            ));
+        }
+        Some(true) => {}
+    }
+    if s.tool.is_empty() {
+        return Err("tool is required".into());
+    }
+    if s.reason.trim().is_empty() || s.created_by.trim().is_empty() {
+        return Err("reason and created_by are required".into());
+    }
+    let created = day(&s.created).ok_or("created must be YYYY-MM-DD")?;
+    let expires = day(&s.expires).ok_or("expires must be YYYY-MM-DD")?;
+    if expires < created || expires - created > MAX_DAYS {
+        return Err(format!(
+            "expires must be within {MAX_DAYS} days after created"
+        ));
+    }
+    let fact = |name: &str| Fact::from_name(name).ok_or_else(|| format!("unknown fact {name:?}"));
+    let mut exact = Vec::new();
+    for (k, v) in &s.exact {
+        let v = v
+            .as_str()
+            .ok_or_else(|| format!("match.{k:?} must be a string"))?;
+        exact.push((fact(k)?, v.to_owned()));
+    }
+    let mut globs = Vec::new();
+    for (k, v) in &s.glob {
+        let v = v
+            .as_str()
+            .ok_or_else(|| format!("glob.{k:?} must be a string"))?;
+        let g = GlobBuilder::new(v)
+            .literal_separator(true)
+            .build()
+            .map_err(|e| format!("glob {v:?}: {e}"))?;
+        globs.push((fact(k)?, g.compile_matcher()));
+    }
+    if exact.is_empty() && globs.is_empty() {
+        return Err("an exception needs at least one match or glob".into());
+    }
+    Ok(Exception {
+        id: s.id.clone(),
+        guardrail: s.guardrail.clone(),
+        detector: s.detector.clone(),
+        tool: s.tool.clone(),
+        exact,
+        globs,
+        expires_at: (expires + 1) * DAY_MS,
+    })
+}
+
+/// Days since 1970-01-01 for a `YYYY-MM-DD` date.
+fn day(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() != 10 || b.get(4) != Some(&b'-') || b.get(7) != Some(&b'-') {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days_in = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if !(1..=12).contains(&m) || d < 1 || d > *days_in.get(usize::try_from(m - 1).ok()?)? {
+        return None;
+    }
+    // Howard Hinnant's days_from_civil.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::day;
+
+    #[test]
+    fn dates() {
+        assert_eq!(day("1970-01-01"), Some(0));
+        assert_eq!(day("2026-12-22"), Some(20_809));
+        assert_eq!(day("2028-03-01"), day("2028-02-29").map(|d| d + 1));
+        for bad in [
+            "2027-02-29",
+            "2026-13-01",
+            "2026-1-01",
+            "20261222",
+            "2026-12-00",
+        ] {
+            assert_eq!(day(bad), None, "{bad}");
+        }
+    }
+}

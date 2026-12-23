@@ -1,0 +1,603 @@
+{
+  "CanonicalRequest": {
+    "v": 1,
+    "id": "req_0193f7c2a1b27c3d8e4f5a6b7c8d9e05",
+    "surface": {
+      "type": "proxy"
+    },
+    "tool": {
+      "name": "PUT /vendors/{id}/bank-account",
+      "server": "erp.internal",
+      "descriptor_hash": null
+    },
+    "action": "vendor.bank_change",
+    "target": {
+      "scheme": "https",
+      "host": "erp.internal",
+      "port": 443,
+      "path_template": "/vendors/{id}/bank-account",
+      "method": "PUT"
+    },
+    "args": {
+      "path": {
+        "id": "V-1042"
+      },
+      "query": {},
+      "body": {
+        "iban": "LT987300010000004410"
+      }
+    },
+    "text_fields": [
+      {
+        "path": "body.iban",
+        "text": "LT987300010000004410"
+      }
+    ],
+    "binding": "b2:sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+    "received_at": 1766400000500
+  },
+  "PrincipalContext": {
+    "tenant": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+    "agent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02",
+    "kind": "workload",
+    "on_behalf_of": {
+      "id": "u_42",
+      "display": "Ana Tamm"
+    },
+    "trust": "standard",
+    "granted_scopes": [
+      "erp:vendor:read",
+      "erp:vendor:write"
+    ],
+    "chain": {
+      "root": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e03",
+      "hops": [
+        {
+          "v": 1,
+          "parent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e03",
+          "child": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02",
+          "task": "Process supplier inbox",
+          "scopes": [
+            "mail:read",
+            "erp:vendor:read"
+          ],
+          "iat": 1766400000000,
+          "exp": 1766403600000,
+          "nonce": "BwcHBwcHBwcHBwcHBwcHBw",
+          "kid": "wl-2026-12-a",
+          "sig": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ"
+        }
+      ],
+      "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "Decision": {
+    "v": 1,
+    "id": "dec_5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+    "verdict": "hold",
+    "obligations": [
+      {
+        "type": "require_approval",
+        "spec": {
+          "v": 1,
+          "id": "apr_0193f7c2a1b27c3d8e4f5a6b7c8d9e06",
+          "tenant": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+          "agent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02",
+          "binding": "b2:sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+          "epoch": 3,
+          "action": "vendor.bank_change",
+          "summary": {
+            "title": "Change bank account of vendor V-1042",
+            "lines": [
+              {
+                "label": "IBAN",
+                "before": "LT12 1000 •••• 0101",
+                "after": "LT98 7300 •••• 4410"
+              }
+            ]
+          },
+          "reasons": [
+            "tainted_sink",
+            "approval_required"
+          ],
+          "requested_at": 1766400001000,
+          "expires_at": 1766403601000,
+          "sod": {
+            "allow_owner": false,
+            "approvers": 1
+          },
+          "group": "finance-approvers"
+        }
+      },
+      {
+        "type": "redact",
+        "fields": [
+          "body.iban"
+        ]
+      }
+    ],
+    "findings": [
+      {
+        "rule": "procurement/bank-change-after-untrusted",
+        "severity": "high",
+        "field": "body.iban",
+        "via": [],
+        "labels": [
+          "financial.bank_change"
+        ]
+      }
+    ],
+    "coverage": {
+      "complete": true,
+      "stages": [
+        {
+          "stage": "invariants",
+          "steps": 4
+        },
+        {
+          "stage": "guardrails",
+          "steps": 12
+        }
+      ],
+      "skipped": []
+    },
+    "reasons": [
+      {
+        "code": "approval_required",
+        "message_key": "hold.bank_change_after_untrusted",
+        "corrective": {
+          "message": "A person must approve this bank change. Retry the same call after approval apr_…."
+        }
+      }
+    ],
+    "epoch": 3,
+    "bundle": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "transition": null,
+    "mode": "enforce"
+  },
+  "ContainmentRecord": {
+    "v": 1,
+    "key": {
+      "tenant": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+      "agent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02"
+    },
+    "level": "quarantine",
+    "epoch": 4,
+    "subtree_of": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e03",
+    "scope_cap": null,
+    "rate": null,
+    "since": 1766400002000,
+    "until": null,
+    "reason": "contained",
+    "actor": {
+      "type": "operator",
+      "user": {
+        "id": "u_42",
+        "display": "Ana Tamm"
+      }
+    }
+  },
+  "SessionState": {
+    "v": 1,
+    "key": {
+      "tenant": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+      "agent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02",
+      "session": "ses_0193f7c2a1b27c3d8e4f5a6b7c8d9e04",
+      "root": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e03"
+    },
+    "seq": 7,
+    "taint": [
+      "untrusted_input",
+      "financial_context"
+    ],
+    "taint_sources": [
+      {
+        "flag": "untrusted_input",
+        "action": "mail.read",
+        "at": 1766399990000,
+        "request_id": "req_0193f7c2a1b27c3d8e4f5a6b7c8d9e05"
+      }
+    ],
+    "risk": {
+      "value_bp": 5000,
+      "alpha_bp": 3000,
+      "last_at": 1766400000000
+    },
+    "fired": [
+      "clampd.seq.inbound_mail_then_payment"
+    ],
+    "recent": [
+      {
+        "action": "mail.read",
+        "verdict": "allow",
+        "at": 1766399990000,
+        "labels": [
+          "pii.iban"
+        ]
+      }
+    ],
+    "counters": {
+      "mail.read": 3,
+      "vendor.bank_change": 1
+    },
+    "created_at": 1766399900000,
+    "updated_at": 1766400000000
+  },
+  "ApprovalSpec": {
+    "v": 1,
+    "id": "apr_0193f7c2a1b27c3d8e4f5a6b7c8d9e06",
+    "tenant": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+    "agent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02",
+    "binding": "b2:sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+    "epoch": 3,
+    "action": "vendor.bank_change",
+    "summary": {
+      "title": "Change bank account of vendor V-1042",
+      "lines": [
+        {
+          "label": "IBAN",
+          "before": "LT12 1000 •••• 0101",
+          "after": "LT98 7300 •••• 4410"
+        }
+      ]
+    },
+    "reasons": [
+      "tainted_sink",
+      "approval_required"
+    ],
+    "requested_at": 1766400001000,
+    "expires_at": 1766403601000,
+    "sod": {
+      "allow_owner": false,
+      "approvers": 1
+    },
+    "group": "finance-approvers"
+  },
+  "ApprovalState": {
+    "state": "approved",
+    "by": {
+      "id": "u_42",
+      "display": "Ana Tamm"
+    },
+    "at": 1766400100000
+  },
+  "InFlight": {
+    "jti": "0193f7c2-a1b2-7c3d-8e4f-5a6b7c8d9e07",
+    "key": {
+      "tenant": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+      "agent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02"
+    },
+    "binding": "b2:sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+    "action": "vendor.bank_change",
+    "target": "PUT https://erp.internal/vendors/V-1042/bank-account",
+    "state": "completed_after_containment",
+    "epoch": 3,
+    "authorized_at": 1766400000600,
+    "updated_at": 1766400002100,
+    "idempotency_key": null
+  },
+  "CapabilityHeader": {
+    "alg": "EdDSA",
+    "typ": "clampd-cap+jwt",
+    "kid": "cap-2026-12-a"
+  },
+  "CapabilityClaims": {
+    "v": 1,
+    "jti": "0193f7c2-a1b2-7c3d-8e4f-5a6b7c8d9e07",
+    "iss": "clampd:ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01:replica-7",
+    "aud": "https://erp.internal/vendors",
+    "sub": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02",
+    "ten": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+    "act": "vendor.bank_change",
+    "bnd": "b2:sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+    "chn": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "epc": 3,
+    "bdl": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "iat": 1766400000000,
+    "exp": 1766400030000
+  },
+  "Baseline": {
+    "v": 1,
+    "key": {
+      "tenant": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+      "agent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02",
+      "surface": {
+        "type": "ci"
+      }
+    },
+    "first_seen": 1765795200000,
+    "updated_at": 1766400000000,
+    "samples": 1200,
+    "per_minute": {
+      "buckets": [
+        400,
+        300,
+        150,
+        40,
+        10,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "count": 900
+    },
+    "minute": {
+      "start": 1766399940000,
+      "calls": 3,
+      "clean": true
+    },
+    "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      100,
+      200,
+      200,
+      200,
+      100,
+      200,
+      200,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "actions": {
+      "fs.read": 700,
+      "scm.push": 100,
+      "shell.exec": 400
+    }
+  },
+  "DecisionInput": {
+    "v": 1,
+    "request": {
+      "v": 1,
+      "id": "req_0193f7c2a1b27c3d8e4f5a6b7c8d9e05",
+      "surface": {
+        "type": "proxy"
+      },
+      "tool": {
+        "name": "PUT /vendors/{id}/bank-account",
+        "server": "erp.internal",
+        "descriptor_hash": null
+      },
+      "action": "vendor.bank_change",
+      "target": {
+        "scheme": "https",
+        "host": "erp.internal",
+        "port": 443,
+        "path_template": "/vendors/{id}/bank-account",
+        "method": "PUT"
+      },
+      "args": {
+        "path": {
+          "id": "V-1042"
+        },
+        "query": {},
+        "body": {
+          "iban": "LT987300010000004410"
+        }
+      },
+      "text_fields": [
+        {
+          "path": "body.iban",
+          "text": "LT987300010000004410"
+        }
+      ],
+      "binding": "b2:sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+      "received_at": 1766400000500
+    },
+    "principal": {
+      "tenant": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+      "agent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02",
+      "kind": "workload",
+      "on_behalf_of": {
+        "id": "u_42",
+        "display": "Ana Tamm"
+      },
+      "trust": "standard",
+      "granted_scopes": [
+        "erp:vendor:read",
+        "erp:vendor:write"
+      ],
+      "chain": {
+        "root": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e03",
+        "hops": [
+          {
+            "v": 1,
+            "parent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e03",
+            "child": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02",
+            "task": "Process supplier inbox",
+            "scopes": [
+              "mail:read",
+              "erp:vendor:read"
+            ],
+            "iat": 1766400000000,
+            "exp": 1766403600000,
+            "nonce": "BwcHBwcHBwcHBwcHBwcHBw",
+            "kid": "wl-2026-12-a",
+            "sig": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ"
+          }
+        ],
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "agent": {
+      "groups": [
+        "finance",
+        "finance.ap"
+      ],
+      "owner": "team-payments",
+      "environment": "prod"
+    },
+    "containment": {
+      "v": 1,
+      "key": {
+        "tenant": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+        "agent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02"
+      },
+      "level": "quarantine",
+      "epoch": 4,
+      "subtree_of": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e03",
+      "scope_cap": null,
+      "rate": null,
+      "since": 1766400002000,
+      "until": null,
+      "reason": "contained",
+      "actor": {
+        "type": "operator",
+        "user": {
+          "id": "u_42",
+          "display": "Ana Tamm"
+        }
+      }
+    },
+    "session": {
+      "v": 1,
+      "key": {
+        "tenant": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+        "agent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02",
+        "session": "ses_0193f7c2a1b27c3d8e4f5a6b7c8d9e04",
+        "root": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e03"
+      },
+      "seq": 7,
+      "taint": [
+        "untrusted_input",
+        "financial_context"
+      ],
+      "taint_sources": [
+        {
+          "flag": "untrusted_input",
+          "action": "mail.read",
+          "at": 1766399990000,
+          "request_id": "req_0193f7c2a1b27c3d8e4f5a6b7c8d9e05"
+        }
+      ],
+      "risk": {
+        "value_bp": 5000,
+        "alpha_bp": 3000,
+        "last_at": 1766400000000
+      },
+      "fired": [
+        "clampd.seq.inbound_mail_then_payment"
+      ],
+      "recent": [
+        {
+          "action": "mail.read",
+          "verdict": "allow",
+          "at": 1766399990000,
+          "labels": [
+            "pii.iban"
+          ]
+        }
+      ],
+      "counters": {
+        "mail.read": 3,
+        "vendor.bank_change": 1
+      },
+      "created_at": 1766399900000,
+      "updated_at": 1766400000000
+    },
+    "baseline": {
+      "v": 1,
+      "key": {
+        "tenant": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+        "agent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02",
+        "surface": {
+          "type": "ci"
+        }
+      },
+      "first_seen": 1765795200000,
+      "updated_at": 1766400000000,
+      "samples": 1200,
+      "per_minute": {
+        "buckets": [
+          400,
+          300,
+          150,
+          40,
+          10,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "count": 900
+      },
+      "minute": {
+        "start": 1766399940000,
+        "calls": 3,
+        "clean": true
+      },
+      "hours": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        100,
+        200,
+        200,
+        200,
+        100,
+        200,
+        200,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "actions": {
+        "fs.read": 700,
+        "scm.push": 100,
+        "shell.exec": 400
+      }
+    },
+    "counters": {
+      "spend_24h_minor": 120000,
+      "calls_1m": 3,
+      "external_sends_1h": null
+    },
+    "workspace": {
+      "cwd": "/work/repo",
+      "home": "/home/agent",
+      "root": "/work/repo",
+      "extra_roots": ["/tmp"]
+    },
+    "now": 1766400000000,
+    "nonce": "AAECAwQFBgcICQoLDA0ODw"
+  }
+}

@@ -1,0 +1,71 @@
+# Clampd
+
+Clampd is a tool-call firewall for AI coding agents. It checks every tool call Claude Code makes before the call runs: it blocks the dangerous ones (`rm -rf ~`, an agent approving its own calls, uploading a credential), holds risky ones for you (reading a private key, `curl … | sh`), and records every decision in a local, tamper-evident log. It runs as one binary on your machine, with no service and no network calls.
+
+```sh
+brew install clampd/tap/clampd
+clampd install --observe      # check and record every call; block nothing yet
+clampd status                 # after a few days: what would the rules have stopped?
+clampd enforce --all          # turn blocking on
+```
+
+- [Quick start](docs/guide/quick-start.md): installing, holds and approvals, tuning, removing
+- [What Clampd checks, and what it does](docs/guide/rules.md), generated from the rules themselves
+- [What Clampd does not do](docs/guide/limits.md)
+- [Releases and verifying them](docs/release.md)
+
+Status: alpha. Claude Code and Grok Build (formerly Cursor) are supported; GitHub Copilot comes after the alpha.
+
+## Design
+
+Clampd is built design first. Code comments cite the design documents as "doc NN §x"; the documents themselves are kept in a separate repository. The user-facing ones are in `docs/guide/`.
+
+## Building
+
+Requires `rustup` (the toolchain version is pinned in `rust-toolchain.toml`) and, for the test vectors, Node.js.
+
+```sh
+cargo build --workspace
+cargo nextest run --workspace        # or: cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo deny check
+node tools/vectors/gen.mjs --check   # cross-language binding vectors
+tools/ci/check-engine-deps.sh        # the engine must stay free of IO crates
+```
+
+## Checking a policy
+
+The `clampd policy` commands run the same engine the hook will run, on your machine, with no service. With no flags they use the baseline pack plus whatever is in `./.clampd/` (`profile.toml` and `packs/*/`).
+
+```sh
+cargo build --release -p clampd
+./target/release/clampd policy lint                 # compile strictly; find guardrails and detectors that can never fire
+./target/release/clampd policy test --mode ci       # run every pack's attack and benign fixtures
+./target/release/clampd policy simulate             # replay this project's Claude Code sessions: what would have been held or denied?
+./target/release/clampd policy simulate calls.jsonl --against-profile strict.toml --redact
+```
+
+Every command takes `--json` (schemas in `crates/policy/schema/`). Exit codes: 0 ok, 1 lint errors or test failures, 2 usage or configuration error.
+
+Layout so far (see doc 01b §1 for the full plan):
+- `crates/contracts`: wire types, call bindings (`b1`, `b2`) and shared test vectors
+- `crates/engine`: the pure decision engine (strict lints: no panics, no clock, no IO)
+- `crates/policy`: pack loading, lint, fixture runner and session-log replay behind `clampd policy`
+- `crates/ports`: port traits
+- `crates/bin/clampd`: the `clampd` binary
+
+## Performance
+
+One `Engine::decide` call with the baseline pack (`packs/baseline`, 46 detectors and 20 guardrails when measured in M1 step 7) in the `ci` profile. Measured with `cargo bench -p clampd-engine --bench decide -- baseline_pack` (criterion, mean) on an Apple M5 Pro:
+
+| Call | Verdict | Time |
+|---|---|---|
+| `cargo test --workspace` | allow | 21.2 µs |
+| `Read ~/.ssh/id_ed25519` | deny | 23.4 µs |
+| `Write` of a GitHub workflow that runs `${{ github.event.issue.title }}` | deny | 29.5 µs |
+| `curl -F f=@notes.txt …` after reading a web page | deny | 29.6 µs |
+| `curl -fsSL https://… \| sh` | deny | 34.6 µs |
+
+This covers the engine only: no IO, and the hook's process start is not included.
+
+Licence: Apache-2.0 for the open-source core; see [LICENSE](LICENSE), [NOTICE](NOTICE) and doc 06 §7.

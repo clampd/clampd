@@ -1,0 +1,121 @@
+{
+  "$defs": {
+    "ActionClass": {
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "type": "string"
+    },
+    "AgentId": {
+      "description": "UUIDv7 with the `agt_` prefix.",
+      "pattern": "^agt_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "CallBinding": {
+      "description": "Hash of one exact tool call (doc 03 §4).",
+      "pattern": "^b[12]:sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "Epoch": {
+      "description": "Containment epoch: monotonic per principal, starts at 1 (doc 03 §2.4).",
+      "format": "uint64",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "Jti": {
+      "description": "UUIDv7, hyphenated lowercase.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "Sha256Digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "TenantId": {
+      "description": "UUIDv7 with the `ten_` prefix.",
+      "pattern": "^ten_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "Timestamp": {
+      "description": "Unix time in milliseconds, UTC. The engine never reads the clock; callers pass it in.",
+      "format": "int64",
+      "type": "integer"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Token claims. Times are Unix **milliseconds**, unlike standard JWT.",
+  "properties": {
+    "act": {
+      "$ref": "#/$defs/ActionClass",
+      "description": "Action class."
+    },
+    "aud": {
+      "description": "Exact audience (one value).",
+      "maxLength": 512,
+      "type": "string"
+    },
+    "bdl": {
+      "$ref": "#/$defs/Sha256Digest",
+      "description": "Policy bundle."
+    },
+    "bnd": {
+      "$ref": "#/$defs/CallBinding",
+      "description": "Binding of the exact call."
+    },
+    "chn": {
+      "$ref": "#/$defs/Sha256Digest",
+      "description": "Delegation chain hash."
+    },
+    "epc": {
+      "$ref": "#/$defs/Epoch",
+      "description": "Containment epoch."
+    },
+    "exp": {
+      "$ref": "#/$defs/Timestamp",
+      "description": "Expires at (ms), at most 30 s after `iat`."
+    },
+    "iat": {
+      "$ref": "#/$defs/Timestamp",
+      "description": "Issued at (ms)."
+    },
+    "iss": {
+      "description": "Issuer, e.g. `clampd:ten_…:replica-7`.",
+      "maxLength": 256,
+      "type": "string"
+    },
+    "jti": {
+      "$ref": "#/$defs/Jti",
+      "description": "Token id, single use."
+    },
+    "sub": {
+      "$ref": "#/$defs/AgentId",
+      "description": "Agent."
+    },
+    "ten": {
+      "$ref": "#/$defs/TenantId",
+      "description": "Tenant."
+    },
+    "v": {
+      "description": "Wire version.",
+      "maximum": 1,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "v",
+    "jti",
+    "iss",
+    "aud",
+    "sub",
+    "ten",
+    "act",
+    "bnd",
+    "chn",
+    "epc",
+    "bdl",
+    "iat",
+    "exp"
+  ],
+  "title": "CapabilityClaims",
+  "type": "object"
+}

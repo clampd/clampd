@@ -1,0 +1,269 @@
+//! `clampd` command-line entry point.
+//!
+//! Modes (`hook`, `ci`, `proxy`, `mcp`, `cli`, `worker`) are added milestone by
+//! milestone (doc 06, the implementation plan). M1 step 8 adds the
+//! policy commands (doc 09).
+
+#![forbid(unsafe_code)]
+
+mod approve;
+mod audit;
+mod hook;
+mod install;
+mod policy;
+mod status;
+
+use std::io::Write as _;
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(
+    name = "clampd",
+    version,
+    about = "Decide, hold, contain and prove AI agent tool calls"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Approve a held call once; without a code, go through every held
+    /// call (you, in your own terminal; doc 10 §7).
+    Approve {
+        /// The code from the agent's message.
+        code: Option<String>,
+        /// Also allow calls like this one, for 30 days by default.
+        #[arg(long, requires = "code")]
+        remember: bool,
+        /// With --remember: write to ~/.config/clampd/ instead of the repository.
+        #[arg(long, requires = "remember")]
+        user: bool,
+        /// With --remember: a glob instead of the exact value (one value only).
+        #[arg(long, requires = "remember")]
+        pattern: Option<String>,
+        /// With --remember: days it lasts (at most 90).
+        #[arg(long, requires = "remember")]
+        days: Option<u32>,
+        /// With --remember: why the call is fine (asked for when missing).
+        #[arg(long, requires = "remember")]
+        reason: Option<String>,
+    },
+    /// Check the local evidence (doc 10 §8).
+    #[command(subcommand)]
+    Audit(audit::Command),
+    /// Deny a held call (you, in your own terminal).
+    Deny {
+        /// The code from the agent's message.
+        code: String,
+    },
+    /// Decide one coding-agent tool call (run by the agent's hook, doc 10).
+    Hook {
+        /// The client: claude-code.
+        client: String,
+    },
+    /// Check, test and simulate policy (doc 09).
+    #[command(subcommand)]
+    Policy(policy::Command),
+    /// Trust this repository's .clampd/ in full, as it is now (you, in your
+    /// own terminal; doc 10 §5.2).
+    Trust {
+        /// Stop trusting it.
+        #[arg(long)]
+        revoke: bool,
+    },
+    /// Raise a rule's labels one tier, or to --to (you, in your own
+    /// terminal; doc 10 §10).
+    Enforce {
+        /// A detector id, as in `clampd policy lint`.
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        rule: Option<String>,
+        /// Leave observe mode: enforce every rule at its tier.
+        #[arg(long)]
+        all: bool,
+        /// The tier: watch, guard or block.
+        #[arg(long)]
+        to: Option<String>,
+        /// Write the repository's trusted profile instead of yours.
+        #[arg(long)]
+        repo: bool,
+    },
+    /// Install the Claude Code hook (user scope: every repository), or with
+    /// --grok-build the Grok Build (formerly Cursor) hook.
+    Install {
+        /// This repository's .claude/settings.json instead (committed).
+        #[arg(long, conflicts_with_all = ["local", "grok_build"])]
+        project: bool,
+        /// Grok Build's ~/.cursor/hooks.json instead (every workspace).
+        #[arg(long, conflicts_with = "local")]
+        grok_build: bool,
+        /// This checkout's .claude/settings.local.json instead (not committed).
+        #[arg(long)]
+        local: bool,
+        /// Check and record every call but block none, until
+        /// `clampd enforce --all`.
+        #[arg(long)]
+        observe: bool,
+    },
+    /// Remove the Claude Code hook, or with --grok-build the Grok Build
+    /// hook (you, in your own terminal).
+    Uninstall {
+        /// From this repository's .claude/settings.json.
+        #[arg(long, conflicts_with_all = ["local", "grok_build"])]
+        project: bool,
+        /// From Grok Build's ~/.cursor/hooks.json.
+        #[arg(long, conflicts_with = "local")]
+        grok_build: bool,
+        /// From this checkout's .claude/settings.local.json.
+        #[arg(long)]
+        local: bool,
+    },
+    /// What is installed and active here, and what the rules did in the
+    /// last 7 days. Exit 1 when something needs attention.
+    Status,
+    /// Show decisions as they happen.
+    Watch {
+        /// Decisions from today to show first.
+        #[arg(long, default_value_t = 20)]
+        last: usize,
+        /// Print and exit instead of following.
+        #[arg(long)]
+        no_follow: bool,
+        /// Only calls a rule matched, or that were not plain allows.
+        #[arg(long)]
+        matched: bool,
+    },
+    /// Print the version.
+    Version,
+}
+
+/// Stack for the command thread. Cedar refuses to evaluate when
+/// `stacker::remaining_stack()` reports less than 100 KiB, and on a static
+/// musl build the main thread's stack is misreported, so on Linux every
+/// command that compiles the policy failed with "recursion limit reached"
+/// (found 2026-12-23 recording the site's demo). A spawned thread's stack
+/// is known exactly.
+const STACK: usize = 32 * 1024 * 1024;
+
+fn main() -> ExitCode {
+    match std::thread::Builder::new()
+        .name("clampd".into())
+        .stack_size(STACK)
+        .spawn(run)
+    {
+        Ok(t) => t.join().unwrap_or(ExitCode::from(2)),
+        Err(e) => {
+            eprintln!("clampd: cannot start: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run() -> ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(c) => c,
+        Err(e) => {
+            let code = if e.use_stderr() { 2 } else { 0 };
+            let _ = e.print();
+            return ExitCode::from(code);
+        }
+    };
+    let out = std::io::stdout();
+    let mut out = out.lock();
+    let code = match cli.command {
+        Command::Version => {
+            let _ = writeln!(out, "clampd {}", env!("CARGO_PKG_VERSION"));
+            0
+        }
+        Command::Approve {
+            code,
+            remember,
+            user,
+            pattern,
+            days,
+            reason,
+        } => approve::run_real(
+            match code {
+                None => approve::Cmd::Pending,
+                Some(code) => approve::Cmd::Approve {
+                    code,
+                    remember: remember.then_some(approve::Remember {
+                        user,
+                        pattern,
+                        days,
+                        reason,
+                    }),
+                },
+            },
+            &mut out,
+        ),
+        Command::Trust { revoke } => approve::run_real(approve::Cmd::Trust { revoke }, &mut out),
+        Command::Enforce {
+            rule,
+            all,
+            to,
+            repo,
+        } => approve::run_real(
+            match rule {
+                Some(rule) if !all => approve::Cmd::Enforce { rule, to, repo },
+                _ => approve::Cmd::EnforceAll,
+            },
+            &mut out,
+        ),
+        Command::Install {
+            project,
+            local,
+            grok_build,
+            observe,
+        } => approve::run_real(
+            approve::Cmd::Install {
+                scope: scope(project, local, grok_build),
+                observe,
+            },
+            &mut out,
+        ),
+        Command::Uninstall {
+            project,
+            local,
+            grok_build,
+        } => approve::run_real(
+            approve::Cmd::Uninstall {
+                scope: scope(project, local, grok_build),
+            },
+            &mut out,
+        ),
+        Command::Status => match hook::env() {
+            Some(env) => {
+                status::status(&env, &std::env::current_dir().unwrap_or_default(), &mut out)
+            }
+            None => 2,
+        },
+        Command::Watch {
+            last,
+            no_follow,
+            matched,
+        } => match hook::env() {
+            Some(env) => status::watch(&env, last, !no_follow, matched, &mut out),
+            None => 2,
+        },
+        Command::Deny { code } => approve::run_real(approve::Cmd::Deny(code), &mut out),
+        Command::Audit(cmd) => audit::run(cmd, &mut out),
+        Command::Hook { client } => hook::run(&client, &mut out),
+        Command::Policy(cmd) => policy::run(cmd, &mut out),
+    };
+    let _ = out.flush();
+    ExitCode::from(code)
+}
+
+fn scope(project: bool, local: bool, grok_build: bool) -> clampd_hook::install::Scope {
+    use clampd_hook::install::Scope;
+    match (project, local, grok_build) {
+        (_, _, true) => Scope::GrokBuild,
+        (true, _, _) => Scope::Project,
+        (_, true, _) => Scope::Local,
+        _ => Scope::User,
+    }
+}

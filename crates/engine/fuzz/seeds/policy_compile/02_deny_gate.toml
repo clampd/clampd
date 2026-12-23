@@ -1,0 +1,21 @@
+[[guardrail]]
+id = "seed.block_pii"
+title = "Block calls carrying PII"
+effect = "deny"
+cedar = '''
+@reason("PII detected")
+forbid (principal, action, resource) when { context.labels.contains("pii") };
+'''
+  [[guardrail.test]]
+  action = "db.query"
+  context = { labels = ["pii"] }
+  expect = "deny"
+
+[[guardrail]]
+id = "seed.narrow"
+title = "Drop write scope"
+effect = "narrow"
+cedar = '''
+@scopes("db:write")
+forbid (principal, action in Clampd::Action::"db", resource) when { context.labels.contains("risk.elevated") };
+'''

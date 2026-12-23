@@ -1,0 +1,20 @@
+{
+  "conversation_id": "251bc9c2-d00c-4c6f-9413-ebc65e2b3503",
+  "generation_id": "251bc9c2-d00c-4c6f-9413-ebc65e2b3503",
+  "model": "headless",
+  "model_id": "headless",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "/work/repo/scratch-hook.txt",
+    "content": "before edit\n"
+  },
+  "tool_use_id": "call-d4554797-39c0-4b06-bc75-a5a7db4bf2b2-16\nfc_1da40aa4-4212-990b-acf7-6b31dbc9f61e_0",
+  "session_id": "251bc9c2-d00c-4c6f-9413-ebc65e2b3503",
+  "hook_event_name": "preToolUse",
+  "cursor_version": "headless",
+  "workspace_roots": [
+    "/work/repo"
+  ],
+  "user_email": null,
+  "transcript_path": null
+}

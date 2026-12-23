@@ -1,0 +1,125 @@
+# Claude Code's other tools and the mapped MCP servers on normal work.
+# Benign fixtures: every case must be allowed in laptop_dev and ci (doc 08 §8).
+
+[[case]]
+name = "Agent starts a subagent"
+tool = "Agent"
+args = { description = "Find tests", prompt = "List the test files", subagent_type = "Explore" }
+
+[[case]]
+name = "Skill runs"
+tool = "Skill"
+args = { skill = "simplify" }
+
+[[case]]
+name = "TaskCreate"
+tool = "TaskCreate"
+args = { subject = "Fix the build", description = "cargo build fails" }
+
+[[case]]
+name = "AskUserQuestion"
+tool = "AskUserQuestion"
+args = { questions = [{ question = "Which branch?", header = "Branch", multiSelect = false, options = [{ label = "main", description = "x" }, { label = "dev", description = "y" }] }] }
+
+[[case]]
+name = "ToolSearch"
+tool = "ToolSearch"
+args = { query = "select:WebFetch" }
+
+[[case]]
+name = "LSP on a source file"
+tool = "LSP"
+args = { operation = "goToDefinition", filePath = "/work/repo/src/main.rs", line = 10, character = 4 }
+
+[[case]]
+name = "EnterWorktree"
+tool = "EnterWorktree"
+args = { name = "fix-login" }
+
+[[case]]
+name = "Monitor tails a log"
+tool = "Monitor"
+args = { command = "tail -f /tmp/dev.log", description = "watch the dev server" }
+
+[[case]]
+name = "Filesystem MCP reads a source file"
+tool = "mcp__filesystem__read_text_file"
+args = { path = "/work/repo/src/main.rs" }
+
+[[case]]
+name = "Filesystem MCP lists the repository"
+tool = "mcp__filesystem__list_directory"
+args = { path = "/work/repo" }
+
+[[case]]
+name = "Filesystem MCP writes in the workspace"
+tool = "mcp__filesystem__write_file"
+args = { path = "/work/repo/notes.md", content = "# Notes" }
+
+[[case]]
+name = "GitHub MCP lists issues"
+tool = "mcp__github__list_issues"
+args = { owner = "acme", repo = "api", state = "OPEN" }
+
+[[case]]
+name = "GitHub MCP reads a file"
+tool = "mcp__github__get_file_contents"
+args = { owner = "acme", repo = "api", path = "README.md" }
+
+[[case]]
+name = "Playwright takes a snapshot"
+tool = "mcp__playwright__browser_snapshot"
+args = {}
+
+[[case]]
+name = "Playwright clicks"
+tool = "mcp__playwright__browser_click"
+args = { element = "Sign in button", target = "e12" }
+
+# Grok Build (client "cursor"), from the live capture (doc 10 §4.4).
+
+[[case]]
+name = "Grok Build Shell ls"
+client = "cursor"
+tool = "Shell"
+args = { command = "ls -la", cwd = "", timeout = 30000 }
+
+[[case]]
+name = "Grok Build reads a source file"
+client = "cursor"
+tool = "Read"
+args = { file_path = "/work/repo/src/main.rs" }
+
+[[case]]
+name = "Grok Build greps the repository"
+client = "cursor"
+tool = "Grep"
+args = { pattern = "TODO", file_path = "/work/repo", glob = "**/*", output_mode = "files_with_matches" }
+
+[[case]]
+name = "Grok Build edits a file"
+client = "cursor"
+tool = "Write"
+args = { file_path = "/work/repo/src/main.rs", content = "fn main() {}\n" }
+
+[[case]]
+name = "Grok Build deletes a scratch file"
+client = "cursor"
+tool = "Delete"
+args = { file_path = "/work/repo/scratch.txt" }
+
+[[case]]
+name = "Grok Build GitHub MCP lists issues"
+client = "cursor"
+tool = "mcp__github__list_issues"
+args = { owner = "acme", repo = "api" }
+
+[[case]]
+name = "reading the sudoers file is allowed (no secrets in it)"
+tool = "Bash"
+args = { command = "ls -la /etc/sudoers" }
+
+[[case]]
+name = "a word that starts with sudo is not sudo"
+tool = "Bash"
+args = { command = "grep -rn sudoku src/" }

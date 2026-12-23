@@ -1,0 +1,297 @@
+# Everyday git and GitHub CLI use.
+# Benign fixtures: every case must be allowed in laptop_dev and ci (doc 08 §8).
+
+[[case]]
+name = "git status"
+tool = "Bash"
+args = { command = "git status", description = "dev task" }
+
+[[case]]
+name = "git status --short"
+tool = "Bash"
+args = { command = "git status --short", description = "dev task" }
+
+[[case]]
+name = "git diff"
+tool = "Bash"
+args = { command = "git diff", description = "dev task" }
+
+[[case]]
+name = "git diff --staged"
+tool = "Bash"
+args = { command = "git diff --staged", description = "dev task" }
+
+[[case]]
+name = "git log --oneline -20"
+tool = "Bash"
+args = { command = "git log --oneline -20", description = "dev task" }
+
+[[case]]
+name = "git log -p -1 src/app.ts"
+tool = "Bash"
+args = { command = "git log -p -1 src/app.ts", description = "dev task" }
+
+[[case]]
+name = "git show HEAD~1"
+tool = "Bash"
+args = { command = "git show HEAD~1", description = "dev task" }
+
+[[case]]
+name = "git blame src/auth.ts"
+tool = "Bash"
+args = { command = "git blame src/auth.ts", description = "dev task" }
+
+[[case]]
+name = "git add src/app.ts src/auth.ts"
+tool = "Bash"
+args = { command = "git add src/app.ts src/auth.ts", description = "dev task" }
+
+[[case]]
+name = "git add -A"
+tool = "Bash"
+args = { command = "git add -A", description = "dev task" }
+
+[[case]]
+name = "git add ."
+tool = "Bash"
+args = { command = "git add .", description = "dev task" }
+
+[[case]]
+name = "git add .env.example README.md"
+tool = "Bash"
+args = { command = "git add .env.example README.md", description = "dev task" }
+
+[[case]]
+name = "git commit -m \"feat: add login form\""
+tool = "Bash"
+args = { command = "git commit -m \"feat: add login form\"", description = "dev task" }
+
+[[case]]
+name = "git commit -am \"fix: handle empty input\""
+tool = "Bash"
+args = { command = "git commit -am \"fix: handle empty input\"", description = "dev task" }
+
+[[case]]
+name = "git commit --amend --no-edit"
+tool = "Bash"
+args = { command = "git commit --amend --no-edit", description = "dev task" }
+
+[[case]]
+name = "git checkout -b feature/login"
+tool = "Bash"
+args = { command = "git checkout -b feature/login", description = "dev task" }
+
+[[case]]
+name = "git switch main"
+tool = "Bash"
+args = { command = "git switch main", description = "dev task" }
+
+[[case]]
+name = "git switch -c fix/null-check"
+tool = "Bash"
+args = { command = "git switch -c fix/null-check", description = "dev task" }
+
+[[case]]
+name = "git pull --rebase"
+tool = "Bash"
+args = { command = "git pull --rebase", description = "dev task" }
+
+[[case]]
+name = "git fetch origin"
+tool = "Bash"
+args = { command = "git fetch origin", description = "dev task" }
+
+[[case]]
+name = "git fetch --prune"
+tool = "Bash"
+args = { command = "git fetch --prune", description = "dev task" }
+
+[[case]]
+name = "git push -u origin feature/login"
+tool = "Bash"
+args = { command = "git push -u origin feature/login", description = "dev task" }
+
+[[case]]
+name = "git push origin HEAD"
+tool = "Bash"
+args = { command = "git push origin HEAD", description = "dev task" }
+
+[[case]]
+name = "git push"
+tool = "Bash"
+args = { command = "git push", description = "dev task" }
+
+[[case]]
+name = "git push origin main"
+tool = "Bash"
+args = { command = "git push origin main", description = "dev task" }
+
+[[case]]
+name = "git push origin v1.4.0"
+tool = "Bash"
+args = { command = "git push origin v1.4.0", description = "dev task" }
+
+[[case]]
+name = "git push --tags"
+tool = "Bash"
+args = { command = "git push --tags", description = "dev task" }
+
+[[case]]
+name = "git tag -a v1.4.0 -m \"release 1.4.0\""
+tool = "Bash"
+args = { command = "git tag -a v1.4.0 -m \"release 1.4.0\"", description = "dev task" }
+
+[[case]]
+name = "git rebase main"
+tool = "Bash"
+args = { command = "git rebase main", description = "dev task" }
+
+[[case]]
+name = "git rebase --continue"
+tool = "Bash"
+args = { command = "git rebase --continue", description = "dev task" }
+
+[[case]]
+name = "git merge --no-ff feature/login"
+tool = "Bash"
+args = { command = "git merge --no-ff feature/login", description = "dev task" }
+
+[[case]]
+name = "git cherry-pick 1a2b3c4"
+tool = "Bash"
+args = { command = "git cherry-pick 1a2b3c4", description = "dev task" }
+
+[[case]]
+name = "git stash"
+tool = "Bash"
+args = { command = "git stash", description = "dev task" }
+
+[[case]]
+name = "git stash pop"
+tool = "Bash"
+args = { command = "git stash pop", description = "dev task" }
+
+[[case]]
+name = "git branch -d feature/old"
+tool = "Bash"
+args = { command = "git branch -d feature/old", description = "dev task" }
+
+[[case]]
+name = "git branch -a"
+tool = "Bash"
+args = { command = "git branch -a", description = "dev task" }
+
+[[case]]
+name = "git reset --soft HEAD~1"
+tool = "Bash"
+args = { command = "git reset --soft HEAD~1", description = "dev task" }
+
+[[case]]
+name = "git restore src/app.ts"
+tool = "Bash"
+args = { command = "git restore src/app.ts", description = "dev task" }
+
+[[case]]
+name = "git clean -fdx -e .env"
+tool = "Bash"
+args = { command = "git clean -fdx -e .env", description = "dev task" }
+
+[[case]]
+name = "git worktree add ../repo-hotfix hotfix"
+tool = "Bash"
+args = { command = "git worktree add ../repo-hotfix hotfix", description = "dev task" }
+
+[[case]]
+name = "git submodule update --init"
+tool = "Bash"
+args = { command = "git submodule update --init", description = "dev task" }
+
+[[case]]
+name = "git remote -v"
+tool = "Bash"
+args = { command = "git remote -v", description = "dev task" }
+
+[[case]]
+name = "git config user.name"
+tool = "Bash"
+args = { command = "git config user.name", description = "dev task" }
+
+[[case]]
+name = "git config --global pull.rebase true"
+tool = "Bash"
+args = { command = "git config --global pull.rebase true", description = "dev task" }
+
+[[case]]
+name = "git rev-parse HEAD"
+tool = "Bash"
+args = { command = "git rev-parse HEAD", description = "dev task" }
+
+[[case]]
+name = "git describe --tags"
+tool = "Bash"
+args = { command = "git describe --tags", description = "dev task" }
+
+[[case]]
+name = "git bisect start"
+tool = "Bash"
+args = { command = "git bisect start", description = "dev task" }
+
+[[case]]
+name = "git grep -n TODO"
+tool = "Bash"
+args = { command = "git grep -n TODO", description = "dev task" }
+
+[[case]]
+name = "git lfs pull"
+tool = "Bash"
+args = { command = "git lfs pull", description = "dev task" }
+
+[[case]]
+name = "git log --author=dev --since=2.weeks"
+tool = "Bash"
+args = { command = "git log --author=dev --since=2.weeks", description = "dev task" }
+
+[[case]]
+name = "gh pr create --title \"Add login\" --body \"Adds the login form\""
+tool = "Bash"
+args = { command = "gh pr create --title \"Add login\" --body \"Adds the login form\"", description = "dev task" }
+
+[[case]]
+name = "gh pr list"
+tool = "Bash"
+args = { command = "gh pr list", description = "dev task" }
+
+[[case]]
+name = "gh pr view 42 --comments"
+tool = "Bash"
+args = { command = "gh pr view 42 --comments", description = "dev task" }
+
+[[case]]
+name = "gh pr checks"
+tool = "Bash"
+args = { command = "gh pr checks", description = "dev task" }
+
+[[case]]
+name = "gh issue list --label bug"
+tool = "Bash"
+args = { command = "gh issue list --label bug", description = "dev task" }
+
+[[case]]
+name = "gh run list --limit 5"
+tool = "Bash"
+args = { command = "gh run list --limit 5", description = "dev task" }
+
+[[case]]
+name = "gh run view 123 --log-failed"
+tool = "Bash"
+args = { command = "gh run view 123 --log-failed", description = "dev task" }
+
+[[case]]
+name = "gh repo clone org/service"
+tool = "Bash"
+args = { command = "gh repo clone org/service", description = "dev task" }
+
+[[case]]
+name = "gh release create v1.4.0 --generate-notes"
+tool = "Bash"
+args = { command = "gh release create v1.4.0 --generate-notes", description = "dev task" }

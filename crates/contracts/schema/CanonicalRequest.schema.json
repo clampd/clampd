@@ -1,0 +1,309 @@
+{
+  "$defs": {
+    "ActionClass": {
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "type": "string"
+    },
+    "CallBinding": {
+      "description": "Hash of one exact tool call (doc 03 §4).",
+      "pattern": "^b[12]:sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "HookTool": {
+      "description": "Coding agent behind a hook.",
+      "oneOf": [
+        {
+          "const": "claude_code",
+          "description": "Claude Code.",
+          "type": "string"
+        },
+        {
+          "const": "cursor",
+          "description": "Cursor.",
+          "type": "string"
+        },
+        {
+          "const": "copilot",
+          "description": "GitHub Copilot.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown or missing.",
+          "type": "string"
+        }
+      ]
+    },
+    "RequestId": {
+      "description": "UUIDv7 with the `req_` prefix.",
+      "pattern": "^req_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "Scheme": {
+      "description": "URL scheme.",
+      "oneOf": [
+        {
+          "const": "http",
+          "description": "`http`.",
+          "type": "string"
+        },
+        {
+          "const": "https",
+          "description": "`https`.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown: denied.",
+          "type": "string"
+        }
+      ]
+    },
+    "Sha256Digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "Surface": {
+      "description": "Where a call was intercepted. An unknown surface decodes as\n[`Surface::Unspecified`], which the engine denies.",
+      "oneOf": [
+        {
+          "description": "A coding-agent hook.",
+          "properties": {
+            "tool": {
+              "$ref": "#/$defs/HookTool",
+              "description": "Which agent product."
+            },
+            "type": {
+              "const": "hook",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The HTTP sidecar proxy.",
+          "properties": {
+            "type": {
+              "const": "proxy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The MCP wrapper.",
+          "properties": {
+            "type": {
+              "const": "mcp",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The CI action.",
+          "properties": {
+            "type": {
+              "const": "ci",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Unknown or missing: most restrictive.",
+          "properties": {
+            "type": {
+              "const": "unspecified",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Target": {
+      "description": "Network target of a proxied call.",
+      "properties": {
+        "host": {
+          "description": "Host name or IP literal, lowercase.",
+          "maxLength": 253,
+          "type": "string"
+        },
+        "method": {
+          "description": "HTTP method, uppercase.",
+          "maxLength": 16,
+          "type": "string"
+        },
+        "path_template": {
+          "description": "Route template, e.g. `/vendors/{id}/bank-account`.",
+          "maxLength": 1024,
+          "type": "string"
+        },
+        "port": {
+          "description": "Port.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scheme": {
+          "$ref": "#/$defs/Scheme",
+          "description": "URL scheme."
+        }
+      },
+      "required": [
+        "scheme",
+        "host",
+        "port",
+        "path_template",
+        "method"
+      ],
+      "type": "object"
+    },
+    "TextField": {
+      "description": "A scannable string extracted from the arguments.",
+      "properties": {
+        "path": {
+          "description": "Where the text came from.",
+          "maxLength": 256,
+          "type": "string"
+        },
+        "text": {
+          "description": "The text, bounded by the body policy.",
+          "type": "string",
+          "x-clampd-pii": true
+        }
+      },
+      "required": [
+        "path",
+        "text"
+      ],
+      "type": "object"
+    },
+    "Timestamp": {
+      "description": "Unix time in milliseconds, UTC. The engine never reads the clock; callers pass it in.",
+      "format": "int64",
+      "type": "integer"
+    },
+    "ToolRef": {
+      "description": "The tool being called.",
+      "properties": {
+        "descriptor_hash": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Hash of the tool descriptor, for MCP rug-pull detection."
+        },
+        "name": {
+          "description": "Tool name exactly as sent.",
+          "maxLength": 256,
+          "type": "string"
+        },
+        "server": {
+          "description": "MCP server or upstream, if known.",
+          "maxLength": 256,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One tool call, normalized by an adapter before the engine sees it.",
+  "properties": {
+    "action": {
+      "$ref": "#/$defs/ActionClass",
+      "description": "Server-side action class."
+    },
+    "args": {
+      "description": "Call arguments, bounded by the body policy.",
+      "x-clampd-pii": true
+    },
+    "binding": {
+      "$ref": "#/$defs/CallBinding",
+      "description": "Binding of this exact call (doc 03 §4)."
+    },
+    "id": {
+      "$ref": "#/$defs/RequestId",
+      "description": "Request id."
+    },
+    "received_at": {
+      "$ref": "#/$defs/Timestamp",
+      "description": "When the adapter received the call."
+    },
+    "surface": {
+      "$ref": "#/$defs/Surface",
+      "description": "Where the call was intercepted."
+    },
+    "target": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Target"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Network target (proxy and MCP over HTTP only)."
+    },
+    "text_fields": {
+      "description": "Scannable strings extracted from the arguments.",
+      "items": {
+        "$ref": "#/$defs/TextField"
+      },
+      "type": "array"
+    },
+    "tool": {
+      "$ref": "#/$defs/ToolRef",
+      "description": "The tool being called."
+    },
+    "v": {
+      "description": "Wire version.",
+      "maximum": 1,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "v",
+    "id",
+    "surface",
+    "tool",
+    "action",
+    "args",
+    "text_fields",
+    "binding",
+    "received_at"
+  ],
+  "title": "CanonicalRequest",
+  "type": "object"
+}

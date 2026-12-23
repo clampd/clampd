@@ -1,0 +1,15 @@
+[[guardrail]]
+id = "seed.vendor"
+title = "Unapproved or recently changed vendors"
+effect = "deny"
+params = [{ name = "days", type = "long", default = 7 }, { name = "groups", type = "set<string>", default = ["EE", "LV"] }]
+cedar = '''
+forbid (principal in Clampd::AgentGroup::"finance", action in Clampd::Action::"payment", resource is Clampd::Vendor)
+when { !resource.approved || resource.bank_changed_days_ago < "{days}" || !("{groups}".contains(resource.country)) };
+'''
+  [[guardrail.test]]
+  action = "payment.initiate"
+  agent = { groups = ["finance"], containment = "observe" }
+  resource = { vendor = "V-1" }
+  vendors = [{ id = "V-1", approved = false, country = "EE", bank_changed_days_ago = 400 }]
+  expect = "deny"

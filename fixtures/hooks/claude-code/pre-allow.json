@@ -1,0 +1,30 @@
+{
+  "_meta": {
+    "source": "captured live",
+    "tool": "Claude Code 2.1.352",
+    "date": "2026-12-22",
+    "event": "PreToolUse",
+    "note": "session ids and paths replaced with placeholders"
+  },
+  "stdin": {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "/home/dev/.claude/projects/-home-dev-project/00000000-0000-4000-8000-000000000001.jsonl",
+    "cwd": "/home/dev/project",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "model": "claude-haiku-5-5",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "echo hello-allowed",
+      "description": "Echo hello-allowed"
+    },
+    "tool_use_id": "toolu_pre_allow"
+  }
+}

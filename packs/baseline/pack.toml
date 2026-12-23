@@ -1,0 +1,5 @@
+id = "clampd/baseline"
+version = "0.1.0"
+min_engine = "0.0.0"
+status = "stable"
+description = "Containment for coding agents and CI jobs: destructive shell, remote code, credentials, metadata, exfiltration, protected branches and self-modification"

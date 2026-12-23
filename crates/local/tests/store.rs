@@ -1,0 +1,449 @@
+//! `state.db` behaviour the hook relies on (doc 10 §4, §5, §6).
+
+mod common;
+
+use clampd_local::{
+    ApprovalRequest, ApprovalStatus, Body, ResolveError, SESSION_TTL_MS, SavedSession, Store,
+    StoreError,
+};
+use common::*;
+
+const SES: &str = "ses_0193f7c2a1b27c3d8e4f5a6b7c8d9e04";
+
+#[test]
+fn opens_owner_only_with_wal_and_migrates_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("clampd").join("state.db");
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 1);
+    let mode: String = rusqlite_mode(&path);
+    assert_eq!(mode, "wal");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let m = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(m(&path), 0o600);
+        assert_eq!(m(path.parent().unwrap()), 0o700);
+    }
+    let src = s.source_id().unwrap();
+    drop(s);
+    // An existing directory is not changed.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let shared = dir.path().join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+        drop(Store::open(&shared.join("state.db")).unwrap());
+        assert_eq!(
+            std::fs::metadata(&shared).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
+    let s = Store::open(&path).unwrap(); // second open: no migration error
+    assert_eq!(s.source_id().unwrap(), src, "the device id is created once");
+    assert!(src.starts_with("dev-") && src.len() == 20);
+}
+
+fn rusqlite_mode(path: &std::path::Path) -> String {
+    let c = rusqlite::Connection::open(path).unwrap();
+    c.query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn a_newer_schema_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    drop(Store::open(&path).unwrap());
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute(
+        "UPDATE meta SET value = '99' WHERE key = 'schema_version'",
+        [],
+    )
+    .unwrap();
+    drop(c);
+    match Store::open(&path) {
+        Err(StoreError::NewerSchema {
+            found: 99,
+            known: 1,
+        }) => {}
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn sessions_save_with_compare_and_swap() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = open(&dir);
+    let k = key(SES);
+    assert_eq!(s.session(&k, NOW).unwrap(), None);
+    let mut st = state(SES);
+    let b = baseline();
+    s.save_session(
+        SavedSession {
+            state: &st,
+            baseline: &b,
+            expected_seq: None,
+        },
+        NOW,
+    )
+    .unwrap();
+    let got = s.session(&k, NOW).unwrap().unwrap();
+    assert_eq!((got.seq, &got.state), (0, &st));
+    assert_eq!(s.baseline(&b.key).unwrap().as_ref(), Some(&b));
+
+    // A writer that read seq 0 wins; a second writer that also read 0 loses.
+    st.seq = 1;
+    s.save_session(
+        SavedSession {
+            state: &st,
+            baseline: &b,
+            expected_seq: Some(0),
+        },
+        NOW + 1,
+    )
+    .unwrap();
+    let mut stale = st.clone();
+    stale.seq = 1;
+    let e = s.save_session(
+        SavedSession {
+            state: &stale,
+            baseline: &b,
+            expected_seq: Some(0),
+        },
+        NOW + 2,
+    );
+    assert!(matches!(e, Err(StoreError::Conflict)), "{e:?}");
+    // Inserting where a live row exists is a conflict too.
+    let e = s.save_session(
+        SavedSession {
+            state: &stale,
+            baseline: &b,
+            expected_seq: None,
+        },
+        NOW + 2,
+    );
+    assert!(matches!(e, Err(StoreError::Conflict)), "{e:?}");
+    assert_eq!(s.session(&k, NOW + 3).unwrap().unwrap().seq, 1);
+}
+
+#[test]
+fn sessions_expire_a_day_after_the_last_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = open(&dir);
+    let k = key(SES);
+    let st = state(SES);
+    s.save_session(
+        SavedSession {
+            state: &st,
+            baseline: &baseline(),
+            expected_seq: None,
+        },
+        NOW,
+    )
+    .unwrap();
+    assert!(s.session(&k, NOW + SESSION_TTL_MS - 1).unwrap().is_some());
+    let later = NOW + SESSION_TTL_MS;
+    assert_eq!(s.session(&k, later).unwrap(), None);
+    // An expired row is replaced as if absent, and pruning removes it.
+    s.save_session(
+        SavedSession {
+            state: &st,
+            baseline: &baseline(),
+            expected_seq: None,
+        },
+        later,
+    )
+    .unwrap();
+    assert!(s.session(&k, later).unwrap().is_some());
+}
+
+#[test]
+fn idempotent_answers_and_the_race_between_two_hooks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = open(&dir);
+    let id = ("claude-code", "ses-1", "toolu_01");
+    assert_eq!(s.seen(id.0, id.1, id.2, 600_000, NOW).unwrap(), None);
+    assert_eq!(s.remember(id, b"deny:x", 600_000, NOW).unwrap(), None);
+    assert_eq!(
+        s.seen(id.0, id.1, id.2, 600_000, NOW + 1)
+            .unwrap()
+            .as_deref(),
+        Some(&b"deny:x"[..])
+    );
+    // A second hook that decided the same call gets the first answer back.
+    assert_eq!(
+        s.remember(id, b"allow", 600_000, NOW + 2)
+            .unwrap()
+            .as_deref(),
+        Some(&b"deny:x"[..])
+    );
+    // A binding key only counts within 2 s.
+    let bk = ("claude-code", "ses-1", "bnd:sha256:aa");
+    s.remember(bk, b"allow", 2_000, NOW).unwrap();
+    assert!(
+        s.seen(bk.0, bk.1, bk.2, 2_000, NOW + 1_999)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        s.seen(bk.0, bk.1, bk.2, 2_000, NOW + 2_000)
+            .unwrap()
+            .is_none()
+    );
+    // Nothing is remembered for more than 10 minutes, whatever is asked.
+    assert!(
+        s.seen(id.0, id.1, id.2, i64::MAX, NOW + 600_000)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn trust_is_for_one_tree_hash() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir);
+    let root = "/work/repo";
+    assert!(!s.is_trusted(root, &digest(1)).unwrap());
+    s.trust(root, &digest(1), NOW).unwrap();
+    assert!(s.is_trusted(root, &digest(1)).unwrap());
+    assert!(
+        !s.is_trusted(root, &digest(2)).unwrap(),
+        "a change after trust is not trusted"
+    );
+    assert!(!s.is_trusted("/work/other", &digest(1)).unwrap());
+    s.trust(root, &digest(2), NOW + 1).unwrap();
+    assert_eq!(s.trusted_hash(root).unwrap(), Some(digest(2)));
+    assert!(s.untrust(root).unwrap());
+    assert!(!s.untrust(root).unwrap());
+    assert!(!s.is_trusted(root, &digest(2)).unwrap());
+}
+
+#[test]
+fn verified_bundle_digests() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir);
+    assert!(!s.is_verified(&digest(7)).unwrap());
+    s.mark_verified(&digest(7), NOW).unwrap();
+    s.mark_verified(&digest(7), NOW + 1).unwrap();
+    assert!(s.is_verified(&digest(7)).unwrap());
+    assert!(!s.is_verified(&digest(8)).unwrap());
+}
+
+#[test]
+fn bodies_are_erasable_and_stay_erased() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir);
+    let h = digest(3);
+    assert_eq!(s.body(&h).unwrap(), Body::Missing);
+    s.put_body(&h, b"Read ~/.aws/credentials", NOW).unwrap();
+    assert_eq!(
+        s.body(&h).unwrap(),
+        Body::Present(b"Read ~/.aws/credentials".to_vec())
+    );
+    assert!(s.erase_body(&h, NOW + 5).unwrap());
+    assert!(!s.erase_body(&h, NOW + 6).unwrap());
+    s.put_body(&h, b"again", NOW + 7).unwrap();
+    assert_eq!(
+        s.body(&h).unwrap(),
+        Body::Erased(NOW + 5),
+        "storing again does not undo an erasure"
+    );
+    assert_eq!(s.prune_bodies(NOW + 1).unwrap(), 1);
+    assert_eq!(s.body(&h).unwrap(), Body::Missing);
+}
+
+#[test]
+fn a_lock_held_by_another_process_times_out_as_busy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    let mut s = Store::open(&path).unwrap();
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let start = std::time::Instant::now();
+    let st = state(SES);
+    let e = s
+        .save_session(
+            SavedSession {
+                state: &st,
+                baseline: &baseline(),
+                expected_seq: None,
+            },
+            NOW,
+        )
+        .unwrap_err();
+    let waited = start.elapsed();
+    assert!(e.is_busy(), "{e:?}");
+    assert!(
+        waited >= std::time::Duration::from_millis(1900),
+        "{waited:?}"
+    );
+    assert!(
+        waited < std::time::Duration::from_secs(4),
+        "the hook's 5 s deadline holds: {waited:?}"
+    );
+    other.execute_batch("ROLLBACK").unwrap();
+    s.save_session(
+        SavedSession {
+            state: &st,
+            baseline: &baseline(),
+            expected_seq: None,
+        },
+        NOW,
+    )
+    .unwrap();
+}
+
+fn request(binding: u8) -> ApprovalRequest {
+    ApprovalRequest {
+        client: "claude-code".into(),
+        session: "ses-1".into(),
+        binding: digest(binding),
+        tool: "Read".into(),
+        summary: "Read /home/dev/.aws/credentials".into(),
+        reasons: vec!["policy.clampd.tier.guard_attended".into()],
+        remember: Vec::new(),
+        root: None,
+    }
+}
+
+#[test]
+fn hold_approve_retry_allows_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = open(&dir);
+    let a = s.open_approval(&request(1), NOW).unwrap();
+    assert_eq!(a.status, ApprovalStatus::Pending);
+    assert_eq!(a.code.len(), 5);
+    assert!(
+        a.code
+            .bytes()
+            .all(|b| clampd_local::CODE_ALPHABET.contains(&b)),
+        "{}",
+        a.code
+    );
+    // A retry while pending keeps the same code.
+    assert_eq!(
+        s.open_approval(&request(1), NOW + 1_000).unwrap().code,
+        a.code
+    );
+    assert_eq!(s.open_approvals(NOW + 1_000).unwrap().len(), 1);
+
+    // The user types it in lower case with spaces.
+    let typed = format!(" {} ", a.code.to_lowercase());
+    let ok = s
+        .resolve(&typed, true, "user", NOW + 60_000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(ok.status, ApprovalStatus::Approved);
+    assert_eq!(ok.expires_at, NOW + 60_000 + clampd_local::APPROVAL_TTL_MS);
+    assert!(s.open_approvals(NOW + 60_000).unwrap().is_empty());
+
+    // The retry finds it, consumes it once; a second retry does not.
+    let found = s
+        .approval_for("ses-1", &digest(1), NOW + 61_000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.status, ApprovalStatus::Approved);
+    assert!(s.consume(&found.code, NOW + 61_000).unwrap());
+    assert!(!s.consume(&found.code, NOW + 61_001).unwrap());
+    assert_eq!(
+        s.approval_for("ses-1", &digest(1), NOW + 61_002).unwrap(),
+        None
+    );
+    // The next hold of the same call opens a new approval.
+    let again = s.open_approval(&request(1), NOW + 62_000).unwrap();
+    assert_eq!(again.status, ApprovalStatus::Pending);
+}
+
+#[test]
+fn an_approval_covers_only_its_own_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = open(&dir);
+    let a = s.open_approval(&request(1), NOW).unwrap();
+    s.resolve(&a.code, true, "user", NOW + 1).unwrap().unwrap();
+    assert_eq!(
+        s.approval_for("ses-1", &digest(2), NOW + 2).unwrap(),
+        None,
+        "other arguments"
+    );
+    assert_eq!(
+        s.approval_for("ses-2", &digest(1), NOW + 2).unwrap(),
+        None,
+        "other session"
+    );
+    let b = s.open_approval(&request(2), NOW + 3).unwrap();
+    assert_ne!(a.code, b.code);
+}
+
+#[test]
+fn denied_and_expired_approvals() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = open(&dir);
+    let a = s.open_approval(&request(1), NOW).unwrap();
+    let d = s.resolve(&a.code, false, "user", NOW + 1).unwrap().unwrap();
+    assert_eq!(d.status, ApprovalStatus::Denied);
+    // The retry is told it was denied, and cannot consume it.
+    assert_eq!(
+        s.approval_for("ses-1", &digest(1), NOW + 2)
+            .unwrap()
+            .unwrap()
+            .status,
+        ApprovalStatus::Denied
+    );
+    assert!(!s.consume(&a.code, NOW + 2).unwrap());
+    assert_eq!(
+        s.resolve(&a.code, true, "user", NOW + 3).unwrap(),
+        Err(ResolveError::NotPending(ApprovalStatus::Denied))
+    );
+    assert_eq!(
+        s.resolve("ZZZZZ", true, "user", NOW).unwrap(),
+        Err(ResolveError::NotFound)
+    );
+
+    // Pending for 10 minutes, then it cannot be approved.
+    let p = s.open_approval(&request(5), NOW).unwrap();
+    let late = NOW + clampd_local::APPROVAL_TTL_MS;
+    assert_eq!(
+        s.resolve(&p.code, true, "user", late).unwrap(),
+        Err(ResolveError::Expired)
+    );
+    // Approved but unused for 10 minutes: not usable.
+    let q = s.open_approval(&request(6), NOW).unwrap();
+    s.resolve(&q.code, true, "user", NOW + 1).unwrap().unwrap();
+    assert!(
+        !s.consume(&q.code, NOW + 1 + clampd_local::APPROVAL_TTL_MS)
+            .unwrap()
+    );
+}
+
+#[test]
+fn an_unknown_stored_state_is_not_approved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    let mut s = Store::open(&path).unwrap();
+    let a = s.open_approval(&request(1), NOW).unwrap();
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute("UPDATE approvals_local SET state = 42", [])
+        .unwrap();
+    assert_eq!(
+        s.approval(&a.code).unwrap().unwrap().status,
+        ApprovalStatus::Unspecified
+    );
+    assert!(!s.consume(&a.code, NOW + 1).unwrap());
+    assert_eq!(s.approval_for("ses-1", &digest(1), NOW + 1).unwrap(), None);
+}
+
+#[test]
+fn once_every_is_once_per_period() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = open(&dir);
+    assert!(s.once_every("prune", 1_000, NOW).unwrap());
+    assert!(!s.once_every("prune", 1_000, NOW + 999).unwrap());
+    assert!(s.once_every("other", 1_000, NOW + 999).unwrap());
+    assert!(s.once_every("prune", 1_000, NOW + 1_000).unwrap());
+    assert!(
+        s.once_every("prune", 1_000, NOW - 5).unwrap(),
+        "a clock that went back runs it"
+    );
+}

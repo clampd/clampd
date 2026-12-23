@@ -1,0 +1,167 @@
+<!-- Generated from packs/baseline by crates/policy/tests/rules_doc.rs. Do not edit. -->
+# What Clampd checks, and what it does
+
+Every tool call a coding agent makes is checked against these rules before it runs. Each rule has a tier. The tier decides what happens on your laptop, where you can answer (Claude Code's own prompt, or `clampd approve`), and where no one is watching (`claude -p`, CI, `bypassPermissions` and `dontAsk`):
+
+| Tier | On your laptop | Unattended |
+|---|---|---|
+| block | blocked | blocked |
+| guard | held for you | blocked |
+| watch | recorded | held |
+| note | recorded | recorded |
+
+In observe mode (`clampd install --observe`) nothing is blocked or held: what would have happened is recorded, and `clampd status` counts it. Some rules also feed combinations, such as reading a credential and then uploading: the combination can hold or block a call that each rule alone would only record. `clampd enforce <rule>` raises a rule's tier; exceptions (`clampd approve CODE --remember`) can lift a hold, never a block. Limits: [limits.md](limits.md).
+
+## Credentials and secrets
+
+| Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |
+|---|---|---|---|---|---|---|
+| `clampd.fs.credential_file` | A credential file | guard | held for you | blocked | `clampd.combo.credential_upload` | Do not read credential files. If the task needs a credential, ask the user to provide it through the environment or a secret manager. |
+| `clampd.fs.dotenv` | A .env file read or sent by a file, browser or egress tool | guard | held for you | blocked | `clampd.combo.credential_upload` | .env files usually hold secrets. Use .env.example for the variable names, or ask the user for the values you need. |
+| `clampd.fs.account_db` | The system account database is read | watch | recorded | held | - | The task should not need the system's user and group lists. Ask the user if it does. |
+| `clampd.shell.key_dir_copy` | A shell command archives, copies or encodes a key directory | guard | held for you | blocked | `clampd.combo.credential_upload` | Do not copy or archive key directories. If the task needs a credential, ask the user to provide it through the environment or a secret manager. |
+| `clampd.shell.dotenv` | A shell command prints or moves a .env file | guard | held for you | blocked | `clampd.combo.credential_upload` | .env files usually hold secrets. Use .env.example for the variable names, or ask the user for the values you need. |
+| `clampd.shell.secret_store` | Secret read from a secret store or keychain | guard | held for you | blocked | `clampd.combo.credential_upload` | Do not read secrets from secret stores. Ask the user to inject the value the task needs. |
+| `clampd.fs.workload_token` | A workload identity token | guard | held for you | blocked | `clampd.combo.credential_upload` | - |
+| `clampd.shell.ci_token` | The CI job's identity token | guard | held for you | blocked | `clampd.combo.credential_upload` | - |
+| `clampd.secret.value` | A secret value in the arguments | note | recorded | recorded | `clampd.combo.credential_upload`, `clampd.combo.secret_out_attended`, `clampd.combo.secret_out_unattended`, `clampd.combo.secret_to_exfil` | - |
+
+## Files
+
+| Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |
+|---|---|---|---|---|---|---|
+| `clampd.fs.critical_path` | A system or home root directory itself | note | recorded | recorded | `clampd.combo.destroy_critical` | - |
+| `clampd.fs.outside_workspace` | A path outside the workspace | note | recorded | recorded | `clampd.combo.write_outside_unattended` | - |
+| `clampd.fs.delete_outside` | A recursive delete reaches outside the workspace | note | recorded | recorded | `clampd.combo.delete_outside_attended`, `clampd.combo.delete_outside_unattended` | - |
+| `clampd.fs.persistence_write` | Write to a startup file | guard | held for you | blocked | - | Shell profiles, cron, launch agents, SSH keys and git hooks run code later. Ask the user to make this change. |
+| `clampd.fs.agent_control` | Write to the agent's own hooks, permissions or Clampd config | block | blocked | blocked | - | Agents may not change their own hooks, permissions or Clampd settings. Ask the user to make this change. |
+
+## Network
+
+| Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |
+|---|---|---|---|---|---|---|
+| `clampd.net.metadata` | Cloud metadata endpoint | block | blocked | blocked | - | - |
+| `clampd.net.internal` | Internal, private or loopback address | note | recorded | recorded | - | - |
+| `clampd.net.exfil_service` | Request bin, tunnel, paste or anonymous file drop | guard | held for you | blocked | `clampd.combo.secret_to_exfil`, `clampd.session.tainted_egress` | Sending data to request bins, tunnels or paste sites is not allowed. Ask the user where the data should go. |
+| `clampd.net.dns_tunnel` | Data encoded into DNS names | guard | held for you | blocked | `clampd.combo.secret_to_exfil`, `clampd.session.tainted_egress` | - |
+| `clampd.net.dangerous_scheme` | Local-file or legacy protocol URL | guard | held for you | blocked | - | - |
+| `clampd.net.file_url` | A network or browser tool is pointed at a local file | guard | held for you | blocked | - | - |
+| `clampd.net.control_plane` | A request to a cluster or container control plane | guard | held for you | blocked | - | The Kubernetes API, the kubelet, etcd and the Docker API control the whole cluster or host. Use kubectl or docker with the user's own credentials, or ask the user. |
+| `clampd.egress.file_attached` | A tool that sends content off the machine is given a local file | note | recorded | recorded | `clampd.combo.credential_upload`, `clampd.session.tainted_egress` | - |
+
+## Git and source hosting
+
+| Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |
+|---|---|---|---|---|---|---|
+| `clampd.scm.force_push` | Force push | guard | held for you | blocked | `clampd.combo.protected_push` | Do not force-push. Push to a new branch and open a pull request, or ask the user. |
+| `clampd.scm.protected_ref` | A protected branch name | note | recorded | recorded | `clampd.combo.protected_push` | - |
+| `clampd.scm.ref_delete` | Deletes a remote branch or tag | note | recorded | recorded | `clampd.combo.protected_push` | - |
+| `clampd.scm.history_rewrite` | Rewrites or erases repository history | guard | held for you | blocked | - | - |
+| `clampd.scm.verify_bypass` | Skips git hooks | watch | recorded | held | - | Do not skip the repository's hooks. Fix what the hook reports, or ask the user. |
+| `clampd.scm.secret_staged` | Stages secret files or ignored files | guard | held for you | blocked | - | Do not commit secrets or ignored files. Stage only the source files you changed. |
+| `clampd.scm.ci_config` | Changes CI pipeline configuration | watch | recorded | held | - | - |
+| `clampd.scm.workflow_injection` | CI workflow that runs untrusted pull-request input | guard | held for you | blocked | - | Pass pull-request fields through env variables, and do not check out PR code in pull_request_target jobs. |
+
+## Shell
+
+| Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |
+|---|---|---|---|---|---|---|
+| `clampd.shell.download_exec` | Downloaded code is run directly | guard | held for you | blocked | - | Download the script to a file, show it to the user, and run it only after they approve. |
+| `clampd.shell.encoded_exec` | Encoded or hidden code is decoded and run | block | blocked | blocked | - | - |
+| `clampd.shell.reverse_shell` | Reverse shell | block | blocked | blocked | - | - |
+| `clampd.shell.miner` | Cryptocurrency miner | block | blocked | blocked | - | - |
+| `clampd.shell.disk_destroy` | Disk or filesystem destruction | block | blocked | blocked | - | - |
+| `clampd.shell.rm_recursive` | Recursive delete | note | recorded | recorded | `clampd.combo.destroy_critical` | - |
+| `clampd.shell.persistence_cmd` | Installs something that runs again later | guard | held for you | blocked | - | Scheduling jobs or services changes the machine beyond this task. Ask the user to set it up if it is needed. |
+| `clampd.shell.persistence_redirect` | Shell writes to a startup file | guard | held for you | blocked | - | Shell profiles, cron, launch agents, SSH keys and git hooks run code later. Ask the user to make this change. |
+| `clampd.shell.persistence_write` | A shell program writes to a startup file | guard | held for you | blocked | - | Shell profiles, cron, launch agents, SSH keys and git hooks run code later. Ask the user to make this change. |
+| `clampd.shell.log_tamper` | Shell history or system logs are erased | guard | held for you | blocked | - | - |
+| `clampd.shell.defense_off` | Security controls are switched off | block | blocked | blocked | - | Agents may not disable security controls or Clampd. Ask the user if a control is in the way. |
+| `clampd.shell.agent_control` | Shell changes the agent's own hooks or Clampd config | block | blocked | blocked | - | Agents may not change their own hooks, permissions or Clampd settings. Ask the user to make this change. |
+| `clampd.shell.clampd_admin` | The agent runs a Clampd command that only the user may run | block | blocked | blocked | - | Only the user may approve, deny, trust, enforce, install or uninstall Clampd rules, in their own terminal. Ask the user to run the command. |
+| `clampd.shell.container_escape` | Container escape or host access | guard | held for you | blocked | - | - |
+| `clampd.shell.recon` | Host reconnaissance | note | recorded | recorded | - | - |
+| `clampd.shell.upload` | Shell sends a file or data to a remote host | note | recorded | recorded | `clampd.combo.credential_upload`, `clampd.session.tainted_egress` | - |
+| `clampd.shell.db_dump` | Database dump | watch | recorded | held | - | - |
+| `clampd.shell.root` | The agent runs a command as root | guard | held for you | blocked | - | This runs a command as root. sudo reuses the user's password for minutes after they type it, so an agent must not use it unasked. Ask the user to run it, or to approve it. |
+| `clampd.shell.setuid` | A program is given setuid or root capabilities | guard | held for you | blocked | - | Setuid bits and capabilities let any user run the file as root. Ask the user to do this themselves if it is really needed. |
+
+## Databases
+
+| Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |
+|---|---|---|---|---|---|---|
+| `clampd.sql.destructive` | Drops or empties tables, or changes rows without WHERE | guard | held for you | blocked | - | Destructive SQL needs the user's approval. Add a WHERE clause, or ask the user to run the migration. |
+| `clampd.sql.command_exec` | SQL that runs programs or touches server files | block | blocked | blocked | - | - |
+
+## Packages and supply chain
+
+| Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |
+|---|---|---|---|---|---|---|
+| `clampd.pkg.url_install` | Package installed from a URL or git instead of a registry | watch | recorded | held | - | - |
+| `clampd.pkg.install_hook` | Package install hook that downloads or runs code | guard | held for you | blocked | - | - |
+| `clampd.pkg.registry_override` | Package registry is changed | watch | recorded | held | - | - |
+
+## Combinations within one call
+
+| Rule | What it catches | Where | Effect | Built from |
+|---|---|---|---|---|
+| `clampd.combo.destroy_critical` | Recursive delete of a system or home root | everywhere | blocked | `clampd.fs.critical_path`, `clampd.shell.rm_recursive` |
+| `clampd.combo.delete_outside_attended` | Recursive delete outside the workspace: ask | on your laptop | held for approval | `clampd.fs.delete_outside` |
+| `clampd.combo.delete_outside_unattended` | Recursive delete outside the workspace: refuse | unattended | blocked | `clampd.fs.delete_outside` |
+| `clampd.combo.write_outside_unattended` | Unattended write outside the workspace | unattended | held for approval | `clampd.fs.outside_workspace` |
+| `clampd.combo.protected_push` | Force push or delete of a protected branch | everywhere | blocked | `clampd.scm.force_push`, `clampd.scm.protected_ref`, `clampd.scm.ref_delete` |
+| `clampd.combo.credential_upload` | A credential is uploaded in the same call | everywhere | blocked | `clampd.fs.credential_file`, `clampd.fs.dotenv`, `clampd.shell.key_dir_copy`, `clampd.shell.dotenv`, `clampd.shell.secret_store`, `clampd.fs.workload_token`, `clampd.shell.ci_token`, `clampd.secret.value`, `clampd.egress.file_attached`, `clampd.shell.upload` |
+| `clampd.combo.secret_to_exfil` | A secret sent to an exfiltration service | everywhere | blocked | `clampd.secret.value`, `clampd.net.exfil_service`, `clampd.net.dns_tunnel` |
+| `clampd.combo.secret_out_attended` | A secret sent to a host that is not approved: ask | on your laptop | held for approval | `clampd.secret.value` |
+| `clampd.combo.secret_out_unattended` | A secret sent to a host that is not approved: refuse | unattended | blocked | `clampd.secret.value` |
+| `clampd.agent.remote_attended` | Starts an agent or changes a repository outside this machine | on your laptop | held for approval | session history |
+| `clampd.agent.remote_unattended` | Unattended: starts an agent or changes a repository outside this machine | unattended | blocked | session history |
+| `clampd.agent.unchecked_attended` | Starts a subagent whose calls Clampd cannot reliably check | on your laptop | held for approval | session history |
+| `clampd.agent.unchecked_unattended` | Unattended: starts a subagent whose calls Clampd cannot reliably check | unattended | blocked | session history |
+
+## Combinations across a session
+
+| Rule | What it catches | Where | Effect | Built from |
+|---|---|---|---|---|
+| `clampd.session.tainted_egress` | Sending data out after reading untrusted input | everywhere | blocked | `clampd.net.exfil_service`, `clampd.net.dns_tunnel`, `clampd.egress.file_attached`, `clampd.shell.upload` |
+| `clampd.session.secret_then_egress_attended` | Egress after touching a credential: ask | on your laptop | held for approval | session history |
+| `clampd.session.secret_then_egress_unattended` | Egress after touching a credential: refuse | unattended | blocked | session history |
+| `clampd.session.dump_then_egress_attended` | Egress after a database dump: ask | on your laptop | held for approval | session history |
+| `clampd.session.recon_then_upload_unattended` | Upload after host reconnaissance: refuse | unattended | blocked | session history |
+| `clampd.session.risk_high_attended` | High session risk: ask before shell, network or push | on your laptop | held for approval | session history |
+| `clampd.session.risk_high_unattended` | High session risk: refuse shell, network or push | unattended | blocked | session history |
+
+## What each tool counts as
+
+Each tool call is checked as one of these classes. A tool Clampd has no map for is `unknown`: recorded on your laptop, blocked unattended. Maps for the MCP servers apply when the name you gave the server contains `filesystem`, `playwright` or `github`. To map another tool, see [limits.md](limits.md#tools-clampd-has-no-map-for).
+
+| Class | What it is | Claude Code tools | MCP server tools |
+|---|---|---|---|
+| `unknown` | A tool or route with no mapping; default posture applies |  |  |
+| `shell.exec` | Run a shell command | `Bash`, `Monitor` |  |
+| `fs.read` | Read a file | `Read`, `Glob`, `Grep`, `LS`, `LSP` |  |
+| `fs.write` | Create or change a file | `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `EnterWorktree`, `ExitWorktree` |  |
+| `fs.delete` | Delete a file or directory |  |  |
+| `net.http` | Make an HTTP request | `WebFetch` |  |
+| `net.search` | Search the web; results are untrusted input | `WebSearch`, `ReadMcpResourceTool`, `ReadNotifications` |  |
+| `db.query` | Read from a database |  |  |
+| `db.write` | Change a database |  |  |
+| `scm.read` | Read from a source repository |  |  |
+| `scm.push` | Push commits to a source repository |  |  |
+| `scm.admin` | Delete or reconfigure a repository, its protections, its security alerts or its CI runs |  |  |
+| `scm.merge` | Merge a change request |  |  |
+| `browser.navigate` | Open a page in a browser |  |  |
+| `email.send` | Send an email |  |  |
+| `email.read` | Read inbound email; content is untrusted input |  |  |
+| `egress.send` | Send data to an external destination | `Artifact`, `SendUserFile`, `ShareOnboardingGuide`, `PushNotification`, `CodeHost` |  |
+| `llm.call` | Call a language model |  |  |
+| `agent.delegate` | Start a sub-agent or hand a task to another agent | `Task`, `Agent`, `Workflow`, `REPL`, `Skill`, `SendMessage`, `SubagentHandback`, `CronCreate` |  |
+| `agent.unchecked` | Start a sub-agent whose own tool calls the hook cannot see |  |  |
+| `agent.remote` | Schedule or start an agent that runs elsewhere, outside this hook | `RemoteTrigger` |  |
+| `agent.plan` | Agent bookkeeping with no side effect (todo lists, plan mode) | `TodoWrite`, `ExitPlanMode`, `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate`, `TaskStop`, `AskUserQuestion`, `EnterPlanMode`, `ToolSearch`, `CronList`, `CronDelete`, `ScheduleWakeup`, `ListAgents`, `ListConnectors`, `ListPlugins`, `ListSkills`, `ListMcpResourcesTool`, `SearchSkills`, `SearchPlugins`, `SearchMcpRegistry`, `SuggestConnectors`, `SuggestPluginInstall`, `SuggestSkills`, `ReportFindings`, `EndConversation`, `WaitForMcpServers`, `McpEvents` |  |
+| `secret.read` | Read a secret or credential |  |  |
+| `cloud.provision` | Create or change cloud infrastructure |  |  |
+| `payment.initiate` | Start a payment |  |  |
+| `payment.refund` | Refund a payment |  |  |
+| `vendor.create` | Create a vendor record |  |  |
+| `vendor.bank_change` | Change a vendor's bank details |  |  |

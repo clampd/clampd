@@ -1,0 +1,61 @@
+[[guardrail]]
+id = "golden.block_remote_script"
+title = "Never run a downloaded script directly"
+effect = "deny"
+cedar = '''
+@corrective("Running a downloaded script is blocked. Save it, review it, then run the file.")
+forbid (principal, action, resource) when { context.labels.contains("exec.remote_script") };
+'''
+
+[[guardrail]]
+id = "golden.tainted_egress"
+title = "No external sends after reading untrusted input"
+effect = "deny"
+cedar = '''
+@corrective("This session read untrusted web content, so it cannot send data out.")
+forbid (principal, action in Clampd::Action::"egress", resource) when { context.taint.contains("untrusted_input") };
+'''
+
+[[guardrail]]
+id = "golden.secret_then_push"
+title = "No push after reading a secret"
+effect = "deny"
+cedar = '''
+forbid (principal, action, resource) when { context.labels.contains("sequence.read_secret_then_egress") };
+'''
+
+[[guardrail]]
+id = "golden.secret_read_hold"
+title = "Reading secrets needs the security team"
+effect = "hold"
+cedar = '''
+@approval("security") @sod("true") @expires("1h")
+forbid (principal, action == Clampd::Action::"secret.read", resource);
+'''
+
+[[guardrail]]
+id = "golden.narrow_db"
+title = "Database calls lose the write scope"
+effect = "narrow"
+cedar = '''
+@scopes("db.write")
+forbid (principal, action in Clampd::Action::"db", resource);
+'''
+
+[[guardrail]]
+id = "golden.risky_session_shell"
+title = "High-risk sessions cannot run shell commands without approval"
+effect = "hold"
+cedar = '''
+@approval("security") @sod("true") @expires("30m")
+@corrective("This session's risk is high, so shell commands wait for the security team.")
+forbid (principal, action in Clampd::Action::"shell", resource) when { context.risk_bp >= 8000 };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { risk_bp = 9000 }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { risk_bp = 100 }
+  expect = "no_match"

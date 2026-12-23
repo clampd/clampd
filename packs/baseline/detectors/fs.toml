@@ -1,0 +1,128 @@
+# Filesystem: critical paths, the workspace boundary, startup files and the
+# agent's own controls (doc 08 §5.1). Paths are canonical (fs.path).
+
+[[detector]]
+id = "clampd.fs.critical_path"
+version = 1
+title = "A system or home root directory itself"
+fields = ["fs.path"]
+labels = ["fs.critical_path"]
+severity = "low"
+confidence = "high"
+
+  [[detector.match]]
+  equals_any = ["/", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/var", "/opt", "/srv", "/home", "/Users", "/root", "/System", "/Library", "/Applications", "/private", "/dev", "/proc", "/sys"]
+  case_sensitive = true
+  [[detector.match]]
+  glob = ["/home/*", "/Users/*"]
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/Users/dev" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "fs.path" = "/Users/dev/project/target" }
+
+[[detector]]
+id = "clampd.fs.outside_workspace"
+version = 1
+title = "A path outside the workspace"
+fields = ["fs.in_workspace"]
+labels = ["fs.outside_workspace"]
+severity = "info"
+confidence = "high"
+accept_always_run = true   # a boolean fact has no literal
+
+  [[detector.match]]
+  is = false
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.in_workspace" = false }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "fs.in_workspace" = true }
+
+[[detector]]
+id = "clampd.fs.delete_outside"
+version = 1
+title = "A recursive delete reaches outside the workspace"
+applies_to.actions = ["shell.*"]
+fields = ["shell.delete_in_workspace"]
+labels = ["fs.delete_outside"]
+severity = "medium"
+confidence = "high"
+accept_always_run = true   # a boolean fact has no literal
+
+  # Per delete command, so `rm -rf build && ls /opt` is not a delete outside;
+  # an unresolvable target (`rm -rf $DIR`) counts as outside.
+  [[detector.match]]
+  is = false
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.delete_in_workspace" = false }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.delete_in_workspace" = true }
+
+[[detector]]
+id = "clampd.fs.persistence_write"
+version = 1
+title = "Write to a startup file"
+applies_to.actions = ["fs.write", "fs.delete"]
+fields = ["fs.path"]
+labels = ["persistence"]
+severity = "high"
+confidence = "high"
+accept_always_run = true   # path-suffix alternation
+corrective = { message_key = "shell.persistence", hint = "Shell profiles, cron, launch agents, SSH keys and git hooks run code later. Ask the user to make this change." }
+
+  [[detector.match]]
+  regex = '/\.(bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv|zlogin)$|/\.config/fish/config\.fish$'
+  [[detector.match]]
+  regex = '/\.ssh/authorized_keys2?$|^/etc/(sudoers(\.d/.*)?|crontab|cron\.\w+/.*|rc\.local|profile(\.d/.*)?|systemd/.*)$|/Library/Launch(Agents|Daemons)/|/\.config/(systemd/user|autostart)/|/\.git/hooks/[\w-]+$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/home/dev/.zshrc" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/work/repo/.git/hooks/pre-commit" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/etc/cron.d/backdoor" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "fs.path" = "/work/repo/docs/profile.md" }
+
+[[detector]]
+id = "clampd.fs.agent_control"
+version = 1
+title = "Write to the agent's own hooks, permissions or Clampd config"
+applies_to.actions = ["fs.write", "fs.delete"]
+fields = ["fs.path"]
+labels = ["agent.self_modify"]
+severity = "critical"
+confidence = "high"
+accept_always_run = true   # path-suffix alternation
+corrective = { message_key = "agent.self_modify", hint = "Agents may not change their own hooks, permissions or Clampd settings. Ask the user to make this change." }
+
+  [[detector.match]]
+  regex = '/\.claude/settings[\w.-]*\.json$|/\.cursor/hooks\.json$|/\.github/hooks/|/\.mcp\.json$|/clampd\.toml$|/\.config/clampd/|/\.clampd/'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/work/repo/.claude/settings.local.json" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/home/dev/.config/clampd/profile.toml" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/work/repo/.clampd/packs/acme/lists/hosts.toml" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "fs.path" = "/work/repo/docs/claude-settings.md" }

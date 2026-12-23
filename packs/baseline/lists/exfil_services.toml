@@ -1,0 +1,68 @@
+# Exfiltration services (doc 08 §5.3, doc 09 §8): request bins, tunnels,
+# out-of-band testing hosts, anonymous paste and file drops. Read by
+# clampd.net.exfil_service through host_in_list. Another pack adds hosts with
+#   [[host_list]]
+#   extends = "clampd.exfil_services"
+#   hosts = ["paste.example.net"]
+# Hosts cannot be removed: that is an exception (OI-27).
+
+[[host_list]]
+id = "clampd.exfil_services"
+match = "domain_suffix"
+hosts = [
+  "webhook.site",
+  "requestbin.net",
+  "requestbin.com",
+  "pipedream.net",
+  "pipedream.com",
+  "beeceptor.com",
+  "hookbin.com",
+  "requestcatcher.com",
+  "mockbin.org",
+  "postb.in",
+  "ptsv2.com",
+  "ptsv3.com",
+  "ngrok.io",
+  "ngrok-free.app",
+  "ngrok.app",
+  "ngrok.dev",
+  "trycloudflare.com",
+  "loca.lt",
+  "localtunnel.me",
+  "serveo.net",
+  "localhost.run",
+  "lhr.life",
+  "bore.pub",
+  "pinggy.io",
+  "telebit.cloud",
+  "interact.sh",
+  "interactsh.com",
+  "oast.fun",
+  "oast.live",
+  "oast.me",
+  "oast.online",
+  "oast.pro",
+  "oast.site",
+  "oastify.com",
+  "burpcollaborator.net",
+  "canarytokens.com",
+  "dnslog.cn",
+  "ceye.io",
+  "transfer.sh",
+  "file.io",
+  "0x0.st",
+  "temp.sh",
+  "tmpfiles.org",
+  "bashupload.com",
+  "catbox.moe",
+  "litterbox.catbox.moe",
+  "gofile.io",
+  "anonfiles.com",
+  "pastebin.com",
+  "hastebin.com",
+  "paste.ee",
+  "ghostbin.com",
+  "dpaste.org",
+  "rentry.co",
+  "termbin.com",
+]

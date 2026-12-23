@@ -1,0 +1,33 @@
+{
+  "_meta": {
+    "source": "constructed from vendor documentation, NOT captured live",
+    "doc": "https://docs.grok.com/build/agents-window/hooks (redirected from cursor.com/docs/agent/hooks)",
+    "date": "2026-12-22",
+    "status": "unverified",
+    "event": "beforeMCPExecution",
+    "note": "tool_input is a JSON string here"
+  },
+  "stdin": {
+    "conversation_id": "00000000-0000-4000-8000-000000000011",
+    "generation_id": "00000000-0000-4000-8000-000000000012",
+    "model": "<model>",
+    "model_id": "<model-id>",
+    "model_params": {},
+    "cursor_version": "<version>",
+    "workspace_roots": [
+      "/home/dev/project"
+    ],
+    "user_email": "dev@example.org",
+    "transcript_path": "/home/dev/.cursor/<transcript>",
+    "hook_event_name": "beforeMCPExecution",
+    "tool_name": "create_issue",
+    "tool_input": "{\"title\":\"x\"}",
+    "mcp_server_name": "github",
+    "url": "https://mcp.example.org/mcp"
+  },
+  "expected_output_shape": {
+    "permission": "deny",
+    "user_message": "<shown to the user>",
+    "agent_message": "<fed back to the agent>"
+  }
+}

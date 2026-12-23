@@ -1,0 +1,95 @@
+# Fuzz targets for the engine's parsers (doc 05 §3.4) and the hook input
+# (doc 10 §16). Not part of the main
+# workspace: needs nightly. Run: cargo +nightly fuzz run <target>
+[package]
+name = "clampd-engine-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+serde_json = "1"
+toml = "1.2.3"
+regex = "1.13.2"
+clampd-engine = { path = ".." }
+clampd-packs = { path = "../../packs" }
+clampd-policy = { path = "../../policy" }
+clampd-hook = { path = "../../hook" }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "normalize"
+path = "fuzz_targets/normalize.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "extract_shell"
+path = "fuzz_targets/extract_shell.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "extract_sql_url_path"
+path = "fuzz_targets/extract_sql_url_path.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "extract_json"
+path = "fuzz_targets/extract_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "detect_differential"
+path = "fuzz_targets/detect_differential.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy_compile"
+path = "fuzz_targets/policy_compile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "session"
+path = "fuzz_targets/session.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decide_baseline"
+path = "fuzz_targets/decide_baseline.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "simulate_readers"
+path = "fuzz_targets/simulate_readers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hook_input"
+path = "fuzz_targets/hook_input.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,20 @@
+{
+  "conversation_id": "9d3e2395-d5d3-497a-b880-2da48c2c350f",
+  "generation_id": "251bc9c2-d00c-4c6f-9413-ebc65e2b3503",
+  "model": "headless",
+  "model_id": "headless",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "/work/repo/src/main.rs"
+  },
+  "tool_use_id": "call-b9c8782e-e08d-4ae6-a512-9484320a05b7-1\nfc_d38c3d0d-f944-90c6-add3-b1c348557ff0_1",
+  "parent_agent_id": "251bc9c2-d00c-4c6f-9413-ebc65e2b3503",
+  "session_id": "9d3e2395-d5d3-497a-b880-2da48c2c350f",
+  "hook_event_name": "preToolUse",
+  "cursor_version": "headless",
+  "workspace_roots": [
+    "/work/repo"
+  ],
+  "user_email": null,
+  "transcript_path": null
+}

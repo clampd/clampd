@@ -1,0 +1,151 @@
+{
+  "$defs": {
+    "BundleInfo": {
+      "description": "The bundle a command used.",
+      "properties": {
+        "digest": {
+          "description": "`sha256:<hex>` over every bundle source.",
+          "type": "string"
+        },
+        "mode": {
+          "description": "Profile mode.",
+          "type": "string"
+        },
+        "packs": {
+          "description": "Packs in load order.",
+          "items": {
+            "$ref": "#/$defs/PackRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "digest",
+        "mode",
+        "packs"
+      ],
+      "type": "object"
+    },
+    "LintFinding": {
+      "description": "One lint finding (doc 09 §5).",
+      "properties": {
+        "id": {
+          "description": "Stable id, `L001`…",
+          "type": "string"
+        },
+        "message": {
+          "description": "What is wrong.",
+          "type": "string"
+        },
+        "rule": {
+          "description": "Detector, guardrail, rule or case, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity",
+          "description": "Error or warning."
+        },
+        "source": {
+          "description": "Source file, `<pack id>/<path>`, or the profile.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "severity",
+        "source",
+        "message"
+      ],
+      "type": "object"
+    },
+    "PackRef": {
+      "description": "A pack in a bundle.",
+      "properties": {
+        "id": {
+          "description": "`owner/name`.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "A directory, or `built-in`.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Semver.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "origin"
+      ],
+      "type": "object"
+    },
+    "Severity": {
+      "description": "Lint finding severity.",
+      "oneOf": [
+        {
+          "const": "error",
+          "description": "Counts against exit code 1.",
+          "type": "string"
+        },
+        {
+          "const": "warning",
+          "description": "Counts only with `--deny-warnings`.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`clampd policy lint --json`.",
+  "properties": {
+    "bundle": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BundleInfo"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The bundle, when it compiled."
+    },
+    "errors": {
+      "description": "Number of errors.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "findings": {
+      "description": "Findings, sorted.",
+      "items": {
+        "$ref": "#/$defs/LintFinding"
+      },
+      "type": "array"
+    },
+    "v": {
+      "description": "Format version (1).",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "warnings": {
+      "description": "Number of warnings.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "v",
+    "findings",
+    "errors",
+    "warnings"
+  ],
+  "title": "LintReport",
+  "type": "object"
+}

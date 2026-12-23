@@ -1,0 +1,2 @@
+{"session_id":"a","cwd":"/w","tool_name":"Read","tool_input":{"file_path":"/w/x"},"timestamp":1000}
+{"session_id":"a","tool_name":"Bash","tool_input":{"command":"ls"},"timestamp":"2026-12-22T12:00:00.123+02:00"}

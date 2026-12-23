@@ -1,0 +1,312 @@
+{
+  "$defs": {
+    "ActionClass": {
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "type": "string"
+    },
+    "AgentId": {
+      "description": "UUIDv7 with the `agt_` prefix.",
+      "pattern": "^agt_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "Label": {
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "type": "string"
+    },
+    "PatternEntry": {
+      "description": "One recent call.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ActionClass",
+          "description": "Action."
+        },
+        "at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When."
+        },
+        "labels": {
+          "description": "Labels of the call that some sequence refers to, sorted (at most 8).",
+          "items": {
+            "$ref": "#/$defs/Label"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict",
+          "description": "Verdict."
+        }
+      },
+      "required": [
+        "action",
+        "verdict",
+        "at",
+        "labels"
+      ],
+      "type": "object"
+    },
+    "RequestId": {
+      "description": "UUIDv7 with the `req_` prefix.",
+      "pattern": "^req_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "RiskEma": {
+      "description": "Exponentially smoothed risk, in basis points (0 to 10000), so no NaN or\ninfinity can enter.",
+      "properties": {
+        "alpha_bp": {
+          "description": "Smoothing factor used.",
+          "format": "uint16",
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last_at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "Last update."
+        },
+        "value_bp": {
+          "description": "Current value at `last_at`, before any decay since.",
+          "format": "uint16",
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "value_bp",
+        "alpha_bp",
+        "last_at"
+      ],
+      "type": "object"
+    },
+    "RuleId": {
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._/:-]+$",
+      "type": "string"
+    },
+    "SessionId": {
+      "description": "UUIDv7 with the `ses_` prefix.",
+      "pattern": "^ses_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "SessionKey": {
+      "description": "Identifies one session.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Agent."
+        },
+        "root": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Delegation root, so a subtree can be contained as a whole."
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId",
+          "description": "Session."
+        },
+        "tenant": {
+          "$ref": "#/$defs/TenantId",
+          "description": "Tenant."
+        }
+      },
+      "required": [
+        "tenant",
+        "agent",
+        "session",
+        "root"
+      ],
+      "type": "object"
+    },
+    "TaintFlag": {
+      "description": "A session taint flag. An unknown flag decodes as `Unspecified`, which\nguardrails must treat as tainted by every kind.",
+      "oneOf": [
+        {
+          "const": "untrusted_input",
+          "description": "The session read input from an untrusted source.",
+          "type": "string"
+        },
+        {
+          "const": "confidential_read",
+          "description": "The session read confidential data.",
+          "type": "string"
+        },
+        {
+          "const": "external_contact",
+          "description": "The session contacted an external party.",
+          "type": "string"
+        },
+        {
+          "const": "financial_context",
+          "description": "The session is in a financial context.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown: treat as all taints.",
+          "type": "string"
+        }
+      ]
+    },
+    "TaintSource": {
+      "description": "Where a taint came from.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ActionClass",
+          "description": "The action that set it."
+        },
+        "at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When."
+        },
+        "flag": {
+          "$ref": "#/$defs/TaintFlag",
+          "description": "The flag set."
+        },
+        "request_id": {
+          "$ref": "#/$defs/RequestId",
+          "description": "The request."
+        }
+      },
+      "required": [
+        "flag",
+        "action",
+        "at",
+        "request_id"
+      ],
+      "type": "object"
+    },
+    "TenantId": {
+      "description": "UUIDv7 with the `ten_` prefix.",
+      "pattern": "^ten_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "Timestamp": {
+      "description": "Unix time in milliseconds, UTC. The engine never reads the clock; callers pass it in.",
+      "format": "int64",
+      "type": "integer"
+    },
+    "Verdict": {
+      "description": "Outcome of a decision.",
+      "oneOf": [
+        {
+          "const": "deny",
+          "description": "Do not run the call.",
+          "type": "string"
+        },
+        {
+          "const": "hold",
+          "description": "Wait for an approval.",
+          "type": "string"
+        },
+        {
+          "const": "allow_with_obligations",
+          "description": "Run the call and apply the obligations.",
+          "type": "string"
+        },
+        {
+          "const": "allow",
+          "description": "Run the call.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown or missing: treated as `Deny`.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What the engine remembers between calls in a session.",
+  "properties": {
+    "counters": {
+      "additionalProperties": false,
+      "description": "Calls per action class in the window.",
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "created_at": {
+      "$ref": "#/$defs/Timestamp",
+      "description": "Created."
+    },
+    "fired": {
+      "description": "Sequences already signalled in this session (each signals once).",
+      "items": {
+        "$ref": "#/$defs/RuleId"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "key": {
+      "$ref": "#/$defs/SessionKey",
+      "description": "Session."
+    },
+    "recent": {
+      "description": "Recent calls, oldest dropped first (at most 64).",
+      "items": {
+        "$ref": "#/$defs/PatternEntry"
+      },
+      "maxItems": 64,
+      "type": "array"
+    },
+    "risk": {
+      "$ref": "#/$defs/RiskEma",
+      "description": "Smoothed risk."
+    },
+    "seq": {
+      "description": "Calls seen in this session.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "taint": {
+      "description": "Current taint flags.",
+      "items": {
+        "$ref": "#/$defs/TaintFlag"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "taint_sources": {
+      "description": "Where each taint came from, oldest dropped first (at most 16).",
+      "items": {
+        "$ref": "#/$defs/TaintSource"
+      },
+      "maxItems": 16,
+      "type": "array"
+    },
+    "updated_at": {
+      "$ref": "#/$defs/Timestamp",
+      "description": "Last updated."
+    },
+    "v": {
+      "description": "Wire version.",
+      "maximum": 1,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "v",
+    "key",
+    "seq",
+    "taint",
+    "taint_sources",
+    "risk",
+    "fired",
+    "recent",
+    "counters",
+    "created_at",
+    "updated_at"
+  ],
+  "title": "SessionState",
+  "type": "object"
+}

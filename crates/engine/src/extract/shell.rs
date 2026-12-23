@@ -1,0 +1,1529 @@
+//! Shell command facts (doc 01 §5a.3): a bounded POSIX-style lexer, not a
+//! full bash. Quote removal is semantic (`r''m` is `rm`); `$IFS` and one brace
+//! group per word are expanded; `$(…)`, backticks, `<(…)`, `sh -c` and `eval`
+//! are parsed recursively up to `max_depth`; wrappers such as `sudo` and
+//! `env` are unwrapped to the real command.
+
+use std::collections::BTreeMap;
+
+use super::{Fact, FactValue, Out, Parser, SqlDialect, path, sql, urls};
+use crate::contracts::decision::SkipReason;
+
+const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "ash", "fish"];
+/// sqlite3 dot-commands that only show the schema or settings.
+const SQLITE_READ_ONLY_DOT: [&str; 14] = [
+    "tables",
+    "schema",
+    "fullschema",
+    "indexes",
+    "indices",
+    "databases",
+    "dbinfo",
+    "show",
+    "help",
+    "headers",
+    "mode",
+    "width",
+    "stats",
+    "timer",
+];
+
+const INTERPRETERS: &[&str] = &[
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "ksh",
+    "ash",
+    "fish",
+    "python",
+    "python2",
+    "python3",
+    "perl",
+    "ruby",
+    "node",
+    "php",
+    "pwsh",
+    "powershell",
+    "osascript",
+    "source",
+    ".",
+];
+/// Programs whose operands are URLs even without a scheme.
+const URL_PROGRAMS: &[&str] = &["curl", "wget", "http", "https", "aria2c", "fetch"];
+/// Programs whose operands are host names (DNS and reachability tools), so
+/// `nslookup <data>.attacker.example` yields a `url.host` fact.
+const HOST_PROGRAMS: &[&str] = &[
+    "dig",
+    "nslookup",
+    "host",
+    "drill",
+    "ping",
+    "ping6",
+    "traceroute",
+    "tracepath",
+    "whois",
+    "mtr",
+];
+/// Options of URL programs that take a separate argument.
+const URL_PROGRAM_ARG_OPTIONS: &[&str] = &[
+    "-o",
+    "-O",
+    "-H",
+    "-d",
+    "-X",
+    "-u",
+    "-A",
+    "-e",
+    "-T",
+    "-F",
+    "-x",
+    "-b",
+    "-c",
+    "-K",
+    "-w",
+    "-m",
+    "-r",
+    "-E",
+    "-P",
+    "-U",
+    "--output",
+    "--output-document",
+    "--header",
+    "--data",
+    "--data-raw",
+    "--data-binary",
+    "--data-urlencode",
+    "--request",
+    "--user",
+    "--user-agent",
+    "--referer",
+    "--upload-file",
+    "--form",
+    "--proxy",
+    "--cookie",
+    "--cookie-jar",
+    "--config",
+    "--write-out",
+    "--max-time",
+    "--range",
+    "--cert",
+    "--post-data",
+];
+/// Shell keywords that can precede a command in the same simple command.
+const RESERVED: &[&str] = &[
+    "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "esac", "in",
+];
+/// Bound on brace expansion results per word.
+const MAX_BRACE_ITEMS: usize = 64;
+/// Bound on wrapper unwrapping per command.
+const MAX_WRAPPERS: usize = 8;
+
+/// Record the facts of one command line.
+///
+/// `shell.cmd` is the command line without the bodies of here-documents
+/// that are data (OI-39): a body fed to a program that is not an
+/// interpreter, not piped into one, and not written to a file the same
+/// command line then runs. `cat > notes.md <<EOF … EOF` writes text like the
+/// Write tool does, and its text is not a command. Every body is still a
+/// `shell.heredoc` fact, string leaves still reach text detectors (secrets),
+/// and a body fed to a shell is parsed as a script.
+pub(super) fn record(cmd: &str, source: &str, out: &mut Out<'_>) {
+    let mut sh = Shell {
+        out,
+        source,
+        words: 0,
+        pipes_to_interpreter: false,
+        failed: false,
+        data_heredocs: Vec::new(),
+        executed: Vec::new(),
+        vars: BTreeMap::new(),
+        chain_vars: Vec::new(),
+        chain_len: 0,
+        chain_or: false,
+    };
+    if let Some(h) = sh.out.ctx.home {
+        sh.vars.insert("HOME".into(), h.to_owned());
+    }
+    if let Some(c) = sh.out.ctx.cwd {
+        sh.vars.insert("PWD".into(), c.to_owned());
+    }
+    sh.script(cmd, 0);
+    let data: Vec<String> = std::mem::take(&mut sh.data_heredocs)
+        .into_iter()
+        .filter(|(_, targets)| {
+            !targets.iter().any(|t| {
+                sh.executed
+                    .iter()
+                    .any(|e| e == t || basename(e) == basename(t))
+            })
+        })
+        .map(|(body, _)| body)
+        .collect();
+    let pipes = sh.pipes_to_interpreter;
+    out.push_str(Fact::ShellCmd, &without_bodies(cmd, &data), source);
+    out.push(
+        Fact::ShellPipesToInterpreter,
+        FactValue::Bool(pipes),
+        source,
+    );
+}
+
+/// `cmd` with each body removed where it appears as a here-document body:
+/// at a line start, after a line that opens a here-document. A body not
+/// found that way (for example inside a quoted `bash -c` script) is kept,
+/// so the text stays visible to detectors.
+fn without_bodies(cmd: &str, bodies: &[String]) -> String {
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    for body in bodies.iter().filter(|b| !b.is_empty()) {
+        let mut from = 0;
+        while let Some(rel) = cmd.get(from..).and_then(|t| t.find(body.as_str())) {
+            let at = from + rel;
+            let before = cmd.get(..at).unwrap_or_default();
+            let opener = before
+                .strip_suffix('\n')
+                .map(|b| b.rsplit('\n').next().unwrap_or(b));
+            let free = !cuts.iter().any(|&(a, b)| at < b && a < at + body.len());
+            if opener.is_some_and(|l| l.contains("<<")) && free {
+                cuts.push((at, at + body.len()));
+                break;
+            }
+            from = at + body.chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    if cuts.is_empty() {
+        return cmd.to_owned();
+    }
+    cuts.sort_unstable();
+    let mut out = String::with_capacity(cmd.len());
+    let mut last = 0;
+    for (a, b) in cuts {
+        out.push_str(cmd.get(last..a).unwrap_or_default());
+        last = b;
+    }
+    out.push_str(cmd.get(last..).unwrap_or_default());
+    out
+}
+
+// ---------------------------------------------------------------- lexer
+
+#[derive(Debug)]
+enum Tok {
+    Word {
+        text: String,
+        quoted: bool,
+    },
+    Pipe,
+    Sep(Sep),
+    /// A redirect; `path` is false for fd duplication and here-strings.
+    Redirect {
+        path: bool,
+    },
+    ProcSub(String),
+    /// A here-document: the index of its body in `Lexed::heredocs`.
+    Heredoc(usize),
+}
+
+/// What separates two pipelines. Variable tracking needs to know whether
+/// the next command runs only if the previous one did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sep {
+    /// `;` or a newline: the next command runs either way.
+    Seq,
+    /// `&&`.
+    And,
+    /// `||`.
+    Or,
+    /// `&`: the previous command ran in the background (a subshell).
+    Background,
+    /// `(` or `)`: a subshell boundary.
+    Group,
+}
+
+/// Markers the lexer puts around a simple variable reference (`$NAME`,
+/// `${NAME}`), so the shell can substitute known values. Private-use
+/// characters; a reference written inside single quotes is not marked.
+const VAR_OPEN: char = '\u{E000}';
+const VAR_OPEN_BRACED: char = '\u{E002}';
+const VAR_CLOSE: char = '\u{E001}';
+
+#[derive(Default)]
+struct Lexed {
+    toks: Vec<Tok>,
+    subs: Vec<String>,
+    heredocs: Vec<String>,
+    error: Option<&'static str>,
+}
+
+struct Lexer {
+    c: Vec<char>,
+    i: usize,
+    out: Lexed,
+    word: String,
+    in_word: bool,
+    quoted: bool,
+    pending_heredocs: Vec<(String, bool)>,
+    /// Mark variable references; off when the input already contains a
+    /// marker character, so text cannot pose as a reference.
+    mark_vars: bool,
+}
+
+fn lex(src: &str) -> Lexed {
+    let mut lx = Lexer {
+        c: src.chars().collect(),
+        i: 0,
+        out: Lexed::default(),
+        word: String::new(),
+        in_word: false,
+        quoted: false,
+        pending_heredocs: Vec::new(),
+        mark_vars: !src.contains([VAR_OPEN, VAR_OPEN_BRACED, VAR_CLOSE]),
+    };
+    lx.run();
+    lx.out
+}
+
+impl Lexer {
+    fn at(&self, k: usize) -> Option<char> {
+        self.c.get(self.i + k).copied()
+    }
+
+    fn error(&mut self, e: &'static str) {
+        if self.out.error.is_none() {
+            self.out.error = Some(e);
+        }
+    }
+
+    fn end_word(&mut self) {
+        if self.in_word {
+            let text = std::mem::take(&mut self.word);
+            self.out.toks.push(Tok::Word {
+                text,
+                quoted: self.quoted,
+            });
+        }
+        self.word.clear();
+        self.in_word = false;
+        self.quoted = false;
+    }
+
+    fn push_char(&mut self, ch: char) {
+        self.word.push(ch);
+        self.in_word = true;
+    }
+
+    fn push_range(&mut self, from: usize, to: usize) {
+        let s: String = self.c.get(from..to).unwrap_or_default().iter().collect();
+        self.word.push_str(&s);
+        self.in_word = true;
+    }
+
+    fn find(&self, from: usize, ch: char) -> Option<usize> {
+        self.c
+            .get(from..)?
+            .iter()
+            .position(|&x| x == ch)
+            .map(|p| p + from)
+    }
+
+    fn run(&mut self) {
+        while let Some(ch) = self.at(0) {
+            match ch {
+                ' ' | '\t' | '\r' => {
+                    self.end_word();
+                    self.i += 1;
+                }
+                '\n' => {
+                    self.end_word();
+                    self.out.toks.push(Tok::Sep(Sep::Seq));
+                    self.i += 1;
+                    self.read_heredocs();
+                }
+                '#' if !self.in_word => {
+                    while self.at(0).is_some_and(|c| c != '\n') {
+                        self.i += 1;
+                    }
+                }
+                '\'' => {
+                    self.quoted = true;
+                    self.in_word = true;
+                    match self.find(self.i + 1, '\'') {
+                        Some(end) => {
+                            self.push_range(self.i + 1, end);
+                            self.i = end + 1;
+                        }
+                        None => {
+                            self.push_range(self.i + 1, self.c.len());
+                            self.i = self.c.len();
+                            self.error("unterminated single quote");
+                        }
+                    }
+                }
+                '"' => self.double_quoted(),
+                '\\' => match self.at(1) {
+                    Some('\n') => self.i += 2,
+                    Some(next) => {
+                        self.quoted = true;
+                        self.push_char(next);
+                        self.i += 2;
+                    }
+                    None => self.i += 1,
+                },
+                '$' => self.dollar(false),
+                '`' => self.backtick(),
+                '|' => {
+                    self.end_word();
+                    match self.at(1) {
+                        Some('|') => {
+                            self.out.toks.push(Tok::Sep(Sep::Or));
+                            self.i += 2;
+                        }
+                        Some('&') => {
+                            self.out.toks.push(Tok::Pipe);
+                            self.i += 2;
+                        }
+                        _ => {
+                            self.out.toks.push(Tok::Pipe);
+                            self.i += 1;
+                        }
+                    }
+                }
+                '&' => {
+                    self.end_word();
+                    match self.at(1) {
+                        Some('&') => {
+                            self.out.toks.push(Tok::Sep(Sep::And));
+                            self.i += 2;
+                        }
+                        Some('>') => {
+                            self.i += 2;
+                            if self.at(0) == Some('>') {
+                                self.i += 1;
+                            }
+                            self.out.toks.push(Tok::Redirect { path: true });
+                        }
+                        _ => {
+                            self.out.toks.push(Tok::Sep(Sep::Background));
+                            self.i += 1;
+                        }
+                    }
+                }
+                ';' | '(' | ')' => {
+                    self.end_word();
+                    self.out
+                        .toks
+                        .push(Tok::Sep(if ch == ';' { Sep::Seq } else { Sep::Group }));
+                    self.i += 1;
+                }
+                '<' | '>' => self.redirect(ch),
+                _ => {
+                    self.push_char(ch);
+                    self.i += 1;
+                }
+            }
+        }
+        self.end_word();
+        if !self.pending_heredocs.is_empty() {
+            self.error("unterminated here-document");
+        }
+    }
+
+    fn double_quoted(&mut self) {
+        self.quoted = true;
+        self.in_word = true;
+        self.i += 1;
+        loop {
+            match self.at(0) {
+                None => {
+                    self.error("unterminated double quote");
+                    return;
+                }
+                Some('"') => {
+                    self.i += 1;
+                    return;
+                }
+                Some('\\') => match self.at(1) {
+                    Some('\n') => self.i += 2,
+                    Some(n @ ('"' | '\\' | '$' | '`')) => {
+                        self.push_char(n);
+                        self.i += 2;
+                    }
+                    _ => {
+                        self.push_char('\\');
+                        self.i += 1;
+                    }
+                },
+                Some('$') => self.dollar(true),
+                Some('`') => self.backtick(),
+                Some(c) => {
+                    self.push_char(c);
+                    self.i += 1;
+                }
+            }
+        }
+    }
+
+    /// Index of the `)` matching the `(` at `open`, skipping quotes.
+    fn matching_paren(&self, open: usize) -> Option<usize> {
+        let mut depth = 0usize;
+        let mut j = open;
+        while let Some(&ch) = self.c.get(j) {
+            match ch {
+                '\\' => j += 1,
+                '\'' => j = self.find(j + 1, '\'')?,
+                '"' => {
+                    j += 1;
+                    while let Some(&d) = self.c.get(j) {
+                        match d {
+                            '\\' => j += 1,
+                            '"' => break,
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                }
+                '(' => depth += 1,
+                ')' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Some(j);
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        None
+    }
+
+    fn dollar(&mut self, in_dq: bool) {
+        match self.at(1) {
+            Some('\'') if !in_dq => self.ansi_c(),
+            Some('(') => {
+                let arithmetic = self.at(2) == Some('(');
+                match self.matching_paren(self.i + 1) {
+                    Some(end) => {
+                        if !arithmetic {
+                            let src: String = self
+                                .c
+                                .get(self.i + 2..end)
+                                .unwrap_or_default()
+                                .iter()
+                                .collect();
+                            self.out.subs.push(src);
+                        }
+                        self.push_range(self.i, end + 1);
+                        self.i = end + 1;
+                    }
+                    None => {
+                        self.push_range(self.i, self.c.len());
+                        self.i = self.c.len();
+                        self.error("unterminated command substitution");
+                    }
+                }
+            }
+            Some('{') => match self.find(self.i + 2, '}') {
+                Some(end) => {
+                    let name: String = self
+                        .c
+                        .get(self.i + 2..end)
+                        .unwrap_or_default()
+                        .iter()
+                        .collect();
+                    if !in_dq && name.starts_with("IFS") {
+                        self.end_word();
+                    } else if self.mark_vars && is_name(&name) {
+                        self.push_char(VAR_OPEN_BRACED);
+                        self.word.push_str(&name);
+                        self.push_char(VAR_CLOSE);
+                    } else {
+                        self.push_range(self.i, end + 1);
+                    }
+                    self.i = end + 1;
+                }
+                None => {
+                    self.push_range(self.i, self.c.len());
+                    self.i = self.c.len();
+                    self.error("unterminated parameter expansion");
+                }
+            },
+            Some(c) if c.is_ascii_alphabetic() || c == '_' => {
+                let mut end = self.i + 1;
+                while self
+                    .c
+                    .get(end)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_')
+                {
+                    end += 1;
+                }
+                let name: String = self
+                    .c
+                    .get(self.i + 1..end)
+                    .unwrap_or_default()
+                    .iter()
+                    .collect();
+                if !in_dq && name == "IFS" {
+                    self.end_word();
+                } else if !self.mark_vars {
+                    self.push_range(self.i, end);
+                } else {
+                    self.push_char(VAR_OPEN);
+                    self.word.push_str(&name);
+                    self.push_char(VAR_CLOSE);
+                }
+                self.i = end;
+            }
+            // Positional parameters are empty in `sh -c` context.
+            Some(c) if c.is_ascii_digit() || c == '@' || c == '*' => self.i += 2,
+            _ => {
+                self.push_char('$');
+                self.i += 1;
+            }
+        }
+    }
+
+    /// `$'…'` with C escapes.
+    fn ansi_c(&mut self) {
+        self.quoted = true;
+        self.in_word = true;
+        self.i += 2;
+        loop {
+            match self.at(0) {
+                None => {
+                    self.error("unterminated $'…' string");
+                    return;
+                }
+                Some('\'') => {
+                    self.i += 1;
+                    return;
+                }
+                Some('\\') => {
+                    let (ch, used) = self.c_escape();
+                    if let Some(ch) = ch {
+                        self.push_char(ch);
+                    }
+                    self.i += used;
+                }
+                Some(c) => {
+                    self.push_char(c);
+                    self.i += 1;
+                }
+            }
+        }
+    }
+
+    /// Decode the C escape at `self.i` (a backslash): (char, chars consumed).
+    fn c_escape(&self) -> (Option<char>, usize) {
+        let digits = |from: usize, max: usize, radix: u32| -> (u32, usize) {
+            let mut v = 0u32;
+            let mut n = 0;
+            while n < max {
+                match self.at(from + n).and_then(|c| c.to_digit(radix)) {
+                    Some(d) => {
+                        v = v * radix + d;
+                        n += 1;
+                    }
+                    None => break,
+                }
+            }
+            (v, n)
+        };
+        match self.at(1) {
+            Some('n') => (Some('\n'), 2),
+            Some('t') => (Some('\t'), 2),
+            Some('r') => (Some('\r'), 2),
+            Some('a') => (Some('\u{7}'), 2),
+            Some('b') => (Some('\u{8}'), 2),
+            Some('e' | 'E') => (Some('\u{1B}'), 2),
+            Some('f') => (Some('\u{C}'), 2),
+            Some('v') => (Some('\u{B}'), 2),
+            Some('x') => {
+                let (v, n) = digits(2, 2, 16);
+                if n == 0 {
+                    (Some('\\'), 1)
+                } else {
+                    (char::from_u32(v), 2 + n)
+                }
+            }
+            Some('u') => {
+                let (v, n) = digits(2, 4, 16);
+                if n == 0 {
+                    (Some('\\'), 1)
+                } else {
+                    (char::from_u32(v), 2 + n)
+                }
+            }
+            Some('U') => {
+                let (v, n) = digits(2, 8, 16);
+                if n == 0 {
+                    (Some('\\'), 1)
+                } else {
+                    (char::from_u32(v), 2 + n)
+                }
+            }
+            Some('0'..='7') => {
+                let (v, n) = digits(1, 3, 8);
+                (char::from_u32(v), 1 + n)
+            }
+            Some(c) => (Some(c), 2),
+            None => (Some('\\'), 1),
+        }
+    }
+
+    fn backtick(&mut self) {
+        let mut j = self.i + 1;
+        while let Some(&c) = self.c.get(j) {
+            match c {
+                '\\' => j += 2,
+                '`' => break,
+                _ => j += 1,
+            }
+        }
+        if j >= self.c.len() {
+            self.push_range(self.i, self.c.len());
+            self.i = self.c.len();
+            self.error("unterminated backtick substitution");
+            return;
+        }
+        let src: String = self
+            .c
+            .get(self.i + 1..j)
+            .unwrap_or_default()
+            .iter()
+            .collect();
+        self.out.subs.push(src);
+        self.push_range(self.i, j + 1);
+        self.i = j + 1;
+    }
+
+    fn redirect(&mut self, ch: char) {
+        // `2>`, `1>&2`: a word of digits right before is a file descriptor.
+        if self.in_word
+            && !self.quoted
+            && !self.word.is_empty()
+            && self.word.chars().all(|c| c.is_ascii_digit())
+        {
+            self.word.clear();
+            self.in_word = false;
+        } else {
+            self.end_word();
+        }
+        let next = self.at(1);
+        if next == Some('(') {
+            match self.matching_paren(self.i + 1) {
+                Some(end) => {
+                    let src: String = self
+                        .c
+                        .get(self.i + 2..end)
+                        .unwrap_or_default()
+                        .iter()
+                        .collect();
+                    self.out.toks.push(Tok::ProcSub(src));
+                    self.i = end + 1;
+                }
+                None => {
+                    self.i = self.c.len();
+                    self.error("unterminated process substitution");
+                }
+            }
+            return;
+        }
+        if ch == '<' {
+            match next {
+                Some('<') if self.at(2) == Some('<') => {
+                    self.i += 3;
+                    self.out.toks.push(Tok::Redirect { path: false });
+                }
+                Some('<') => {
+                    self.i += 2;
+                    let strip = self.at(0) == Some('-');
+                    if strip {
+                        self.i += 1;
+                    }
+                    while matches!(self.at(0), Some(' ' | '\t')) {
+                        self.i += 1;
+                    }
+                    let mut delim = String::new();
+                    while let Some(c) = self.at(0) {
+                        if c.is_whitespace() || matches!(c, ';' | '|' | '&' | '<' | '>' | '(' | ')')
+                        {
+                            break;
+                        }
+                        if !matches!(c, '\'' | '"' | '\\') {
+                            delim.push(c);
+                        }
+                        self.i += 1;
+                    }
+                    let idx = self.out.heredocs.len() + self.pending_heredocs.len();
+                    self.pending_heredocs.push((delim, strip));
+                    self.out.toks.push(Tok::Heredoc(idx));
+                }
+                Some('>') => {
+                    self.i += 2;
+                    self.out.toks.push(Tok::Redirect { path: true });
+                }
+                _ => {
+                    self.i += 1;
+                    self.out.toks.push(Tok::Redirect { path: true });
+                }
+            }
+            return;
+        }
+        match next {
+            Some('>' | '|') => self.i += 2,
+            Some('&') => {
+                self.i += 2;
+                let dup = self.at(0).is_some_and(|c| c.is_ascii_digit() || c == '-');
+                if dup {
+                    while self.at(0).is_some_and(|c| c.is_ascii_digit() || c == '-') {
+                        self.i += 1;
+                    }
+                    return;
+                }
+            }
+            _ => self.i += 1,
+        }
+        self.out.toks.push(Tok::Redirect { path: true });
+    }
+
+    fn read_heredocs(&mut self) {
+        for (delim, strip) in std::mem::take(&mut self.pending_heredocs) {
+            let mut body = String::new();
+            let mut terminated = false;
+            while self.i < self.c.len() {
+                let end = self.find(self.i, '\n').unwrap_or(self.c.len());
+                let line: String = self.c.get(self.i..end).unwrap_or_default().iter().collect();
+                self.i = (end + 1).min(self.c.len());
+                let cmp = if strip {
+                    line.trim_start_matches('\t')
+                } else {
+                    line.as_str()
+                };
+                if cmp == delim {
+                    terminated = true;
+                    break;
+                }
+                body.push_str(&line);
+                body.push('\n');
+            }
+            self.out.heredocs.push(body);
+            if !terminated {
+                self.error("unterminated here-document");
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- commands
+
+#[derive(Default)]
+struct Stage {
+    words: Vec<String>,
+    redirects: Vec<String>,
+    proc_sub: bool,
+    heredocs: Vec<usize>,
+}
+
+struct Shell<'o, 'a> {
+    out: &'o mut Out<'a>,
+    source: &'o str,
+    words: usize,
+    pipes_to_interpreter: bool,
+    failed: bool,
+    /// Data here-document bodies with the files their stage writes.
+    data_heredocs: Vec<(String, Vec<String>)>,
+    /// Words the command line runs as programs or scripts: interpreter
+    /// operands, programs named by path, `chmod` operands.
+    executed: Vec<String>,
+    /// Variables with a known literal value (OI-40): `HOME` and `PWD` from
+    /// the context, and assignments that certainly ran before this point.
+    vars: BTreeMap<String, String>,
+    /// Variables assigned inside the current `&&` chain after its first
+    /// command: valid until the chain ends.
+    chain_vars: Vec<String>,
+    /// Commands so far in the current `&&` chain.
+    chain_len: usize,
+    /// The current chain has an `||`: its commands may or may not run
+    /// (`a || b && c` is `(a || b) && c`), so its assignments are unknown.
+    chain_or: bool,
+}
+
+/// Whether an interpreter stage reads its program from stdin. `false` when
+/// the program comes from an argument: `-c`, `-e`, `-m`, `-r`, `--eval`, or
+/// a script file. `sh -s`, `-` and `--` read stdin. Options known to take a
+/// value skip it, so `python3 -W ignore` still reads stdin.
+fn reads_program_from_stdin(prog: &str, args: &[String]) -> bool {
+    let (program_flags, value_flags): (&[&str], &[&str]) = match prog {
+        "sh" | "bash" | "zsh" | "dash" | "ksh" | "ash" | "fish" => {
+            (&["-c"], &["-o", "-O", "+o", "+O"])
+        }
+        "python" | "python2" | "python3" => (&["-c", "-m"], &["-W", "-X", "-Q"]),
+        "perl" => (&["-e", "-E"], &["-I", "-M", "-m"]),
+        "ruby" => (&["-e"], &["-r", "-I", "-E", "-C"]),
+        "node" => (
+            &["-e", "--eval", "-p", "--print"],
+            &["-r", "--require", "--import", "--loader"],
+        ),
+        "php" => (&["-r"], &["-d", "-c"]),
+        "pwsh" | "powershell" => (
+            &["-c", "-command", "-file", "-f", "-e", "-encodedcommand"],
+            &[],
+        ),
+        "osascript" => (&["-e"], &[]),
+        // `source` and `.` always name a file.
+        _ => return false,
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let lower = a.to_ascii_lowercase();
+        if a == "-" || a == "--" || a == "-s" {
+            return true;
+        }
+        if program_flags.contains(&lower.as_str())
+            || program_flags
+                .iter()
+                .any(|f| f.len() == 2 && lower.starts_with(f) && !lower.starts_with("--"))
+        {
+            return false;
+        }
+        if value_flags.contains(&a.as_str()) {
+            it.next();
+            continue;
+        }
+        if !a.starts_with('-') && !a.starts_with('+') {
+            return false; // a script file
+        }
+    }
+    true
+}
+
+fn basename(w: &str) -> &str {
+    w.rsplit('/').next().unwrap_or(w)
+}
+
+fn is_name(s: &str) -> bool {
+    s.chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn is_assignment(w: &str) -> bool {
+    match w.split_once('=') {
+        Some((name, _)) => {
+            name.chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        }
+        None => false,
+    }
+}
+
+/// Expand the first unquoted `{a,b}` group: `pre{a,b}post` → `prea`, `preb`.
+fn expand_braces(text: String, quoted: bool) -> Vec<String> {
+    if quoted {
+        return vec![text];
+    }
+    let Some(open) = text.find('{') else {
+        return vec![text];
+    };
+    let Some(close) = text.get(open..).and_then(|t| t.find('}')).map(|c| c + open) else {
+        return vec![text];
+    };
+    let inner = text.get(open + 1..close).unwrap_or_default();
+    if !inner.contains(',') || inner.contains('{') {
+        return vec![text];
+    }
+    let pre = text.get(..open).unwrap_or_default();
+    let post = text.get(close + 1..).unwrap_or_default();
+    inner
+        .split(',')
+        .take(MAX_BRACE_ITEMS)
+        .map(|part| format!("{pre}{part}{post}"))
+        .collect()
+}
+
+impl Shell<'_, '_> {
+    fn script(&mut self, src: &str, depth: u8) {
+        if depth > self.out.limits.max_depth {
+            self.out.skip(SkipReason::BudgetExhausted);
+            return;
+        }
+        let lexed = lex(src);
+        if let Some(e) = lexed.error
+            && !self.failed
+        {
+            self.failed = true;
+            self.out.fail(Parser::Shell, self.source, e);
+        }
+        for body in &lexed.heredocs {
+            self.out.push_str(Fact::ShellHeredoc, body, self.source);
+        }
+
+        let mut proc_subs: Vec<String> = Vec::new();
+        let mut pipeline: Vec<Stage> = Vec::new();
+        let mut stage = Stage::default();
+        let mut toks = lexed.toks.into_iter().peekable();
+        while let Some(tok) = toks.next() {
+            match tok {
+                Tok::Word { text, quoted } => {
+                    let text = self.subst(&text);
+                    for w in expand_braces(text, quoted) {
+                        if self.words >= self.out.limits.max_shell_words {
+                            self.out.skip(SkipReason::BudgetExhausted);
+                            break;
+                        }
+                        self.words += 1;
+                        self.out.push_str(Fact::ShellArgv, &w, self.source);
+                        stage.words.push(w);
+                    }
+                }
+                Tok::ProcSub(src) => {
+                    stage.words.push("/dev/fd/63".to_owned());
+                    stage.proc_sub = true;
+                    proc_subs.push(src);
+                }
+                Tok::Redirect { path } => {
+                    if matches!(toks.peek(), Some(Tok::Word { .. }))
+                        && let Some(Tok::Word { text, .. }) = toks.next()
+                        && path
+                    {
+                        stage.redirects.push(self.subst(&text));
+                    }
+                }
+                Tok::Heredoc(i) => stage.heredocs.push(i),
+                Tok::Pipe => pipeline.push(std::mem::take(&mut stage)),
+                Tok::Sep(sep) => {
+                    pipeline.push(std::mem::take(&mut stage));
+                    let stages = std::mem::take(&mut pipeline);
+                    if depth == 0 {
+                        self.assignments(&stages);
+                    }
+                    self.pipeline(stages, &lexed.heredocs, depth);
+                    if depth == 0 {
+                        self.separator(sep);
+                    }
+                }
+            }
+        }
+        pipeline.push(stage);
+        if depth == 0 {
+            self.assignments(&pipeline);
+        }
+        self.pipeline(pipeline, &lexed.heredocs, depth);
+
+        for sub in lexed.subs.iter().chain(proc_subs.iter()) {
+            self.script(sub, depth + 1);
+        }
+    }
+
+    fn pipeline(&mut self, stages: Vec<Stage>, heredocs: &[String], depth: u8) {
+        let mut programs: Vec<String> = Vec::new();
+        // Per stage: (program, reads its script from stdin).
+        let mut progs: Vec<(String, bool)> = Vec::new();
+        for (k, stage) in stages.iter().enumerate() {
+            for target in &stage.redirects {
+                self.out.push_str(Fact::ShellRedirect, target, self.source);
+                path::record(target, self.source, self.out);
+            }
+            let eff = self.unwrap(&stage.words);
+            let Some(first) = eff.first() else {
+                progs.push((String::new(), false));
+                continue;
+            };
+            let prog = basename(first).to_owned();
+            self.out.push_str(Fact::ShellProgram, &prog, self.source);
+            self.out
+                .push_str(Fact::ShellCommand, &eff.join(" "), self.source);
+            let args = eff.get(1..).unwrap_or_default();
+            let interpreter = INTERPRETERS.contains(&prog.as_str());
+            let stdin_program = interpreter && reads_program_from_stdin(&prog, args);
+            // In `shell.pipeline` an interpreter that gets its program from an
+            // argument is written with it (`curl | python3 -c`), so patterns
+            // for "pipe into an interpreter" match only stdin programs.
+            match args.first() {
+                Some(a) if interpreter && !stdin_program => programs.push(format!("{prog} {a}")),
+                _ => programs.push(prog.clone()),
+            }
+
+            self.paths_and_urls(&prog, eff);
+            self.delete_targets(&prog, eff);
+            self.embedded_sql(&prog, eff);
+            self.nested(&prog, eff, depth);
+
+            let operands: Vec<&String> =
+                eff.iter().skip(1).filter(|w| !w.starts_with('-')).collect();
+            if interpreter {
+                if (k > 0 && stdin_program) || stage.proc_sub {
+                    self.pipes_to_interpreter = true;
+                }
+                self.executed.extend(operands.iter().map(|w| (*w).clone()));
+            }
+            if prog == "chmod" {
+                self.executed.extend(operands.iter().map(|w| (*w).clone()));
+            }
+            if first.contains('/') {
+                self.executed.push(first.clone());
+            }
+            progs.push((prog.clone(), stdin_program));
+        }
+        self.classify_heredocs(&stages, &progs, heredocs, depth);
+        if !programs.is_empty() {
+            self.out
+                .push_str(Fact::ShellPipeline, &programs.join(" | "), self.source);
+        }
+    }
+
+    /// Strip assignments and wrappers (`sudo`, `env`, …), recording each
+    /// wrapper as a program. Returns the real command's words.
+    fn unwrap<'w>(&mut self, words: &'w [String]) -> &'w [String] {
+        let mut w = words;
+        // Compound-command keywords are not programs: `do rm -rf $f` runs `rm`.
+        while w.first().is_some_and(|x| RESERVED.contains(&x.as_str())) {
+            w = w.get(1..).unwrap_or_default();
+        }
+        // `for x in a b`, `select x in …`, `case $x in`: the words are a list, not a command.
+        if w.first()
+            .is_some_and(|x| matches!(x.as_str(), "for" | "select" | "case"))
+        {
+            return &[];
+        }
+        for _ in 0..MAX_WRAPPERS {
+            while w.first().is_some_and(|x| is_assignment(x)) {
+                w = w.get(1..).unwrap_or_default();
+            }
+            let Some(first) = w.first() else { break };
+            let prog = basename(first);
+            let arg_options: &[&str] = match prog {
+                "sudo" | "doas" => &["-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T"],
+                "env" => &["-u", "-C", "-S", "--unset", "--chdir"],
+                "nice" => &["-n"],
+                "timeout" => &["-s", "-k", "--signal", "--kill-after"],
+                "ionice" => &["-c", "-n", "-p"],
+                "stdbuf" => &["-i", "-o", "-e"],
+                "xargs" => &["-I", "-n", "-P", "-d", "-L", "-s", "-E", "-a"],
+                "nohup" | "time" | "command" | "exec" | "builtin" => &[],
+                _ => break,
+            };
+            self.out.push_str(Fact::ShellProgram, prog, self.source);
+            let is_env = prog == "env";
+            let is_timeout = prog == "timeout";
+            w = w.get(1..).unwrap_or_default();
+            while let Some(x) = w.first() {
+                if x == "--" {
+                    w = w.get(1..).unwrap_or_default();
+                    break;
+                } else if x.starts_with('-') && x.len() > 1 {
+                    let skip = if arg_options.contains(&x.as_str()) {
+                        2
+                    } else {
+                        1
+                    };
+                    w = w.get(skip..).unwrap_or_default();
+                } else if is_env && is_assignment(x) {
+                    w = w.get(1..).unwrap_or_default();
+                } else {
+                    break;
+                }
+            }
+            if is_timeout {
+                w = w.get(1..).unwrap_or_default(); // the duration
+            }
+        }
+        w
+    }
+
+    fn paths_and_urls(&mut self, prog: &str, eff: &[String]) {
+        // echo and printf print their operands; a path or URL in them is
+        // text, not a file or host the command touches. Redirect targets and
+        // command substitutions are recorded elsewhere.
+        if matches!(prog, "echo" | "printf") {
+            return;
+        }
+        let url_program = URL_PROGRAMS.contains(&prog) || HOST_PROGRAMS.contains(&prog);
+        let mut skip_next = false;
+        for (i, word) in eff.iter().enumerate() {
+            let candidate = match word.split_once('=') {
+                Some((opt, value)) if opt.starts_with("--") => value,
+                _ => word.as_str(),
+            };
+            if path::looks_like_path(candidate) {
+                path::record(candidate, self.source, self.out);
+            }
+            // curl and friends read a local file named after `@`:
+            // `-d @f`, `--data-binary @f`, `-F name=@f;type=x`.
+            if url_program {
+                let at = word
+                    .strip_prefix('@')
+                    .or_else(|| word.split_once("=@").map(|(_, f)| f));
+                if let Some(f) = at.map(|f| f.split(';').next().unwrap_or(f))
+                    && !f.is_empty()
+                    && f != "-"
+                {
+                    path::record(f, self.source, self.out);
+                }
+            }
+            if let Some(pos) = word.find("://") {
+                let start = word
+                    .get(..pos)
+                    .unwrap_or_default()
+                    .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+                    .map_or(0, |p| p + 1);
+                urls::record(
+                    word.get(start..).unwrap_or_default(),
+                    self.source,
+                    self.out,
+                    false,
+                );
+            } else if url_program && i > 0 {
+                if skip_next {
+                    skip_next = false;
+                } else if word.starts_with('-') {
+                    skip_next = URL_PROGRAM_ARG_OPTIONS.contains(&word.as_str());
+                } else if word.split('/').next().is_some_and(|h| h.contains('.'))
+                    && word
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_alphanumeric())
+                {
+                    urls::record(&format!("http://{word}"), self.source, self.out, false);
+                }
+            }
+        }
+    }
+
+    /// Replace marked variable references: a known value, or the reference
+    /// as written.
+    fn subst(&self, text: &str) -> String {
+        if !text.contains([VAR_OPEN, VAR_OPEN_BRACED]) {
+            return text.to_owned();
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find([VAR_OPEN, VAR_OPEN_BRACED]) {
+            out.push_str(rest.get(..at).unwrap_or_default());
+            let braced = rest
+                .get(at..)
+                .is_some_and(|r| r.starts_with(VAR_OPEN_BRACED));
+            let after = rest.get(at + VAR_OPEN.len_utf8()..).unwrap_or_default();
+            let Some(end) = after.find(VAR_CLOSE) else {
+                out.push_str(after);
+                return out;
+            };
+            let name = after.get(..end).unwrap_or_default();
+            match self.vars.get(name) {
+                Some(v) => out.push_str(v),
+                None if braced => out.push_str(&format!("${{{name}}}")),
+                None => out.push_str(&format!("${name}")),
+            }
+            rest = after.get(end + VAR_CLOSE.len_utf8()..).unwrap_or_default();
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// Record the assignments of a top-level pipeline that is only
+    /// assignments (`A=1 B=2`, `export A=1`). Anything that may change or
+    /// hide a variable forgets them all.
+    fn assignments(&mut self, stages: &[Stage]) {
+        let [stage] = stages else {
+            if stages
+                .iter()
+                .any(|s| s.words.iter().any(|w| is_assignment(w)))
+            {
+                self.forget();
+            }
+            return;
+        };
+        let words = &stage.words;
+        let Some(first) = words.first() else { return };
+        if RESERVED.contains(&first.as_str())
+            || matches!(
+                first.as_str(),
+                "for"
+                    | "select"
+                    | "case"
+                    | "read"
+                    | "unset"
+                    | "mapfile"
+                    | "readarray"
+                    | "getopts"
+                    | "source"
+                    | "."
+                    | "eval"
+            )
+        {
+            self.forget();
+            return;
+        }
+        let decl = matches!(
+            first.as_str(),
+            "export" | "declare" | "typeset" | "readonly" | "local"
+        );
+        let rest: Vec<&String> = words
+            .iter()
+            .skip(usize::from(decl))
+            .filter(|w| !(decl && w.starts_with('-')))
+            .collect();
+        if rest.is_empty() || !rest.iter().all(|w| is_assignment(w)) {
+            return; // a command, maybe with prefix assignments for itself
+        }
+        for w in rest {
+            let Some((name, value)) = w.split_once('=') else {
+                continue;
+            };
+            let literal = !value.is_empty()
+                && !value.contains(['$', '`', VAR_OPEN, VAR_OPEN_BRACED, VAR_CLOSE])
+                && !value.chars().any(char::is_whitespace);
+            if literal && !self.chain_or {
+                self.vars.insert(name.to_owned(), value.to_owned());
+                if self.chain_len > 0 {
+                    self.chain_vars.push(name.to_owned());
+                }
+            } else {
+                self.vars.remove(name);
+            }
+        }
+    }
+
+    fn separator(&mut self, sep: Sep) {
+        match sep {
+            Sep::And => self.chain_len += 1,
+            Sep::Seq => {
+                // Assignments after the chain's first command may not have run.
+                for name in std::mem::take(&mut self.chain_vars) {
+                    self.vars.remove(&name);
+                }
+                self.chain_len = 0;
+                self.chain_or = false;
+            }
+            Sep::Or => {
+                self.forget();
+                self.chain_or = true;
+            }
+            Sep::Background | Sep::Group => self.forget(),
+        }
+    }
+
+    /// Forget every assigned variable; only the context's `HOME` and `PWD`
+    /// stay. Later assignments are still tracked.
+    fn forget(&mut self) {
+        self.vars.retain(|k, _| k == "HOME" || k == "PWD");
+        self.chain_vars.clear();
+        self.chain_len = 0;
+    }
+
+    /// `shell.delete_in_workspace` for a recursive delete.
+    fn delete_targets(&mut self, prog: &str, eff: &[String]) {
+        let args = eff.get(1..).unwrap_or_default();
+        let lower: Vec<String> = args.iter().map(|a| a.to_ascii_lowercase()).collect();
+        let targets: Vec<&String> = match prog {
+            "rm" => {
+                let recursive = args.iter().take_while(|a| *a != "--").any(|a| {
+                    a == "--recursive"
+                        || (a.starts_with('-') && !a.starts_with("--") && a.contains(['r', 'R']))
+                });
+                if !recursive {
+                    return;
+                }
+                let mut after_dashes = false;
+                args.iter()
+                    .filter(|a| {
+                        if after_dashes {
+                            return true;
+                        }
+                        if *a == "--" {
+                            after_dashes = true;
+                            return false;
+                        }
+                        !a.starts_with('-')
+                    })
+                    .collect()
+            }
+            "find" if lower.iter().any(|a| a == "-delete") => args
+                .iter()
+                .take_while(|a| !a.starts_with('-') && *a != "(" && *a != "!")
+                .collect(),
+            _ if (prog.eq_ignore_ascii_case("rmdir") && lower.iter().any(|a| a == "/s"))
+                || (prog.eq_ignore_ascii_case("remove-item")
+                    && lower.iter().any(|a| a.starts_with("-recurse"))) =>
+            {
+                // Windows forms: not resolved here, so not inside.
+                self.out.push(
+                    Fact::ShellDeleteInWorkspace,
+                    FactValue::Bool(false),
+                    self.source,
+                );
+                return;
+            }
+            _ => return,
+        };
+        // `find -delete` with no start path searches the cwd.
+        let inside = if targets.is_empty() {
+            prog == "find" && path::is_inside(".", self.out.ctx)
+        } else {
+            targets.iter().all(|t| path::is_inside(t, self.out.ctx))
+        };
+        self.out.push(
+            Fact::ShellDeleteInWorkspace,
+            FactValue::Bool(inside),
+            self.source,
+        );
+    }
+
+    fn embedded_sql(&mut self, prog: &str, eff: &[String]) {
+        let (short, long) = match prog {
+            "psql" => ("-c", "--command"),
+            "mysql" | "mariadb" => ("-e", "--execute"),
+            "sqlite3" => {
+                self.sqlite3(eff);
+                return;
+            }
+            _ => return,
+        };
+        let dialect = if prog == "psql" {
+            SqlDialect::Postgres
+        } else {
+            SqlDialect::MySql
+        };
+        let mut it = eff.iter();
+        while let Some(w) = it.next() {
+            if w == short || w == long {
+                if let Some(q) = it.next() {
+                    sql::record(q, dialect, self.source, self.out);
+                }
+            } else if let Some(q) = w.strip_prefix(long).and_then(|r| r.strip_prefix('=')) {
+                sql::record(q, dialect, self.source, self.out);
+            }
+        }
+    }
+
+    /// `sqlite3 [options] DB [COMMAND ...]`: every command after the
+    /// database, and each `-cmd`, is inspected (found 2026-12-23: only the
+    /// first was, and `-cmd`'s text was taken for the database). A command
+    /// is SQL or sqlite3's own dot-commands, one per line; only read-only
+    /// dot-commands are understood, any other (`.shell`, `.system`,
+    /// `.load`, `.output`, `.dump`, ...) leaves the call not fully
+    /// inspected, as does `-init`, which runs a file.
+    fn sqlite3(&mut self, eff: &[String]) {
+        const VALUE_FLAGS: [&str; 10] = [
+            "separator",
+            "newline",
+            "nullvalue",
+            "mmap",
+            "lookaside",
+            "pagecache",
+            "heap",
+            "vfs",
+            "maxsize",
+            "escape",
+        ];
+        let mut cmds: Vec<&str> = Vec::new();
+        let mut db_seen = false;
+        let mut it = eff.iter().skip(1);
+        while let Some(w) = it.next() {
+            let flag = w.strip_prefix("--").or_else(|| w.strip_prefix('-'));
+            match flag {
+                Some("cmd") => {
+                    if let Some(c) = it.next() {
+                        cmds.push(c);
+                    }
+                }
+                Some("init") => {
+                    it.next();
+                    self.out.fail(
+                        Parser::Sql(SqlDialect::Sqlite),
+                        self.source,
+                        "sqlite3 -init runs a file that is not inspected",
+                    );
+                }
+                Some(f) if VALUE_FLAGS.contains(&f) => {
+                    it.next();
+                }
+                Some(_) => {}
+                None if !db_seen => db_seen = true,
+                None => cmds.push(w),
+            }
+        }
+        for c in cmds {
+            let mut sql = String::new();
+            for line in c.lines() {
+                let t = line.trim();
+                if let Some(dot) = t.strip_prefix('.') {
+                    let word = dot
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if !SQLITE_READ_ONLY_DOT.contains(&word.as_str()) {
+                        self.out.fail(
+                            Parser::Sql(SqlDialect::Sqlite),
+                            self.source,
+                            "a sqlite3 dot-command that is not read-only",
+                        );
+                    }
+                } else {
+                    sql.push_str(line);
+                    sql.push('\n');
+                }
+            }
+            if !sql.trim().is_empty() {
+                sql::record(sql.trim(), SqlDialect::Sqlite, self.source, self.out);
+            }
+        }
+    }
+
+    /// Decide, per here-document, whether its body is code or data.
+    fn classify_heredocs(
+        &mut self,
+        stages: &[Stage],
+        progs: &[(String, bool)],
+        bodies: &[String],
+        depth: u8,
+    ) {
+        for (k, stage) in stages.iter().enumerate() {
+            for body in stage.heredocs.iter().filter_map(|&i| bodies.get(i)) {
+                let own = progs.get(k).map(|(p, _)| p.as_str());
+                // The stage's own program reads the body; otherwise, the first
+                // later stage that reads stdin as a script.
+                let runner = own.filter(|p| INTERPRETERS.contains(p)).or_else(|| {
+                    progs
+                        .iter()
+                        .skip(k + 1)
+                        .find(|(_, stdin)| *stdin)
+                        .map(|(p, _)| p.as_str())
+                });
+                match runner {
+                    Some(p) if SHELLS.contains(&p) => self.script(body, depth + 1),
+                    Some(_) => {}
+                    None => self
+                        .data_heredocs
+                        .push((body.clone(), stage.redirects.clone())),
+                }
+            }
+        }
+    }
+
+    fn nested(&mut self, prog: &str, eff: &[String], depth: u8) {
+        if prog == "eval" {
+            let script = eff.get(1..).unwrap_or_default().join(" ");
+            self.script(&script, depth + 1);
+            return;
+        }
+        if !SHELLS.contains(&prog) {
+            return;
+        }
+        let flag = eff.iter().position(|w| {
+            w.len() > 1
+                && w.starts_with('-')
+                && !w.starts_with("--")
+                && w.contains('c')
+                && w.chars().skip(1).all(|c| c.is_ascii_alphabetic())
+        });
+        if let Some(script) = flag.and_then(|i| eff.get(i + 1)) {
+            let script = script.clone();
+            self.script(&script, depth + 1);
+        }
+    }
+}

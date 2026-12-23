@@ -1,0 +1,27 @@
+[package]
+name = "clampd-policy"
+description = "Clampd policy tooling: load packs, lint, run fixtures, simulate call logs (doc 09)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# May do IO (reads directories and logs); the engine it drives stays pure.
+[dependencies]
+clampd-contracts.workspace = true
+clampd-engine.workspace = true
+clampd-packs.workspace = true
+schemars = "1.2.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11.3"
+toml = "1.2.3"
+
+[dev-dependencies]
+jsonschema = "0.67.0"
+tempfile = "3"
+
+[lints]
+workspace = true

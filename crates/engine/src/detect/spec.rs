@@ -1,0 +1,100 @@
+//! The detector authoring format (03b §4.1), as deserialized from TOML.
+//! Unknown keys are errors: a typo must not silently disable a condition.
+
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct File {
+    #[serde(default)]
+    pub detector: Vec<DetectorSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DetectorSpec {
+    pub id: String,
+    pub version: u32,
+    pub title: String,
+    #[serde(default)]
+    pub phase: PhaseSpec,
+    #[serde(default)]
+    pub applies_to: AppliesTo,
+    #[serde(default)]
+    pub fields: Vec<String>,
+    #[serde(default)]
+    pub views: Vec<String>,
+    pub labels: Vec<String>,
+    pub severity: String,
+    pub confidence: String,
+    #[serde(default = "yes")]
+    pub exemptable: bool,
+    #[serde(default)]
+    pub unicode: bool,
+    #[serde(default)]
+    pub accept_always_run: bool,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default, rename = "match")]
+    pub matches: Vec<toml::Table>,
+    pub corrective: Option<CorrectiveSpec>,
+    #[serde(default)]
+    pub test: Vec<TestSpec>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Deserialize, Default, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum PhaseSpec {
+    #[default]
+    Request,
+    Response,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AppliesTo {
+    #[serde(default)]
+    pub actions: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CorrectiveSpec {
+    pub message_key: String,
+    #[serde(default)]
+    pub hint: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TestSpec {
+    pub expect: String,
+    #[serde(default)]
+    pub facts: toml::Table,
+    pub action: Option<String>,
+}
+
+/// One `[[detector.match]]` block, or its `unless` table.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Conditions {
+    pub regex: Option<String>,
+    pub regex_set: Option<Vec<String>>,
+    pub literal_any: Option<Vec<String>>,
+    pub equals_any: Option<Vec<String>>,
+    pub case_sensitive: Option<bool>,
+    pub glob: Option<Vec<String>>,
+    pub host_in_cidr: Option<Vec<String>>,
+    pub domain_suffix_in: Option<Vec<String>>,
+    /// A `[[host_list]]` id from the bundle's lists (doc 09 §8).
+    pub host_in_list: Option<String>,
+    pub num_gt: Option<i64>,
+    pub num_lt: Option<i64>,
+    pub entropy_gt: Option<f64>,
+    pub validator: Option<String>,
+    pub is: Option<bool>,
+}

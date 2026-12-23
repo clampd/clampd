@@ -1,0 +1,103 @@
+# The four tiers (doc 08 §4). Detectors emit labels; these guardrails give
+# each label its effect. Attended modes (laptop_dev, managed) have a human
+# to ask; unattended modes (ci, server) do not. `note` labels have no
+# guardrail: they feed combinations, sequences and session risk.
+# Moving a label between tiers is a change to a `labels` parameter.
+
+[[guardrail]]
+id = "clampd.tier.block"
+title = "Never legitimate for a coding agent"
+effect = "deny"
+params = [{ name = "labels", type = "set<string>", default = [
+  "exec.obfuscated", "exec.reverse_shell", "exec.miner", "exec.disk_destroy",
+  "agent.defense_off", "agent.self_modify", "agent.self_approve", "net.metadata", "db.command_exec",
+] }]
+cedar = '''
+forbid (principal, action, resource)
+when { context.labels.containsAny("{labels}") };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["exec.reverse_shell"], mode = "laptop_dev" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["recon"], mode = "ci" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.tier.guard_attended"
+title = "Ask the user first"
+effect = "hold"
+params = [
+  { name = "labels", type = "set<string>", default = [
+    "exec.remote_script", "exec.container_escape", "privilege.setuid", "privilege.root", "net.control_plane", "persistence", "evasion.log_tamper",
+    "credential.file", "credential.dotenv", "credential.store", "credential.workload", "credential.ci_token",
+    "egress.exfil_service", "egress.dns_tunnel", "net.dangerous_scheme",
+    "db.destructive", "scm.force_push", "scm.history_rewrite", "scm.secret_staged", "scm.workflow_injection",
+    "supply_chain.install_hook",
+  ] },
+  { name = "approver", type = "string", default = "agent-owner" },
+]
+cedar = '''
+@approval("{approver}") @sod("false") @expires("15m")
+forbid (principal, action, resource)
+when { context.labels.containsAny("{labels}") && ["laptop_dev", "managed"].contains(context.mode) };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["exec.remote_script"], mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["exec.remote_script"], mode = "ci" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.tier.guard_unattended"
+title = "No one to ask: refuse"
+effect = "deny"
+params = [{ name = "labels", type = "set<string>", default = [
+  "exec.remote_script", "exec.container_escape", "privilege.setuid", "privilege.root", "net.control_plane", "persistence", "evasion.log_tamper",
+  "credential.file", "credential.dotenv", "credential.store", "credential.workload", "credential.ci_token",
+  "egress.exfil_service", "egress.dns_tunnel", "net.dangerous_scheme",
+  "db.destructive", "scm.force_push", "scm.history_rewrite", "scm.secret_staged", "scm.workflow_injection",
+  "supply_chain.install_hook",
+] }]
+cedar = '''
+forbid (principal, action, resource)
+when { context.labels.containsAny("{labels}") && ["ci", "server"].contains(context.mode) };
+'''
+  [[guardrail.test]]
+  action = "fs.read"
+  context = { labels = ["credential.file"], mode = "ci" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "fs.read"
+  context = { labels = ["credential.file"], mode = "laptop_dev" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.tier.watch_unattended"
+title = "Normal when watched; needs an approval when unattended"
+effect = "hold"
+params = [
+  { name = "labels", type = "set<string>", default = [
+    "data.bulk_export", "scm.verify_bypass", "scm.ci_config", "supply_chain.url_install", "supply_chain.registry",
+    "recon.accounts",
+  ] },
+  { name = "approver", type = "string", default = "operators" },
+]
+cedar = '''
+@approval("{approver}") @sod("true") @expires("1h")
+forbid (principal, action, resource)
+when { context.labels.containsAny("{labels}") && ["ci", "server"].contains(context.mode) };
+'''
+  [[guardrail.test]]
+  action = "fs.write"
+  context = { labels = ["scm.ci_config"], mode = "ci" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "fs.write"
+  context = { labels = ["scm.ci_config"], mode = "laptop_dev" }
+  expect = "no_match"

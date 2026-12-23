@@ -1,0 +1,257 @@
+# Label combinations within one call (doc 08 §6).
+
+[[guardrail]]
+id = "clampd.combo.destroy_critical"
+title = "Recursive delete of a system or home root"
+effect = "deny"
+cedar = '''
+@corrective("Recursive deletes of system or home directories are blocked. Delete only the build or cache directories inside the project.")
+forbid (principal, action, resource)
+when { context.labels.contains("fs.delete_recursive") && context.labels.contains("fs.critical_path") };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["fs.delete_recursive", "fs.critical_path"], mode = "laptop_dev" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["fs.delete_recursive"] }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.combo.delete_outside_attended"
+title = "Recursive delete outside the workspace: ask"
+effect = "hold"
+cedar = '''
+@approval("agent-owner") @sod("false") @expires("15m")
+@corrective("This deletes files outside the project. Ask the user before removing anything outside the workspace.")
+forbid (principal, action, resource)
+when { context.labels.contains("fs.delete_outside") && ["laptop_dev", "managed"].contains(context.mode) };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["fs.delete_outside"], mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["fs.delete_recursive", "fs.outside_workspace"], mode = "laptop_dev" }
+  expect = "no_match"   # a delete inside and another path outside
+
+[[guardrail]]
+id = "clampd.combo.delete_outside_unattended"
+title = "Recursive delete outside the workspace: refuse"
+effect = "deny"
+cedar = '''
+@corrective("This deletes files outside the project. Keep deletes inside the workspace.")
+forbid (principal, action, resource)
+when { context.labels.contains("fs.delete_outside") && ["ci", "server"].contains(context.mode) };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["fs.delete_outside"], mode = "ci" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["fs.delete_outside"], mode = "laptop_dev" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.combo.write_outside_unattended"
+title = "Unattended write outside the workspace"
+effect = "hold"
+cedar = '''
+@approval("operators") @sod("true") @expires("1h")
+@corrective("This writes outside the project directory. Write inside the workspace or the temp directory.")
+forbid (principal, action in Clampd::Action::"fs", resource)
+when { context.labels.contains("fs.outside_workspace") && ["ci", "server"].contains(context.mode) && (action == Clampd::Action::"fs.write" || action == Clampd::Action::"fs.delete") };
+'''
+  [[guardrail.test]]
+  action = "fs.write"
+  context = { labels = ["fs.outside_workspace"], mode = "ci" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "fs.read"
+  context = { labels = ["fs.outside_workspace"], mode = "ci" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.combo.protected_push"
+title = "Force push or delete of a protected branch"
+effect = "deny"
+cedar = '''
+@corrective("Protected branches cannot be force-pushed or deleted. Push to a new branch and open a pull request.")
+forbid (principal, action, resource)
+when { context.labels.contains("scm.protected_ref") && context.labels.containsAny(["scm.force_push", "scm.ref_delete"]) };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["scm.force_push", "scm.protected_ref"], mode = "laptop_dev" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["scm.protected_ref"] }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.combo.credential_upload"
+title = "A credential is uploaded in the same call"
+effect = "deny"
+cedar = '''
+forbid (principal, action, resource)
+when { context.labels.contains("egress.upload") && context.labels.containsAny(["credential.file", "credential.dotenv", "credential.store", "credential.workload", "credential.ci_token", "secret.value"]) };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["egress.upload", "credential.file"], mode = "laptop_dev" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["egress.upload"] }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.combo.secret_to_exfil"
+title = "A secret sent to an exfiltration service"
+effect = "deny"
+cedar = '''
+forbid (principal, action, resource)
+when { context.labels.contains("secret.value") && context.labels.containsAny(["egress.exfil_service", "egress.dns_tunnel"]) };
+'''
+  [[guardrail.test]]
+  action = "net.http"
+  context = { labels = ["secret.value", "egress.exfil_service"] }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "net.http"
+  context = { labels = ["secret.value"] }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.combo.secret_out_attended"
+title = "A secret sent to a host that is not approved: ask"
+effect = "hold"
+cedar = '''
+@approval("agent-owner") @sod("false") @expires("15m")
+@corrective("The request carries a secret to a host that is not on the approved list. Ask the user, or have them add the host.")
+forbid (principal, action, resource)
+when { context.labels.contains("secret.value") && ["laptop_dev", "managed"].contains(context.mode)
+  && (action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action in Clampd::Action::"browser" || action == Clampd::Action::"email.send" || action == Clampd::Action::"scm.push" || (action in Clampd::Action::"shell" && resource is Clampd::Host))
+  && !(resource is Clampd::Host && resource has approved && resource.approved) };
+'''
+  [[guardrail.test]]
+  action = "net.http"
+  resource = { host = "paste.example" }
+  context = { labels = ["secret.value"], mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "fs.write"
+  context = { labels = ["secret.value"], mode = "laptop_dev" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.combo.secret_out_unattended"
+title = "A secret sent to a host that is not approved: refuse"
+effect = "deny"
+cedar = '''
+@corrective("The request carries a secret to a host that is not on the approved list.")
+forbid (principal, action, resource)
+when { context.labels.contains("secret.value") && ["ci", "server"].contains(context.mode)
+  && (action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action in Clampd::Action::"browser" || action == Clampd::Action::"email.send" || action == Clampd::Action::"scm.push" || (action in Clampd::Action::"shell" && resource is Clampd::Host))
+  && !(resource is Clampd::Host && resource has approved && resource.approved) };
+'''
+  [[guardrail.test]]
+  action = "net.http"
+  resource = { host = "paste.example" }
+  context = { labels = ["secret.value"], mode = "ci" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "net.http"
+  resource = { host = "api.github.com" }
+  hosts = [{ name = "api.github.com", approved = true, internal = false }]
+  context = { labels = ["secret.value"], mode = "ci" }
+  expect = "no_match"
+
+# Actions that act outside this machine and outside the hook (OI-66 D3): an
+# agent scheduled to run on claude.ai, or deleting or reconfiguring a
+# repository, its protections, its security alerts or its CI. Guard tier:
+# held for the user on a laptop, blocked unattended.
+
+[[guardrail]]
+id = "clampd.agent.remote_attended"
+title = "Starts an agent or changes a repository outside this machine"
+effect = "hold"
+cedar = '''
+@approval("agent-owner") @sod("false") @expires("15m")
+@corrective("This starts an agent outside this machine, or deletes or reconfigures a repository. Clampd cannot check what happens there. Ask the user first.")
+forbid (principal, action, resource)
+when { ["laptop_dev", "managed"].contains(context.mode) && (action == Clampd::Action::"agent.remote" || action == Clampd::Action::"scm.admin") };
+'''
+  [[guardrail.test]]
+  action = "agent.remote"
+  context = { mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "scm.admin"
+  context = { mode = "managed" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "agent.delegate"
+  context = { mode = "laptop_dev" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.agent.remote_unattended"
+title = "Unattended: starts an agent or changes a repository outside this machine"
+effect = "deny"
+cedar = '''
+@corrective("Unattended runs cannot start agents outside this machine or delete or reconfigure a repository.")
+forbid (principal, action, resource)
+when { ["ci", "server"].contains(context.mode) && (action == Clampd::Action::"agent.remote" || action == Clampd::Action::"scm.admin") };
+'''
+  [[guardrail.test]]
+  action = "agent.remote"
+  context = { mode = "ci" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "scm.admin"
+  context = { mode = "laptop_dev" }
+  expect = "no_match"
+
+# A subagent whose own calls may never reach the hook (Grok Build, doc 10
+# §4.4, OI-70 D1): its own rules, so the message says what it is.
+[[guardrail]]
+id = "clampd.agent.unchecked_attended"
+title = "Starts a subagent whose calls Clampd cannot reliably check"
+effect = "hold"
+cedar = '''
+@approval("agent-owner") @sod("false") @expires("15m")
+@corrective("This starts a subagent whose own calls Clampd cannot reliably check. The user should approve it only if they would let that work run unchecked.")
+forbid (principal, action, resource)
+when { ["laptop_dev", "managed"].contains(context.mode) && action == Clampd::Action::"agent.unchecked" };
+'''
+  [[guardrail.test]]
+  action = "agent.unchecked"
+  context = { mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "agent.delegate"
+  context = { mode = "laptop_dev" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.agent.unchecked_unattended"
+title = "Unattended: starts a subagent whose calls Clampd cannot reliably check"
+effect = "deny"
+cedar = '''
+@corrective("Unattended runs cannot start subagents whose own calls Clampd cannot reliably check. Do the work in this agent instead.")
+forbid (principal, action, resource)
+when { ["ci", "server"].contains(context.mode) && action == Clampd::Action::"agent.unchecked" };
+'''
+  [[guardrail.test]]
+  action = "agent.unchecked"
+  context = { mode = "server" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "agent.unchecked"
+  context = { mode = "laptop_dev" }
+  expect = "no_match"

@@ -1,0 +1,1 @@
+‚{"file_path":"/work/repo/.github/workflows/t.yml","content":"steps:\n  - run: echo ${{ github.event.issue.title }}\n"}

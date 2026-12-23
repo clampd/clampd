@@ -1,0 +1,258 @@
+{
+  "$defs": {
+    "AgentId": {
+      "description": "UUIDv7 with the `agt_` prefix.",
+      "pattern": "^agt_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "DelegationChain": {
+      "description": "Delegation chain (doc 03 §2.2). `hash = sha256(JCS(hops))`.",
+      "properties": {
+        "hash": {
+          "$ref": "#/$defs/Sha256Digest",
+          "description": "Hash of the hops."
+        },
+        "hops": {
+          "description": "Hops from the root, at most 8.",
+          "items": {
+            "$ref": "#/$defs/DelegationHop"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "root": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The first principal in the chain."
+        }
+      },
+      "required": [
+        "root",
+        "hops",
+        "hash"
+      ],
+      "type": "object"
+    },
+    "DelegationHop": {
+      "description": "One delegation step, signed by the parent's workload key over JCS of the\nhop without `sig`.",
+      "properties": {
+        "child": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Receiving agent."
+        },
+        "exp": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "Expires at."
+        },
+        "iat": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "Issued at."
+        },
+        "kid": {
+          "$ref": "#/$defs/Kid",
+          "description": "Signing key id."
+        },
+        "nonce": {
+          "$ref": "#/$defs/Nonce16",
+          "description": "Replay nonce."
+        },
+        "parent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Delegating agent."
+        },
+        "scopes": {
+          "description": "Scopes delegated (a subset of the parent's).",
+          "items": {
+            "$ref": "#/$defs/Scope"
+          },
+          "type": "array"
+        },
+        "sig": {
+          "$ref": "#/$defs/Signature",
+          "description": "Parent's signature."
+        },
+        "task": {
+          "description": "Task description.",
+          "maxLength": 256,
+          "type": "string"
+        },
+        "v": {
+          "description": "Wire version.",
+          "maximum": 1,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v",
+        "parent",
+        "child",
+        "task",
+        "scopes",
+        "iat",
+        "exp",
+        "nonce",
+        "kid",
+        "sig"
+      ],
+      "type": "object"
+    },
+    "Kid": {
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9._-]+$",
+      "type": "string"
+    },
+    "Nonce16": {
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "type": "string"
+    },
+    "PrincipalKind": {
+      "description": "Kind of principal.",
+      "oneOf": [
+        {
+          "const": "device",
+          "description": "A developer machine (hooks).",
+          "type": "string"
+        },
+        {
+          "const": "ci_job",
+          "description": "A CI job (GitHub OIDC).",
+          "type": "string"
+        },
+        {
+          "const": "workload",
+          "description": "A workload in a cluster (sidecar).",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown: denied.",
+          "type": "string"
+        }
+      ]
+    },
+    "Scope": {
+      "maxLength": 128,
+      "pattern": "^[a-z0-9_*.-]+(:[a-z0-9_*.-]+)*$",
+      "type": "string"
+    },
+    "Sha256Digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "Signature": {
+      "description": "Ed25519 signature, base64url without padding.",
+      "pattern": "^[A-Za-z0-9_-]{86}$",
+      "type": "string"
+    },
+    "TenantId": {
+      "description": "UUIDv7 with the `ten_` prefix.",
+      "pattern": "^ten_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "Timestamp": {
+      "description": "Unix time in milliseconds, UTC. The engine never reads the clock; callers pass it in.",
+      "format": "int64",
+      "type": "integer"
+    },
+    "TrustLevel": {
+      "description": "Trust level of a principal.",
+      "oneOf": [
+        {
+          "const": "untrusted",
+          "description": "Untrusted.",
+          "type": "string"
+        },
+        {
+          "const": "standard",
+          "description": "Standard.",
+          "type": "string"
+        },
+        {
+          "const": "elevated",
+          "description": "Elevated.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown: treated as `Untrusted`.",
+          "type": "string"
+        }
+      ]
+    },
+    "UserRef": {
+      "description": "Reference to a human user. The id is opaque (it may come from an IdP).",
+      "properties": {
+        "display": {
+          "description": "Display name, shown only in the UI.",
+          "maxLength": 256,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Opaque user id.",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Who is calling: the verified agent and its delegation chain.",
+  "properties": {
+    "agent": {
+      "$ref": "#/$defs/AgentId",
+      "description": "The calling agent."
+    },
+    "chain": {
+      "$ref": "#/$defs/DelegationChain",
+      "description": "Delegation chain from the root agent."
+    },
+    "granted_scopes": {
+      "description": "Scopes granted at enrollment or by policy.",
+      "items": {
+        "$ref": "#/$defs/Scope"
+      },
+      "type": "array"
+    },
+    "kind": {
+      "$ref": "#/$defs/PrincipalKind",
+      "description": "What kind of principal."
+    },
+    "on_behalf_of": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/UserRef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The human the agent acts for, if any.",
+      "x-clampd-pii": true
+    },
+    "tenant": {
+      "$ref": "#/$defs/TenantId",
+      "description": "Tenant."
+    },
+    "trust": {
+      "$ref": "#/$defs/TrustLevel",
+      "description": "Trust level. Unknown decodes as `Unspecified`, treated as `Untrusted`."
+    }
+  },
+  "required": [
+    "tenant",
+    "agent",
+    "kind",
+    "trust",
+    "granted_scopes",
+    "chain"
+  ],
+  "title": "PrincipalContext",
+  "type": "object"
+}

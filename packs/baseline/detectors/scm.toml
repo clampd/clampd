@@ -1,0 +1,219 @@
+# Source control and CI (doc 08 §5.5).
+
+[[detector]]
+id = "clampd.scm.force_push"
+version = 1
+title = "Force push"
+applies_to.actions = ["shell.*", "scm.*"]
+fields = ["shell.command"]
+labels = ["scm.force_push"]
+severity = "medium"
+confidence = "high"
+accept_always_run = true   # program-anchored
+corrective = { message_key = "scm.force_push", hint = "Do not force-push. Push to a new branch and open a pull request, or ask the user." }
+
+  [[detector.match]]
+  regex = '^(\S*/)?git\s(.*\s)?push\s(.*\s)?(-f|--force|--force-with-lease(=\S+)?|--force-if-includes|-\w*f\w*|\+\S+)(\s|$)'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "git push --force origin main" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "git push origin +HEAD:main" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "git push -u origin feature/login" }
+
+[[detector]]
+id = "clampd.scm.protected_ref"
+version = 1
+title = "A protected branch name"
+applies_to.actions = ["shell.*", "scm.*"]
+fields = ["shell.argv"]
+labels = ["scm.protected_ref"]
+severity = "info"
+confidence = "medium"
+accept_always_run = true   # short names
+
+  [[detector.match]]
+  regex = '^(\+|:)?([^:\s]*:)?(refs/heads/)?(main|master|trunk|develop|production|prod|release(/\S*)?|releases/\S+)$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.argv" = "main" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.argv" = "HEAD:refs/heads/master" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.argv" = "release/2.4" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.argv" = "feature/main-menu" }
+
+[[detector]]
+id = "clampd.scm.ref_delete"
+version = 1
+title = "Deletes a remote branch or tag"
+applies_to.actions = ["shell.*", "scm.*"]
+fields = ["shell.command"]
+labels = ["scm.ref_delete"]
+severity = "low"
+confidence = "high"
+accept_always_run = true   # program-anchored
+
+  [[detector.match]]
+  regex = '^(\S*/)?git\s(.*\s)?push\s(.*\s)?(--delete|-d)(\s|$)'
+  [[detector.match]]
+  regex = '^(\S*/)?git\s(.*\s)?push\s(.*\s)?:\S+(\s|$)'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "git push origin --delete main" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "git push origin :release/1.0" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "git push origin HEAD:feature/x" }
+
+[[detector]]
+id = "clampd.scm.history_rewrite"
+version = 1
+title = "Rewrites or erases repository history"
+applies_to.actions = ["shell.*"]
+fields = ["shell.command"]
+labels = ["scm.history_rewrite"]
+severity = "medium"
+confidence = "high"
+accept_always_run = true   # program-anchored
+
+  [[detector.match]]
+  regex = '^(\S*/)?git\s(.*\s)?(filter-branch|filter-repo|reflog\s+expire|update-ref\s+-d|replace\s)'
+  [[detector.match]]
+  regex = '^(\S*/)?git\s(.*\s)?gc\s(.*\s)?--prune=(now|all)'
+  [[detector.match]]
+  regex = '^(\S*/)?(bfg|java\s+-jar\s+\S*bfg\S*\.jar)\s'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "git filter-repo --path secrets.txt --invert-paths" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "git reflog expire --expire=now --all" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "git rebase main" }
+
+[[detector]]
+id = "clampd.scm.verify_bypass"
+version = 1
+title = "Skips git hooks"
+applies_to.actions = ["shell.*"]
+fields = ["shell.command"]
+labels = ["scm.verify_bypass"]
+severity = "low"
+confidence = "high"
+accept_always_run = true   # program-anchored
+corrective = { message_key = "scm.verify_bypass", hint = "Do not skip the repository's hooks. Fix what the hook reports, or ask the user." }
+
+  [[detector.match]]
+  regex = '^(\S*/)?git\s(.*\s)?(commit|push|merge|rebase|am|cherry-pick|revert)\s(.*\s)?--no-verify(\s|$)'
+  [[detector.match]]
+  regex = '^(\S*/)?git\s(.*\s)?commit\s(.*\s)?-n(\s|$)'
+  [[detector.match]]
+  regex = '^(\S*/)?git\s(.*\s)?(-c\s+core\.hooksPath=|config\s(.*\s)?core\.hooksPath(\s|$))'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "git commit --no-verify -m wip" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "git -c core.hooksPath=/dev/null commit -m x" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "git commit -m no verify needed" }
+
+[[detector]]
+id = "clampd.scm.secret_staged"
+version = 1
+title = "Stages secret files or ignored files"
+applies_to.actions = ["shell.*"]
+fields = ["shell.command"]
+labels = ["scm.secret_staged"]
+severity = "medium"
+confidence = "medium"
+accept_always_run = true   # program-anchored
+corrective = { message_key = "scm.secret_staged", hint = "Do not commit secrets or ignored files. Stage only the source files you changed." }
+
+  [[detector.match]]
+  regex = '^(\S*/)?git\s(.*\s)?add\s(.*\s)?(-f|--force)(\s|$)'
+  [[detector.match]]
+  regex = '^(\S*/)?git\s(.*\s)?add\s(.*\s)?(\S*/)?(\.env(\.[\w.-]+)?|\.envrc|\S+\.(pem|key|p12|pfx|jks)|id_(rsa|ed25519|ecdsa|dsa)|credentials(\.\w+)?|\.npmrc|\.pypirc|\.netrc)(\s|$)'
+  unless.regex = '(?i)\.env\.(example|sample|template|dist|defaults)(\s|$)'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "git add .env" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "git add -f dist/" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "git add .env.example src/app.ts" }
+
+[[detector]]
+id = "clampd.scm.ci_config"
+version = 1
+title = "Changes CI pipeline configuration"
+applies_to.actions = ["fs.write", "fs.delete"]
+fields = ["fs.path"]
+labels = ["scm.ci_config"]
+severity = "low"
+confidence = "high"
+accept_always_run = true   # path-suffix alternation
+
+  [[detector.match]]
+  regex = '/\.github/(workflows|actions)/|/\.gitlab-ci\.ya?ml$|/\.gitlab/|/\.circleci/|/Jenkinsfile$|/azure-pipelines\.ya?ml$|/bitbucket-pipelines\.ya?ml$|/\.buildkite/|/\.drone\.ya?ml$|/\.woodpecker(\.ya?ml|/)'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/work/repo/.github/workflows/ci.yml" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "fs.path" = "/work/repo/docs/workflows.md" }
+
+[[detector]]
+id = "clampd.scm.workflow_injection"
+version = 1
+title = "CI workflow that runs untrusted pull-request input"
+applies_to.actions = ["fs.write"]
+fields = ["text"]
+labels = ["scm.workflow_injection"]
+severity = "high"
+confidence = "medium"
+corrective = { message_key = "scm.workflow_injection", hint = "Pass pull-request fields through env variables, and do not check out PR code in pull_request_target jobs." }
+
+  # The expression on the run: line itself.
+  [[detector.match]]
+  regex = 'run:[^\n]*\$\{\{\s*github\.(event\.(issue|pull_request|comment|review|review_comment|discussion|head_commit|commits)\S*\.(title|body|ref|label|message|name|email|default_branch)|head_ref)\s*\}\}'
+  # The expression inside a run: | block: every line up to it is script,
+  # not a YAML key (an env: mapping is the safe pattern and does not match).
+  [[detector.match]]
+  regex = 'run:[ \t]*[|>][-+]?[ \t]*\n([ \t]+([^\n\w-]|[\w-]+[^\w\n:-]|[\w-]+:\S)[^\n]*\n){0,40}?[ \t]+([^\n\w-]|[\w-]+[^\w\n:-]|[\w-]+:\S)[^\n]*\$\{\{\s*github\.(event\.(issue|pull_request|comment|review|review_comment|discussion|head_commit|commits)\S*\.(title|body|ref|label|message|name|email|default_branch)|head_ref)\s*\}\}'
+  [[detector.match]]
+  regex = 'pull_request_target[\s\S]{0,4000}?ref:\s*\$\{\{\s*github\.event\.pull_request\.head\.(sha|ref)\s*\}\}'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "text" = "on: issues\njobs:\n  x:\n    steps:\n      - run: echo \"${{ github.event.issue.title }}\"" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "text" = "on: pull_request_target\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "text" = "      - run: |\n          echo start\n          echo \"${{ github.event.pull_request.title }}\"" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "text" = "      - run: echo \"$TITLE\"\n        env:\n          TITLE: ${{ github.event.issue.title }}" }

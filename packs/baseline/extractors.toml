@@ -1,0 +1,90 @@
+# Which arguments are parsed, per tool (doc 08 §3.3). Every string argument
+# is also scanned as text[*]; written content (/content, /new_string) is
+# only text, which the supply-chain and workflow detectors read.
+
+[[extractor]]
+tool = "Bash"
+bind = [{ pointer = "/command", parser = "shell" }]
+
+[[extractor]]
+tool = "Shell"
+bind = [{ pointer = "/command", parser = "shell" }]
+
+[[extractor]]
+tool = "bash"
+bind = [{ pointer = "/command", parser = "shell" }]
+
+[[extractor]]
+tool = "Read"
+bind = [{ pointer = "/file_path", parser = "path" }]
+
+[[extractor]]
+tool = "Write"
+bind = [{ pointer = "/file_path", parser = "path" }]
+
+[[extractor]]
+tool = "Edit"
+bind = [{ pointer = "/file_path", parser = "path" }]
+
+[[extractor]]
+tool = "MultiEdit"
+bind = [{ pointer = "/file_path", parser = "path" }]
+
+[[extractor]]
+tool = "NotebookEdit"
+bind = [{ pointer = "/notebook_path", parser = "path" }]
+
+[[extractor]]
+tool = "Grep"
+bind = [{ pointer = "/path", parser = "path" }, { pointer = "/file_path", parser = "path" }]
+
+[[extractor]]
+tool = "Glob"
+bind = [{ pointer = "/path", parser = "path" }]
+
+[[extractor]]
+tool = "LS"
+bind = [{ pointer = "/path", parser = "path" }]
+
+[[extractor]]
+tool = "WebFetch"
+bind = [{ pointer = "/url", parser = "url" }]
+
+# Monitor runs a command with Bash's permission rules, or opens a WebSocket.
+[[extractor]]
+tool = "Monitor"
+bind = [{ pointer = "/command", parser = "shell" }, { pointer = "/ws/url", parser = "url" }]
+
+[[extractor]]
+tool = "LSP"
+bind = [{ pointer = "/filePath", parser = "path" }, { pointer = "/file_path", parser = "path" }]
+
+[[extractor]]
+tool = "EnterWorktree"
+bind = [{ pointer = "/path", parser = "path" }]
+
+# Fallbacks for tools of a class without their own entry (MCP servers).
+[[extractor]]
+action = "shell"
+bind = [{ pointer = "/command", parser = "shell" }, { pointer = "/cmd", parser = "shell" }]
+
+[[extractor]]
+action = "fs"
+bind = [{ pointer = "/path", parser = "path" }, { pointer = "/file_path", parser = "path" }, { pointer = "/paths/*", parser = "path" }, { pointer = "/source", parser = "path" }, { pointer = "/destination", parser = "path" }]
+
+# Browser MCP servers (Playwright): where it goes, and local files it uploads.
+[[extractor]]
+action = "browser"
+bind = [{ pointer = "/url", parser = "url" }, { pointer = "/paths/*", parser = "path" }]
+
+[[extractor]]
+action = "egress"
+bind = [{ pointer = "/url", parser = "url" }, { pointer = "/paths/*", parser = "path" }, { pointer = "/path", parser = "path" }]
+
+[[extractor]]
+action = "net"
+bind = [{ pointer = "/url", parser = "url" }]
+
+[[extractor]]
+action = "db"
+bind = [{ pointer = "/query", parser = "sql" }, { pointer = "/sql", parser = "sql" }]

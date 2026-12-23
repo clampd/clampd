@@ -1,0 +1,172 @@
+{
+  "$defs": {
+    "ActionClass": {
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "type": "string"
+    },
+    "AgentId": {
+      "description": "UUIDv7 with the `agt_` prefix.",
+      "pattern": "^agt_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "CallBinding": {
+      "description": "Hash of one exact tool call (doc 03 §4).",
+      "pattern": "^b[12]:sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "Epoch": {
+      "description": "Containment epoch: monotonic per principal, starts at 1 (doc 03 §2.4).",
+      "format": "uint64",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "InFlightState": {
+      "description": "In-flight call state.",
+      "oneOf": [
+        {
+          "const": "authorized",
+          "description": "Token issued, call not yet seen upstream.",
+          "type": "string"
+        },
+        {
+          "const": "executing",
+          "description": "Request sent upstream.",
+          "type": "string"
+        },
+        {
+          "const": "completed",
+          "description": "Finished normally.",
+          "type": "string"
+        },
+        {
+          "const": "completed_cut",
+          "description": "Response cut off by containment.",
+          "type": "string"
+        },
+        {
+          "const": "completed_after_containment",
+          "description": "Finished after containment started (may need reversal).",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "Failed.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "Outcome unknown.",
+          "type": "string"
+        },
+        {
+          "const": "prevented",
+          "description": "Stopped before it ran.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown: reported as `Unknown`.",
+          "type": "string"
+        }
+      ]
+    },
+    "Jti": {
+      "description": "UUIDv7, hyphenated lowercase.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "PrincipalKey": {
+      "description": "A principal: one agent in one tenant.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Agent."
+        },
+        "tenant": {
+          "$ref": "#/$defs/TenantId",
+          "description": "Tenant."
+        }
+      },
+      "required": [
+        "tenant",
+        "agent"
+      ],
+      "type": "object"
+    },
+    "TenantId": {
+      "description": "UUIDv7 with the `ten_` prefix.",
+      "pattern": "^ten_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "Timestamp": {
+      "description": "Unix time in milliseconds, UTC. The engine never reads the clock; callers pass it in.",
+      "format": "int64",
+      "type": "integer"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A call that was authorized and may be running (doc 02, F6).",
+  "properties": {
+    "action": {
+      "$ref": "#/$defs/ActionClass",
+      "description": "Action class."
+    },
+    "authorized_at": {
+      "$ref": "#/$defs/Timestamp",
+      "description": "Authorized at."
+    },
+    "binding": {
+      "$ref": "#/$defs/CallBinding",
+      "description": "The exact call."
+    },
+    "epoch": {
+      "$ref": "#/$defs/Epoch",
+      "description": "Epoch it was authorized under."
+    },
+    "idempotency_key": {
+      "description": "Idempotency key from the agent, if any.",
+      "maxLength": 256,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "jti": {
+      "$ref": "#/$defs/Jti",
+      "description": "Capability token id."
+    },
+    "key": {
+      "$ref": "#/$defs/PrincipalKey",
+      "description": "Principal."
+    },
+    "state": {
+      "$ref": "#/$defs/InFlightState",
+      "description": "State."
+    },
+    "target": {
+      "description": "Target, for reports.",
+      "maxLength": 1024,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "updated_at": {
+      "$ref": "#/$defs/Timestamp",
+      "description": "Last change."
+    }
+  },
+  "required": [
+    "jti",
+    "key",
+    "binding",
+    "action",
+    "state",
+    "epoch",
+    "authorized_at",
+    "updated_at"
+  ],
+  "title": "InFlight",
+  "type": "object"
+}

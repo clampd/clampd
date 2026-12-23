@@ -1,0 +1,14 @@
+[[detector]]
+id = "golden.shell.pipe_to_interpreter"
+version = 1
+title = "Download piped into an interpreter"
+applies_to.actions = ["shell.*"]
+fields = ["shell.pipes_to_interpreter"]
+labels = ["exec.remote_script"]
+severity = "critical"
+confidence = "high"
+accept_always_run = true
+corrective = { message_key = "golden.pipe", hint = "Download the script to a file, review it, then run the file." }
+
+  [[detector.match]]
+  is = true

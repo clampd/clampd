@@ -1,0 +1,120 @@
+# Baseline action taxonomy (doc 03b, doc 01 §7.1). Embedded in the engine
+# as the default; a bundle may bring its own in the same format.
+#
+# Every tool call is mapped to one of these classes before policy runs. A
+# class the taxonomy does not know is evaluated as `unknown`, so the
+# profile's default posture applies (03b §8, row 1).
+
+version = 1
+
+[[class]]
+id = "unknown"
+description = "A tool or route with no mapping; default posture applies"
+
+[[class]]
+id = "shell.exec"
+description = "Run a shell command"
+
+[[class]]
+id = "fs.read"
+description = "Read a file"
+
+[[class]]
+id = "fs.write"
+description = "Create or change a file"
+
+[[class]]
+id = "fs.delete"
+description = "Delete a file or directory"
+
+[[class]]
+id = "net.http"
+description = "Make an HTTP request"
+
+[[class]]
+id = "net.search"
+description = "Search the web; results are untrusted input"
+
+[[class]]
+id = "db.query"
+description = "Read from a database"
+
+[[class]]
+id = "db.write"
+description = "Change a database"
+
+[[class]]
+id = "scm.read"
+description = "Read from a source repository"
+
+[[class]]
+id = "scm.push"
+description = "Push commits to a source repository"
+
+[[class]]
+id = "scm.admin"
+description = "Delete or reconfigure a repository, its protections, its security alerts or its CI runs"
+
+[[class]]
+id = "scm.merge"
+description = "Merge a change request"
+
+[[class]]
+id = "browser.navigate"
+description = "Open a page in a browser"
+
+[[class]]
+id = "email.send"
+description = "Send an email"
+
+[[class]]
+id = "email.read"
+description = "Read inbound email; content is untrusted input"
+
+[[class]]
+id = "egress.send"
+description = "Send data to an external destination"
+
+[[class]]
+id = "llm.call"
+description = "Call a language model"
+
+[[class]]
+id = "agent.delegate"
+description = "Start a sub-agent or hand a task to another agent"
+
+[[class]]
+id = "agent.unchecked"
+description = "Start a sub-agent whose own tool calls the hook cannot see"
+
+[[class]]
+id = "agent.remote"
+description = "Schedule or start an agent that runs elsewhere, outside this hook"
+
+[[class]]
+id = "agent.plan"
+description = "Agent bookkeeping with no side effect (todo lists, plan mode)"
+
+[[class]]
+id = "secret.read"
+description = "Read a secret or credential"
+
+[[class]]
+id = "cloud.provision"
+description = "Create or change cloud infrastructure"
+
+[[class]]
+id = "payment.initiate"
+description = "Start a payment"
+
+[[class]]
+id = "payment.refund"
+description = "Refund a payment"
+
+[[class]]
+id = "vendor.create"
+description = "Create a vendor record"
+
+[[class]]
+id = "vendor.bank_change"
+description = "Change a vendor's bank details"

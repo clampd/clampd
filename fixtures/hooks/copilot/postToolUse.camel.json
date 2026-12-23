@@ -1,0 +1,29 @@
+{
+  "_meta": {
+    "source": "constructed from vendor documentation, NOT captured live",
+    "doc": "https://docs.github.com/en/copilot/reference/hooks-reference",
+    "date": "2026-12-22",
+    "status": "unverified",
+    "event": "postToolUse"
+  },
+  "stdin": {
+    "sessionId": "<session>",
+    "timestamp": 1766400001000,
+    "cwd": "/home/dev/project",
+    "toolName": "bash",
+    "toolArgs": {
+      "command": "echo hello"
+    },
+    "toolResult": {
+      "resultType": "success",
+      "textResultForLlm": "hello"
+    }
+  },
+  "expected_output_shape": {
+    "modifiedResult": {
+      "resultType": "success",
+      "textResultForLlm": "<optional replacement>"
+    },
+    "additionalContext": "<optional, 10 KB cap across hooks>"
+  }
+}

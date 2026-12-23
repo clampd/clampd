@@ -1,0 +1,13 @@
+/target
+**/*.rs.bk
+.DS_Store
+.idea/
+node_modules/
+*.swp
+*.swo
+target/
+
+# Fuzzing output
+crates/engine/fuzz/corpus/
+crates/engine/fuzz/artifacts/
+crates/engine/fuzz/coverage/

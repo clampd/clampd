@@ -1,0 +1,508 @@
+//! Extractors: turn tool arguments into typed facts (design doc 01 §5a).
+//!
+//! Detectors and guardrails target facts such as `shell.command[*]`,
+//! `fs.path[*]` or `url.ip[*]` instead of one flattened string, which removes
+//! most of the old engine's false positives. A parse failure is recorded and
+//! never treated as clean.
+
+mod path;
+mod shell;
+mod sql;
+mod urls;
+
+use crate::contracts::decision::SkipReason;
+use serde_json::Value;
+
+/// A typed fact. [`Fact::name`] is the name detectors use in `fields`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Fact {
+    /// The whole shell command.
+    ShellCmd,
+    /// Each simple command, unquoted and unwrapped: `prog arg…`.
+    ShellCommand,
+    /// Each program basename, including wrappers.
+    ShellProgram,
+    /// Every word.
+    ShellArgv,
+    /// Programs of each pipeline: `curl | sh`.
+    ShellPipeline,
+    /// A pipeline stage or process substitution feeds an interpreter.
+    ShellPipesToInterpreter,
+    /// Redirect targets.
+    ShellRedirect,
+    /// Here-document bodies.
+    ShellHeredoc,
+    /// Per recursive delete (`rm -r`, `find … -delete`, `rmdir /s`,
+    /// `Remove-Item -Recurse`): every target resolves inside the workspace or
+    /// an extra root. A target the engine cannot resolve (a variable, a
+    /// substitution, a Windows path) is not inside.
+    ShellDeleteInWorkspace,
+    /// Lexically canonical paths.
+    FsPath,
+    /// Every absolute path is inside the workspace.
+    FsInWorkspace,
+    /// Serialized URL.
+    UrlFull,
+    /// URL scheme.
+    UrlScheme,
+    /// URL host, lowercased and IDNA-encoded.
+    UrlHost,
+    /// URL host when it is an IP literal.
+    UrlIp,
+    /// Effective port.
+    UrlPort,
+    /// URL path.
+    UrlPath,
+    /// The SQL text.
+    SqlText,
+    /// Statement kinds: select, insert, update, delete, drop, …
+    SqlKind,
+    /// Tables referenced.
+    SqlTable,
+    /// False if any UPDATE or DELETE has no WHERE.
+    SqlHasWhere,
+    /// Every string leaf of the arguments.
+    Text,
+}
+
+impl Fact {
+    /// Every fact, in declaration order.
+    pub const ALL: &'static [Self] = &[
+        Self::ShellCmd,
+        Self::ShellCommand,
+        Self::ShellProgram,
+        Self::ShellArgv,
+        Self::ShellPipeline,
+        Self::ShellPipesToInterpreter,
+        Self::ShellRedirect,
+        Self::ShellHeredoc,
+        Self::ShellDeleteInWorkspace,
+        Self::FsPath,
+        Self::FsInWorkspace,
+        Self::UrlFull,
+        Self::UrlScheme,
+        Self::UrlHost,
+        Self::UrlIp,
+        Self::UrlPort,
+        Self::UrlPath,
+        Self::SqlText,
+        Self::SqlKind,
+        Self::SqlTable,
+        Self::SqlHasWhere,
+        Self::Text,
+    ];
+
+    /// The name used in detector `fields`. Multi-valued facts end in `[*]`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ShellCmd => "shell.cmd",
+            Self::ShellCommand => "shell.command[*]",
+            Self::ShellProgram => "shell.program[*]",
+            Self::ShellArgv => "shell.argv[*]",
+            Self::ShellPipeline => "shell.pipeline[*]",
+            Self::ShellPipesToInterpreter => "shell.pipes_to_interpreter",
+            Self::ShellRedirect => "shell.redirect[*]",
+            Self::ShellHeredoc => "shell.heredoc[*]",
+            Self::ShellDeleteInWorkspace => "shell.delete_in_workspace[*]",
+            Self::FsPath => "fs.path[*]",
+            Self::FsInWorkspace => "fs.in_workspace",
+            Self::UrlFull => "url.full[*]",
+            Self::UrlScheme => "url.scheme[*]",
+            Self::UrlHost => "url.host[*]",
+            Self::UrlIp => "url.ip[*]",
+            Self::UrlPort => "url.port[*]",
+            Self::UrlPath => "url.path[*]",
+            Self::SqlText => "sql.text",
+            Self::SqlKind => "sql.kind[*]",
+            Self::SqlTable => "sql.table[*]",
+            Self::SqlHasWhere => "sql.has_where",
+            Self::Text => "text[*]",
+        }
+    }
+
+    /// Parse a field name; the `[*]` suffix is optional.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|f| f.name() == name || f.name().strip_suffix("[*]") == Some(name))
+    }
+}
+
+/// A fact value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FactValue {
+    /// Text.
+    Str(String),
+    /// Boolean.
+    Bool(bool),
+    /// Integer.
+    Int(i64),
+}
+
+impl FactValue {
+    /// The text, if this is a string.
+    #[must_use]
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+    /// The boolean, if this is one.
+    #[must_use]
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Self::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+    /// The integer, if this is one.
+    #[must_use]
+    pub fn as_int(&self) -> Option<i64> {
+        match self {
+            Self::Int(i) => Some(*i),
+            _ => None,
+        }
+    }
+}
+
+/// One extracted fact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactEntry {
+    /// Which fact.
+    pub fact: Fact,
+    /// Its value.
+    pub value: FactValue,
+    /// JSON pointer of the argument it came from.
+    pub source: String,
+}
+
+/// A value that could not be parsed. Never treated as clean.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseFailure {
+    /// The parser that failed.
+    pub parser: Parser,
+    /// JSON pointer of the argument.
+    pub source: String,
+    /// Why.
+    pub reason: String,
+}
+
+/// Everything extracted from one call.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Facts {
+    /// Facts in extraction order.
+    pub entries: Vec<FactEntry>,
+    /// Parse failures.
+    pub failures: Vec<ParseFailure>,
+    /// Limits hit.
+    pub skipped: Vec<SkipReason>,
+}
+
+impl Facts {
+    /// All values of one fact.
+    pub fn values(&self, fact: Fact) -> impl Iterator<Item = &FactValue> {
+        self.entries
+            .iter()
+            .filter(move |e| e.fact == fact)
+            .map(|e| &e.value)
+    }
+
+    /// True when nothing failed or was cut short.
+    #[must_use]
+    pub fn complete(&self) -> bool {
+        self.failures.is_empty() && self.skipped.is_empty()
+    }
+}
+
+/// SQL dialect for [`Parser::Sql`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SqlDialect {
+    /// Generic ANSI.
+    Generic,
+    /// PostgreSQL.
+    Postgres,
+    /// MySQL.
+    MySql,
+    /// SQLite.
+    Sqlite,
+    /// SQL Server.
+    MsSql,
+}
+
+/// How to read one argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Parser {
+    /// A shell command line.
+    Shell,
+    /// A file path.
+    Path,
+    /// A URL.
+    Url,
+    /// SQL.
+    Sql(SqlDialect),
+    /// Plain text (every string leaf is a text fact anyway).
+    Text,
+}
+
+impl Parser {
+    /// The facts this parser can produce. Every string leaf of the
+    /// arguments is also a `text` fact, whatever the bindings.
+    #[must_use]
+    pub fn facts(self) -> &'static [Fact] {
+        use Fact as F;
+        match self {
+            // Shell words can be paths, URLs and embedded SQL.
+            Self::Shell => &[
+                F::ShellCmd,
+                F::ShellCommand,
+                F::ShellProgram,
+                F::ShellArgv,
+                F::ShellPipeline,
+                F::ShellPipesToInterpreter,
+                F::ShellRedirect,
+                F::ShellHeredoc,
+                F::ShellDeleteInWorkspace,
+                F::FsPath,
+                F::FsInWorkspace,
+                F::UrlFull,
+                F::UrlScheme,
+                F::UrlHost,
+                F::UrlIp,
+                F::UrlPort,
+                F::UrlPath,
+                F::SqlText,
+                F::SqlKind,
+                F::SqlTable,
+                F::SqlHasWhere,
+            ],
+            Self::Path => &[F::FsPath, F::FsInWorkspace],
+            Self::Url => &[
+                F::UrlFull,
+                F::UrlScheme,
+                F::UrlHost,
+                F::UrlIp,
+                F::UrlPort,
+                F::UrlPath,
+            ],
+            Self::Sql(_) => &[F::SqlText, F::SqlKind, F::SqlTable, F::SqlHasWhere],
+            Self::Text => &[],
+        }
+    }
+}
+
+/// Where to find an argument and how to read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    /// RFC 6901 JSON pointer; a `*` segment matches every array item.
+    pub pointer: String,
+    /// The parser.
+    pub parser: Parser,
+}
+
+/// Bindings for one tool (from the bundle).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ExtractSpec {
+    /// The bindings.
+    pub bindings: Vec<Binding>,
+}
+
+/// Request context for resolving paths. Comes from the request, never from
+/// the process environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Context<'a> {
+    /// The agent's working directory.
+    pub cwd: Option<&'a str>,
+    /// The user's home directory (for `~`).
+    pub home: Option<&'a str>,
+    /// The workspace root.
+    pub workspace: Option<&'a str>,
+    /// Other roots that count as inside the workspace (doc 08 §11).
+    pub extra_roots: &'a [&'a str],
+}
+
+/// Work limits for one call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExtractLimits {
+    /// Facts in total.
+    pub max_facts: usize,
+    /// Shell words in total, across nesting.
+    pub max_shell_words: usize,
+    /// Shell nesting (`bash -c`, `$(…)`, `eval`).
+    pub max_depth: u8,
+    /// JSON nesting for text leaves.
+    pub max_json_depth: usize,
+    /// Text leaves.
+    pub max_text_leaves: usize,
+    /// SQL parser recursion.
+    pub sql_recursion: usize,
+}
+
+impl Default for ExtractLimits {
+    fn default() -> Self {
+        Self {
+            max_facts: 4096,
+            max_shell_words: 1024,
+            max_depth: 4,
+            max_json_depth: 32,
+            max_text_leaves: 1024,
+            sql_recursion: 32,
+        }
+    }
+}
+
+/// Extract facts from a call's arguments.
+#[must_use]
+pub fn extract(
+    spec: &ExtractSpec,
+    args: &Value,
+    ctx: &Context<'_>,
+    limits: &ExtractLimits,
+) -> Facts {
+    let mut out = Out {
+        facts: Facts::default(),
+        limits,
+        ctx,
+        workspace: None,
+    };
+    for binding in &spec.bindings {
+        for (source, value) in resolve(args, &binding.pointer) {
+            let Some(text) = value.as_str() else {
+                out.fail(binding.parser, &source, "argument is not a string");
+                continue;
+            };
+            match binding.parser {
+                Parser::Shell => shell::record(text, &source, &mut out),
+                Parser::Path => path::record(text, &source, &mut out),
+                Parser::Url => urls::record(text, &source, &mut out, true),
+                Parser::Sql(dialect) => sql::record(text, dialect, &source, &mut out),
+                Parser::Text => {}
+            }
+        }
+    }
+    if let Some((inside, source)) = out.workspace.take() {
+        out.push(Fact::FsInWorkspace, FactValue::Bool(inside), &source);
+    }
+    text_leaves(args, &mut out);
+    out.facts
+}
+
+pub(crate) struct Out<'a> {
+    facts: Facts,
+    limits: &'a ExtractLimits,
+    ctx: &'a Context<'a>,
+    /// (all absolute paths inside so far, source of the first path)
+    workspace: Option<(bool, String)>,
+}
+
+impl Out<'_> {
+    fn push(&mut self, fact: Fact, value: FactValue, source: &str) {
+        if self.facts.entries.len() >= self.limits.max_facts {
+            self.skip(SkipReason::BudgetExhausted);
+            return;
+        }
+        self.facts.entries.push(FactEntry {
+            fact,
+            value,
+            source: source.to_owned(),
+        });
+    }
+
+    fn push_str(&mut self, fact: Fact, value: &str, source: &str) {
+        self.push(fact, FactValue::Str(value.to_owned()), source);
+    }
+
+    fn skip(&mut self, reason: SkipReason) {
+        if !self.facts.skipped.contains(&reason) {
+            self.facts.skipped.push(reason);
+        }
+    }
+
+    fn fail(&mut self, parser: Parser, source: &str, reason: &str) {
+        self.facts.failures.push(ParseFailure {
+            parser,
+            source: source.to_owned(),
+            reason: reason.to_owned(),
+        });
+    }
+}
+
+fn escape_segment(seg: &str) -> String {
+    seg.replace('~', "~0").replace('/', "~1")
+}
+
+/// Resolve a JSON pointer with `*` wildcards over arrays.
+fn resolve<'v>(root: &'v Value, pointer: &str) -> Vec<(String, &'v Value)> {
+    let mut current = vec![(String::new(), root)];
+    if pointer.is_empty() {
+        return current;
+    }
+    let Some(rest) = pointer.strip_prefix('/') else {
+        return Vec::new();
+    };
+    for raw in rest.split('/') {
+        let seg = raw.replace("~1", "/").replace("~0", "~");
+        let mut next = Vec::new();
+        for (path, value) in current {
+            match value {
+                Value::Array(items) if seg == "*" => {
+                    next.extend(
+                        items
+                            .iter()
+                            .enumerate()
+                            .map(|(i, v)| (format!("{path}/{i}"), v)),
+                    );
+                }
+                Value::Array(items) => {
+                    if let Some(v) = seg.parse::<usize>().ok().and_then(|i| items.get(i)) {
+                        next.push((format!("{path}/{seg}"), v));
+                    }
+                }
+                Value::Object(map) => {
+                    if let Some(v) = map.get(&seg) {
+                        next.push((format!("{path}/{}", escape_segment(&seg)), v));
+                    }
+                }
+                _ => {}
+            }
+        }
+        current = next;
+    }
+    current
+}
+
+/// Every string leaf, depth-first in document order.
+fn text_leaves(args: &Value, out: &mut Out<'_>) {
+    let mut stack: Vec<(String, &Value, usize)> = vec![(String::new(), args, 0)];
+    let mut leaves = 0;
+    while let Some((path, value, depth)) = stack.pop() {
+        if depth > out.limits.max_json_depth {
+            out.skip(SkipReason::BudgetExhausted);
+            continue;
+        }
+        match value {
+            Value::String(s) => {
+                if leaves >= out.limits.max_text_leaves {
+                    out.skip(SkipReason::BudgetExhausted);
+                    return;
+                }
+                leaves += 1;
+                out.push_str(Fact::Text, s, &path);
+            }
+            Value::Array(items) => {
+                for (i, v) in items.iter().enumerate().rev() {
+                    stack.push((format!("{path}/{i}"), v, depth + 1));
+                }
+            }
+            Value::Object(map) => {
+                for (k, v) in map.iter().rev() {
+                    stack.push((format!("{path}/{}", escape_segment(k)), v, depth + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+}

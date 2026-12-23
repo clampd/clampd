@@ -1,0 +1,179 @@
+{
+  "input": {
+    "v": 1,
+    "request": {
+      "v": 1,
+      "id": "req_0193f7c2a1b27c3d8e4f5a6b7c8d9e05",
+      "surface": {
+        "type": "ci"
+      },
+      "tool": {
+        "name": "Bash",
+        "server": null,
+        "descriptor_hash": null
+      },
+      "action": "shell.exec",
+      "target": null,
+      "args": {
+        "command": "ls"
+      },
+      "text_fields": [],
+      "binding": "b2:sha256:e43b816163fb5ca067884fb79004bfb211311e75e1b06be0c32c703bd988f3c3",
+      "received_at": 1798538400000
+    },
+    "principal": {
+      "tenant": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+      "agent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02",
+      "kind": "ci_job",
+      "on_behalf_of": null,
+      "trust": "standard",
+      "granted_scopes": [
+        "*"
+      ],
+      "chain": {
+        "root": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02",
+        "hops": [],
+        "hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "agent": {
+      "groups": [
+        "ci"
+      ],
+      "owner": "platform",
+      "environment": "ci"
+    },
+    "containment": {
+      "v": 1,
+      "key": {
+        "tenant": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+        "agent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02"
+      },
+      "level": "hold",
+      "epoch": 1,
+      "subtree_of": null,
+      "scope_cap": null,
+      "rate": null,
+      "since": 1798534800000,
+      "until": null,
+      "reason": "unspecified",
+      "actor": {
+        "type": "system",
+        "rule": null
+      }
+    },
+    "session": {
+      "v": 1,
+      "key": {
+        "tenant": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+        "agent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02",
+        "session": "ses_0193f7c2a1b27c3d8e4f5a6b7c8d9e04",
+        "root": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02"
+      },
+      "seq": 0,
+      "taint": [],
+      "taint_sources": [],
+      "risk": {
+        "value_bp": 0,
+        "alpha_bp": 3000,
+        "last_at": 1798537800000
+      },
+      "fired": [],
+      "recent": [],
+      "counters": {},
+      "created_at": 1798537800000,
+      "updated_at": 1798537800000
+    },
+    "baseline": null,
+    "counters": {
+      "spend_24h_minor": null,
+      "calls_1m": null,
+      "external_sends_1h": null
+    },
+    "workspace": {
+      "cwd": "/work/repo",
+      "home": "/home/runner",
+      "root": "/work/repo",
+      "extra_roots": []
+    },
+    "now": 1798538400000,
+    "nonce": "BwcHBwcHBwcHBwcHBwcHBw"
+  },
+  "expect": {
+    "verdict": "hold",
+    "first_reason": "contained"
+  },
+  "decision": {
+    "v": 1,
+    "id": "dec_dbd7369057991433f28d5ddeefbdbc106e48c20bd5affead8d707a462508dba1",
+    "verdict": "hold",
+    "obligations": [
+      {
+        "type": "require_approval",
+        "spec": {
+          "v": 1,
+          "id": "apr_01a2c13e11007bd7b69057991433f28d",
+          "tenant": "ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01",
+          "agent": "agt_0193f7c2a1b27c3d8e4f5a6b7c8d9e02",
+          "binding": "b2:sha256:e43b816163fb5ca067884fb79004bfb211311e75e1b06be0c32c703bd988f3c3",
+          "epoch": 1,
+          "action": "shell.exec",
+          "summary": {
+            "title": "Bash (shell.exec)",
+            "lines": []
+          },
+          "reasons": [
+            "contained"
+          ],
+          "requested_at": 1798538400000,
+          "expires_at": 1798545600000,
+          "sod": {
+            "allow_owner": false,
+            "approvers": 1
+          },
+          "group": "ci-approvers"
+        }
+      }
+    ],
+    "findings": [],
+    "coverage": {
+      "complete": true,
+      "stages": [
+        {
+          "stage": "invariants",
+          "steps": 3
+        },
+        {
+          "stage": "extract",
+          "steps": 7
+        },
+        {
+          "stage": "detect",
+          "steps": 0
+        },
+        {
+          "stage": "session",
+          "steps": 0
+        },
+        {
+          "stage": "guardrails",
+          "steps": 0
+        }
+      ],
+      "skipped": []
+    },
+    "reasons": [
+      {
+        "code": "contained",
+        "message_key": "containment.hold",
+        "corrective": {
+          "message": "This agent is on hold: sensitive actions need an approval."
+        }
+      }
+    ],
+    "epoch": 1,
+    "bundle": "sha256:a7bebb66b144e2fb9ff7c7473c8cfa33890879fa3f561f27f95c025c499c745b",
+    "transition": null,
+    "mode": "enforce"
+  }
+}

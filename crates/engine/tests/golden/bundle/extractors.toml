@@ -1,0 +1,11 @@
+[[extractor]]
+tool = "Bash"
+bind = [{ pointer = "/command", parser = "shell" }]
+
+[[extractor]]
+tool = "fetch"
+bind = [{ pointer = "/url", parser = "url" }]
+
+[[extractor]]
+action = "db"
+bind = [{ pointer = "/query", parser = "sql.postgres" }]

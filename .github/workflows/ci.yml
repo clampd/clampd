@@ -1,0 +1,188 @@
+# CI for every push and pull request (design docs 04 §8 and 05 §9).
+# Third-party actions are pinned by commit SHA; permissions are read-only.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  rust:
+    name: fmt, clippy, tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # rustup reads rust-toolchain.toml and installs the pinned toolchain.
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-nextest
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo nextest run --workspace --locked
+      - name: Doc tests
+        run: cargo test --workspace --doc --locked
+      - name: Engine purity
+        run: tools/ci/check-engine-deps.sh
+
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-deny
+      - run: cargo deny --locked check
+
+  fuzz:
+    name: fuzz smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Pinned nightly so fuzz results are reproducible; bump deliberately.
+      FUZZ_TOOLCHAIN: nightly-2026-12-20
+      # The prebuilt cargo-fuzz is a musl binary and defaults to its own
+      # target; ASan needs glibc, so name the target explicitly.
+      FUZZ_TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-fuzz@0.13.2
+      - name: install nightly
+        run: rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
+      # The fuzz workspace has its own target dir; key on the pinned nightly.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: crates/engine/fuzz -> target
+          key: ${{ env.FUZZ_TOOLCHAIN }}
+      - name: run each target for 30 s
+        working-directory: crates/engine
+        # New inputs go to fuzz/corpus/<t> (not committed); committed seeds in
+        # fuzz/seeds/<t> start the search from realistic inputs.
+        run: |
+          for t in $(cargo +"$FUZZ_TOOLCHAIN" fuzz list --fuzz-dir fuzz); do
+            echo "::group::$t"
+            mkdir -p "fuzz/corpus/$t"
+            corpora=("fuzz/corpus/$t")
+            if [ -d "fuzz/seeds/$t" ]; then corpora+=("fuzz/seeds/$t"); fi
+            cargo +"$FUZZ_TOOLCHAIN" fuzz run --fuzz-dir fuzz --target "$FUZZ_TARGET" "$t" "${corpora[@]}" -- -max_total_time=30 -max_len=4096
+            echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: fuzz-artifacts
+          path: crates/engine/fuzz/artifacts/
+          retention-days: 14
+
+  bench-hook:
+    # Report only (doc 10 §11): hook latency on the Linux runner decides
+    # whether the precompiled bundle cache is built.
+    name: hook latency (report only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: hyperfine
+      - name: Build
+        run: cargo build --release -p clampd
+      - name: Measure
+        run: |
+          {
+            echo "### clampd hook latency (ubuntu-24.04, warm, baseline only)"
+            echo '```'
+            tools/bench/hook.sh target/release/clampd
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  vectors:
+    name: cross-language vectors
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The JavaScript implementation regenerates the vectors; they must match
+      # what is committed (the Rust tests check the same files).
+      - run: node tools/vectors/gen.mjs --check
+
+  secrets:
+    name: gitleaks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks (checksum verified)
+        run: |
+          curl -sSfL -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum --check --strict
+          tar -xzf gitleaks.tar.gz gitleaks
+      - name: Scan full history
+        run: ./gitleaks git --redact --no-banner --exit-code 1 .
+
+  signed-commits:
+    name: signed commits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Every commit in the PR has a verified signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          unsigned=$(gh api --paginate "repos/${REPO}/pulls/${PR}/commits" \
+            --jq '.[] | select(.commit.verification.verified != true) | .sha')
+          if [ -n "$unsigned" ]; then
+            echo "Commits without a verified signature:"
+            echo "$unsigned"
+            exit 1
+          fi
+          echo "all commits verified"

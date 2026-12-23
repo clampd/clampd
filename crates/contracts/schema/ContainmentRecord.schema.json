@@ -1,0 +1,433 @@
+{
+  "$defs": {
+    "Actor": {
+      "description": "Who changed a containment record.",
+      "oneOf": [
+        {
+          "description": "Automatic, by a rule or guardrail.",
+          "properties": {
+            "rule": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RuleId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The rule, if any."
+            },
+            "type": {
+              "const": "system",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A human operator.",
+          "properties": {
+            "type": {
+              "const": "operator",
+              "type": "string"
+            },
+            "user": {
+              "$ref": "#/$defs/UserRef",
+              "description": "The operator.",
+              "x-clampd-pii": true
+            }
+          },
+          "required": [
+            "type",
+            "user"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The outcome of an approval.",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/ApprovalId",
+              "description": "The approval."
+            },
+            "type": {
+              "const": "approval",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Unknown.",
+          "properties": {
+            "type": {
+              "const": "unspecified",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentId": {
+      "description": "UUIDv7 with the `agt_` prefix.",
+      "pattern": "^agt_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "ApprovalId": {
+      "description": "UUIDv7 with the `apr_` prefix.",
+      "pattern": "^apr_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "DurationMs": {
+      "description": "A duration in milliseconds.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "Epoch": {
+      "description": "Containment epoch: monotonic per principal, starts at 1 (doc 03 §2.4).",
+      "format": "uint64",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "Level": {
+      "description": "Containment ladder level (doc 00).",
+      "oneOf": [
+        {
+          "const": "observe",
+          "description": "Normal operation, decisions recorded.",
+          "type": "string"
+        },
+        {
+          "const": "narrow",
+          "description": "Scopes reduced.",
+          "type": "string"
+        },
+        {
+          "const": "throttle",
+          "description": "Rate limited.",
+          "type": "string"
+        },
+        {
+          "const": "hold",
+          "description": "Sensitive actions wait for approval.",
+          "type": "string"
+        },
+        {
+          "const": "suspend",
+          "description": "No calls allowed; can be resumed.",
+          "type": "string"
+        },
+        {
+          "const": "quarantine",
+          "description": "No calls, credentials revoked, subtree included.",
+          "type": "string"
+        },
+        {
+          "const": "killed",
+          "description": "Permanently stopped.",
+          "type": "string"
+        },
+        {
+          "const": "recovering",
+          "description": "Probation after containment.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown or missing: treated as `Suspend`.",
+          "type": "string"
+        }
+      ]
+    },
+    "PrincipalKey": {
+      "description": "A principal: one agent in one tenant.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Agent."
+        },
+        "tenant": {
+          "$ref": "#/$defs/TenantId",
+          "description": "Tenant."
+        }
+      },
+      "required": [
+        "tenant",
+        "agent"
+      ],
+      "type": "object"
+    },
+    "RateSpec": {
+      "description": "A rate limit.",
+      "properties": {
+        "max": {
+          "description": "Calls allowed per window.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "per": {
+          "$ref": "#/$defs/DurationMs",
+          "description": "Window length."
+        }
+      },
+      "required": [
+        "per",
+        "max"
+      ],
+      "type": "object"
+    },
+    "ReasonCode": {
+      "description": "Stable reason codes. The list is documented and only ever grows.",
+      "oneOf": [
+        {
+          "const": "identity_invalid",
+          "description": "The caller's identity could not be verified.",
+          "type": "string"
+        },
+        {
+          "const": "binding_mismatch",
+          "description": "The call does not match the binding it was authorized for.",
+          "type": "string"
+        },
+        {
+          "const": "binding_unrepresentable",
+          "description": "The call has no safe canonical form (doc 03 §4).",
+          "type": "string"
+        },
+        {
+          "const": "contained",
+          "description": "The agent or its delegation subtree is contained.",
+          "type": "string"
+        },
+        {
+          "const": "epoch_stale",
+          "description": "The token or record is from an older containment epoch.",
+          "type": "string"
+        },
+        {
+          "const": "delegation_invalid",
+          "description": "The delegation chain is invalid or expired.",
+          "type": "string"
+        },
+        {
+          "const": "rule_block",
+          "description": "A detector matched a blocking rule.",
+          "type": "string"
+        },
+        {
+          "const": "policy_deny",
+          "description": "A guardrail denied the call.",
+          "type": "string"
+        },
+        {
+          "const": "posture_deny",
+          "description": "The profile's default posture for this action class is deny\n(for example unknown tools in CI and server profiles).",
+          "type": "string"
+        },
+        {
+          "const": "input_invalid",
+          "description": "The input is inconsistent (keys disagree, unsupported values).",
+          "type": "string"
+        },
+        {
+          "const": "policy_error",
+          "description": "A guardrail could not be evaluated (runtime error or invalid\ninput); fails closed as a deny (doc 01 §7.3).",
+          "type": "string"
+        },
+        {
+          "const": "scope_denied",
+          "description": "The call needs a scope the agent does not have.",
+          "type": "string"
+        },
+        {
+          "const": "tainted_sink",
+          "description": "Sensitive sink after untrusted input in the session.",
+          "type": "string"
+        },
+        {
+          "const": "approval_required",
+          "description": "A human approval is required.",
+          "type": "string"
+        },
+        {
+          "const": "exception_applied",
+          "description": "A user's exception suppressed a guardrail for this call (doc 10\n§7.2.1); the key is `exception.<id>`.",
+          "type": "string"
+        },
+        {
+          "const": "coverage_incomplete",
+          "description": "Inspection was incomplete and policy requires completeness.",
+          "type": "string"
+        },
+        {
+          "const": "rate_limited",
+          "description": "A rate limit was hit.",
+          "type": "string"
+        },
+        {
+          "const": "bundle_stale",
+          "description": "The policy bundle is too old.",
+          "type": "string"
+        },
+        {
+          "const": "version_unsupported",
+          "description": "A contract version newer than this reader supports.",
+          "type": "string"
+        },
+        {
+          "const": "engine_error",
+          "description": "Internal engine error (never a panic).",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown code.",
+          "type": "string"
+        }
+      ]
+    },
+    "RuleId": {
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._/:-]+$",
+      "type": "string"
+    },
+    "Scope": {
+      "maxLength": 128,
+      "pattern": "^[a-z0-9_*.-]+(:[a-z0-9_*.-]+)*$",
+      "type": "string"
+    },
+    "TenantId": {
+      "description": "UUIDv7 with the `ten_` prefix.",
+      "pattern": "^ten_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "Timestamp": {
+      "description": "Unix time in milliseconds, UTC. The engine never reads the clock; callers pass it in.",
+      "format": "int64",
+      "type": "integer"
+    },
+    "UserRef": {
+      "description": "Reference to a human user. The id is opaque (it may come from an IdP).",
+      "properties": {
+        "display": {
+          "description": "Display name, shown only in the UI.",
+          "maxLength": 256,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Opaque user id.",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The containment state of one principal. A principal with no record is\n`Observe` at epoch 1; a missing record never means \"unknown, so allow\".",
+  "properties": {
+    "actor": {
+      "$ref": "#/$defs/Actor",
+      "description": "Who or what changed it."
+    },
+    "epoch": {
+      "$ref": "#/$defs/Epoch",
+      "description": "Monotonic per principal; every change increments it."
+    },
+    "key": {
+      "$ref": "#/$defs/PrincipalKey",
+      "description": "Principal."
+    },
+    "level": {
+      "$ref": "#/$defs/Level",
+      "description": "Current level."
+    },
+    "rate": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RateSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Rate limit while throttled."
+    },
+    "reason": {
+      "$ref": "#/$defs/ReasonCode",
+      "description": "Why."
+    },
+    "scope_cap": {
+      "description": "Scope ceiling while narrowed.",
+      "items": {
+        "$ref": "#/$defs/Scope"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "since": {
+      "$ref": "#/$defs/Timestamp",
+      "description": "Since when."
+    },
+    "subtree_of": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AgentId"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Set when contained as part of a delegation subtree: the subtree root."
+    },
+    "until": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Probation end while recovering."
+    },
+    "v": {
+      "description": "Wire version.",
+      "maximum": 1,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "v",
+    "key",
+    "level",
+    "epoch",
+    "since",
+    "reason",
+    "actor"
+  ],
+  "title": "ContainmentRecord",
+  "type": "object"
+}

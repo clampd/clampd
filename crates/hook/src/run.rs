@@ -1,0 +1,959 @@
+//! One hook call, end to end (doc 10 §4).
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use clampd_contracts::CallBinding;
+use clampd_contracts::containment::{ContainmentRecord, PrincipalKey};
+use clampd_contracts::decision::{Decision, EnforceMode, ReasonCode, Verdict};
+use clampd_contracts::input::{AgentProfile, Counters, DecisionInput, Workspace};
+use clampd_contracts::primitives::{AgentId, BoundedString, Sha256Digest, Timestamp, WireVersion};
+use clampd_contracts::request::{
+    CanonicalRequest, DelegationChain, HookTool, PrincipalContext, PrincipalKind, Surface, ToolRef,
+    TrustLevel,
+};
+use clampd_contracts::session::{AgentKey, SessionKey};
+use clampd_engine::bundle::{self, Bundle, BundleSources, ENGINE_VERSION};
+use clampd_engine::decide::Engine;
+use clampd_engine::pack::CompileError;
+use clampd_engine::session::{self, SessionConfig};
+use clampd_local::evidence::{Durability, Entry, EvidenceLog, Kind};
+use clampd_local::{
+    ApprovalRequest, ApprovalStatus, RememberDraft, SavedSession, Store, StoreError,
+};
+use clampd_policy::load::Policy;
+use clampd_policy::simulate::summary;
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::ids;
+use crate::protocol::{self, Answer, Client, HookCall, Parsed, Rendered};
+use crate::workspace::{self, Layer};
+
+/// Remembered answers keyed by the client's call id last this long.
+const CALL_ID_WINDOW_MS: i64 = 10 * 60_000;
+/// Without a call id, the same binding within this window is the same call.
+const BINDING_WINDOW_MS: i64 = 2_000;
+/// Evidence retention (doc 10 §8).
+pub const KEEP_DAYS: u32 = 30;
+const DAY_MS: i64 = 86_400_000;
+/// The detector whose findings mask an evidence summary (as in simulate).
+const SECRET_DETECTOR: &str = "clampd.secret.value";
+
+/// Where the hook reads and writes, and the time. Built from the process
+/// environment by the binary, and by tests directly.
+#[derive(Debug, Clone)]
+pub struct Env {
+    /// The user's home directory (for `~` in paths).
+    pub home: PathBuf,
+    /// `~/.clampd`: `state.db` and `evidence/`.
+    pub state_dir: PathBuf,
+    /// `~/.config/clampd`: the user's policy layer.
+    pub config_dir: PathBuf,
+    /// Temporary directories, as named and resolved (extra workspace roots).
+    pub tmp_roots: Vec<String>,
+    /// Now, in Unix milliseconds.
+    pub now: i64,
+    /// Whether the client says a person is at the keyboard (Claude Code:
+    /// `CLAUDE_CODE_SESSION_ATTENDED`, `1` interactive and `0` under `-p`,
+    /// seen in the live check of 2026-12-22). `None` when it says nothing:
+    /// holds then use approval codes, which work everywhere.
+    pub attended: Option<bool>,
+}
+
+/// Permission modes in which Claude Code shows a hook's `ask` to the user
+/// (live check, doc 10 §7.4). `bypassPermissions`, `dontAsk` and any mode
+/// not listed get approval codes.
+const PROMPT_MODES: [&str; 3] = ["default", "acceptEdits", "plan"];
+
+/// Whether a hold is shown as the client's own prompt (OI-48).
+fn client_prompt(_entry: Client, call: &HookCall, env: &Env) -> bool {
+    // The client that made the call, not the entry that ran: Grok Build
+    // input through Claude Code's settings must never be answered `ask`.
+    call.client == Client::ClaudeCode
+        && env.attended == Some(true)
+        && call
+            .permission_mode
+            .as_deref()
+            .is_some_and(|m| PROMPT_MODES.contains(&m))
+}
+
+/// What went wrong on the way, applied per the fail matrix (doc 01b §4)
+/// and written to evidence as `fail_applied`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Fail {
+    failure: &'static str,
+    action: &'static str,
+    pub(crate) detail: String,
+}
+
+/// State and evidence for this call; either may be unavailable.
+pub(crate) struct Local {
+    pub(crate) store: Option<Store>,
+    log: Option<EvidenceLog>,
+    device: String,
+}
+
+impl Local {
+    pub(crate) fn open(env: &Env, managed: bool, fails: &mut Vec<Fail>) -> Self {
+        let store = match Store::open(&env.state_dir.join("state.db")) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                fails.push(Fail {
+                    failure: "state_unavailable",
+                    action: if managed {
+                        "deny"
+                    } else {
+                        "decide_without_session"
+                    },
+                    detail: e.to_string(),
+                });
+                None
+            }
+        };
+        let device = store
+            .as_ref()
+            .and_then(|s| s.source_id().ok())
+            .unwrap_or_else(|| "dev-nostate".to_owned());
+        let durability = if managed {
+            Durability::Full
+        } else {
+            Durability::Plain
+        };
+        let log = EvidenceLog::new(&env.state_dir.join("evidence"), &device, durability).ok();
+        Self { store, log, device }
+    }
+
+    pub(crate) fn append(&self, kind: Kind, at: i64, meta: Map<String, Value>, body: &[u8]) {
+        if let Some(log) = &self.log {
+            // Evidence never changes the answer (doc 10 §8); a failure here
+            // shows in `clampd audit verify` and `clampd status`.
+            let _ = log.append(
+                &Entry {
+                    kind,
+                    ten: ids::LOCAL_TENANT,
+                    at,
+                    meta,
+                    body,
+                },
+                self.store.as_ref(),
+            );
+        }
+    }
+}
+
+/// The declared mode of the user's profile: `managed` makes every failure a
+/// deny. Read without the store, so it also works when nothing else does.
+#[must_use]
+pub fn user_mode_is_managed(config_dir: &Path) -> bool {
+    std::fs::read_to_string(config_dir.join("profile.toml"))
+        .ok()
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|t| t.get("profile")?.get("mode")?.as_str().map(str::to_owned))
+        .is_some_and(|m| m == "managed")
+}
+
+/// Decide one hook call. Never panics on bad input; the binary adds the
+/// deadline and panic guard ([`crate::guard`]).
+#[must_use]
+pub fn run(client: Client, input: &[u8], env: &Env) -> Rendered {
+    #[cfg(debug_assertions)]
+    match std::env::var("CLAMPD_HOOK_FAULT").as_deref() {
+        Ok("panic") => panic!("injected fault"),
+        Ok("hang") => std::thread::sleep(std::time::Duration::from_secs(60)),
+        _ => {}
+    }
+    let managed = user_mode_is_managed(&env.config_dir);
+    let mut fails = Vec::new();
+    let call = match protocol::parse(client, input) {
+        Ok(Parsed::Call(c)) => c,
+        Ok(Parsed::NotADecision) => return protocol::render(client, &Answer::Allow),
+        Err(why) => {
+            let local = Local::open(env, managed, &mut fails);
+            let mut meta = Map::new();
+            meta.insert("client".into(), json!(client.name()));
+            meta.insert("failure".into(), json!("unreadable_input"));
+            meta.insert("action".into(), json!("deny"));
+            meta.insert("detail".into(), json!(why.0));
+            local.append(Kind::FailApplied, env.now, meta, b"");
+            return protocol::render(
+                client,
+                &Answer::Deny(format!(
+                    "Clampd could not read this hook call ({}), so it is blocked.",
+                    why.0
+                )),
+            );
+        }
+    };
+    // Grok Build input through Claude Code's settings: when Clampd's own
+    // Grok Build entry is installed, that one decides (it fails closed and
+    // sees MCP servers), so this one steps aside (doc 10 §4.4).
+    if call.via_claude_settings && grok_build_entry_installed(env) {
+        return protocol::render(Client::GrokBuild, &Answer::Allow);
+    }
+    let mut local = Local::open(env, managed, &mut fails);
+    let rendered = decide_call(&call, env, managed, &mut local, &mut fails);
+    if let Some(store) = local.store.as_mut()
+        && let Ok(true) = store.once_every("evidence_prune", DAY_MS, env.now)
+        && let Some(log) = &local.log
+    {
+        let _ = log.prune(KEEP_DAYS, env.now, Some(store));
+    }
+    rendered
+}
+
+/// Whether `~/.cursor/hooks.json` has Clampd's Grok Build entry.
+fn grok_build_entry_installed(env: &Env) -> bool {
+    let path =
+        crate::install::settings_path(crate::install::Scope::GrokBuild, &env.home, &env.home);
+    std::fs::read_to_string(path)
+        .is_ok_and(|t| crate::install::installed_in(crate::install::Scope::GrokBuild, &t, None))
+}
+
+/// The call key and its window for idempotency (doc 10 §4).
+fn call_key(call: &HookCall, binding: &Sha256Digest) -> (String, i64) {
+    match &call.tool_use_id {
+        Some(id) => (format!("id:{id}"), CALL_ID_WINDOW_MS),
+        None => (format!("bnd:{binding}"), BINDING_WINDOW_MS),
+    }
+}
+
+/// Trust of the repository layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trust {
+    None,
+    Trusted,
+    Untrusted,
+}
+
+impl Trust {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Trusted => "trusted",
+            Self::Untrusted => "untrusted",
+        }
+    }
+}
+
+/// The engine for this call, after the fallbacks (doc 10 §4): all layers,
+/// then baseline + user, then baseline only. `None` means deny.
+fn engine_for(
+    call: &HookCall,
+    env: &Env,
+    managed: bool,
+    store: Option<&Store>,
+    fails: &mut Vec<Fail>,
+) -> (Option<(Engine, String)>, Trust) {
+    let root = call
+        .cwd
+        .as_deref()
+        .map(|c| workspace::root_of(Path::new(c)));
+    let mut layers: Vec<Layer> = Vec::new();
+    let mut trust = Trust::None;
+    match workspace::read_layer("user", &env.config_dir) {
+        Ok(l) => layers.push(l),
+        Err(e) => fails.push(Fail {
+            failure: "policy_unreadable",
+            action: "drop_user_policy",
+            detail: e,
+        }),
+    }
+    let user_layers = layers.len();
+    if let Some(root) = &root {
+        let dot = root.join(".clampd");
+        match workspace::repo_hash(root, &env.state_dir) {
+            Ok(None) => {}
+            Ok(Some(hash)) => {
+                let trusted = store
+                    .and_then(|s| s.is_trusted(&root.display().to_string(), &hash).ok())
+                    .unwrap_or(false);
+                trust = if trusted {
+                    Trust::Trusted
+                } else {
+                    Trust::Untrusted
+                };
+                match workspace::read_layer("repository", &dot) {
+                    Ok(l) => layers.push(if trusted { l } else { workspace::untrusted(l) }),
+                    Err(e) => fails.push(Fail {
+                        failure: "policy_unreadable",
+                        action: "drop_repository_policy",
+                        detail: e,
+                    }),
+                }
+            }
+            Err(e) => fails.push(Fail {
+                failure: "policy_unreadable",
+                action: "drop_repository_policy",
+                detail: e.to_string(),
+            }),
+        }
+    }
+    let unattended = matches!(
+        call.permission_mode.as_deref(),
+        Some("bypassPermissions" | "dontAsk")
+    );
+    let candidates: Vec<Vec<&Layer>> = vec![
+        layers.iter().collect(),
+        layers.iter().take(user_layers).collect(),
+        Vec::new(),
+    ];
+    let mut tried = BTreeSet::new();
+    for (i, cand) in candidates.iter().enumerate() {
+        if !tried.insert(cand.len()) {
+            continue;
+        }
+        let policy: Policy = workspace::policy(cand);
+        let declared = policy.mode();
+        let mode = match (declared.as_str(), unattended) {
+            ("laptop_dev", true) => "ci".to_owned(),
+            ("managed", true) => "server".to_owned(),
+            (m, _) => m.to_owned(),
+        };
+        match compile(&policy, &mode, store, env.now) {
+            Ok(bundle) => return (Some((Engine::new(bundle), mode)), trust),
+            Err(errors) => {
+                let detail = errors
+                    .iter()
+                    .take(3)
+                    .map(|e| format!("{}: {}", e.source, e.message))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let last = i + 1 == candidates.len();
+                let action = if managed || last {
+                    "deny"
+                } else if i == 0 && cand.len() > user_layers {
+                    "drop_repository_policy"
+                } else {
+                    "drop_user_policy"
+                };
+                fails.push(Fail {
+                    failure: "bundle_invalid",
+                    action,
+                    detail,
+                });
+                if managed {
+                    return (None, trust);
+                }
+            }
+        }
+    }
+    (None, trust)
+}
+
+/// The key of a verified bundle: its source digest and this engine's
+/// version, so an upgrade runs the inline tests again.
+fn verified_key(sources: &BundleSources) -> Sha256Digest {
+    let mut h = Sha256::new();
+    h.update(b"clampd/verified/v1\0");
+    h.update(ENGINE_VERSION.as_bytes());
+    h.update([0u8]);
+    h.update(bundle::digest(sources).0);
+    Sha256Digest(h.finalize().into())
+}
+
+/// Compile, skipping inline tests for sources that already passed them on
+/// this engine (doc 10 §5.3, OI-46), and record a first success.
+fn compile(
+    policy: &Policy,
+    mode: &str,
+    store: Option<&Store>,
+    now: i64,
+) -> Result<Bundle, Vec<CompileError>> {
+    let sources = policy.sources(Some(mode))?;
+    let key = verified_key(&sources);
+    if store.is_some_and(|s| s.is_verified(&key).unwrap_or(false)) {
+        return Bundle::compile_verified(&sources);
+    }
+    let bundle = Bundle::compile(&sources)?;
+    if let Some(s) = store {
+        let _ = s.mark_verified(&key, now);
+    }
+    Ok(bundle)
+}
+
+fn bs<const N: usize>(s: &str) -> BoundedString<N> {
+    BoundedString::truncated(s)
+}
+
+fn surface(client: Client) -> Surface {
+    match client {
+        Client::ClaudeCode => Surface::Hook {
+            tool: HookTool::ClaudeCode,
+        },
+        Client::GrokBuild => Surface::Hook {
+            tool: HookTool::Cursor,
+        },
+    }
+}
+
+struct Built {
+    input: DecisionInput,
+    binding: Sha256Digest,
+}
+
+fn build_input(
+    engine: &Engine,
+    call: &HookCall,
+    env: &Env,
+    agent: AgentId,
+    state: clampd_contracts::session::SessionState,
+    baseline: Option<clampd_contracts::session::Baseline>,
+) -> Option<Built> {
+    let tenant = ids::tenant();
+    let binding = CallBinding::compute(&call.tool, &call.args).ok()?;
+    let binding_digest = Sha256Digest(*binding.digest());
+    let root = call
+        .cwd
+        .as_deref()
+        .and_then(|c| workspace::boundary_root(Path::new(c), &env.home))
+        .map(|r| r.display().to_string());
+    let input = DecisionInput {
+        v: WireVersion::default(),
+        request: CanonicalRequest {
+            v: WireVersion::default(),
+            id: ids::request(env.now, ids::random(env.now)),
+            surface: surface(call.client),
+            tool: ToolRef {
+                name: bs(&call.tool),
+                server: None,
+                descriptor_hash: None,
+            },
+            action: engine.bundle().classify(call.client.name(), &call.tool),
+            target: None,
+            binding,
+            args: call.args.clone(),
+            text_fields: Vec::new(),
+            received_at: Timestamp(env.now),
+        },
+        principal: PrincipalContext {
+            tenant,
+            agent,
+            kind: PrincipalKind::Device,
+            on_behalf_of: None,
+            trust: TrustLevel::Standard,
+            granted_scopes: vec!["*".parse().ok()?],
+            chain: DelegationChain {
+                root: agent,
+                hops: Vec::new(),
+                hash: Sha256Digest([0; 32]),
+            },
+        },
+        agent: AgentProfile {
+            groups: vec![bs("dev")],
+            owner: bs("dev"),
+            environment: bs("dev"),
+        },
+        containment: ContainmentRecord::initial(PrincipalKey { tenant, agent }, Timestamp(0)),
+        session: state,
+        baseline,
+        counters: Counters::default(),
+        workspace: Workspace {
+            cwd: call.cwd.as_deref().map(bs),
+            home: Some(bs(&env.home.display().to_string())),
+            root: root.as_deref().map(bs),
+            extra_roots: env.tmp_roots.iter().take(8).map(|r| bs(r)).collect(),
+        },
+        now: Timestamp(env.now),
+        nonce: ids::nonce(env.now),
+    };
+    Some(Built {
+        input,
+        binding: binding_digest,
+    })
+}
+
+/// What the hook does with a hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Approval {
+    /// Not a hold.
+    NotHeld,
+    /// Held: an approval was opened (or is still open) with this code.
+    Open { code: String, new: bool },
+    /// Held, and the user approved this exact call: it runs once.
+    Approved { code: String },
+    /// Held, and the user denied it.
+    DeniedByUser { code: String },
+    /// Held, but approvals are unavailable (no state database).
+    Unavailable,
+    /// Observe mode: the engine would hold or deny; the call runs.
+    Observed,
+    /// Held, and shown to the user in the client's own prompt. A code is
+    /// opened only when the hold can be remembered (`--remember`).
+    ClientPrompt { code: Option<String> },
+}
+
+fn findings(d: &Decision) -> Vec<String> {
+    let set: BTreeSet<String> = d
+        .findings
+        .iter()
+        .map(|f| f.rule.as_str().to_owned())
+        .collect();
+    set.into_iter().collect()
+}
+
+fn because(d: &Decision) -> String {
+    let f = findings(d);
+    match f.len() {
+        0 => String::new(),
+        1..=3 => format!(" ({})", f.join(", ")),
+        n => format!(" ({}, and {} more)", f[..3].join(", "), n - 3),
+    }
+}
+
+fn hint(d: &Decision) -> String {
+    d.reasons
+        .iter()
+        .find_map(|r| r.corrective.as_ref().map(|c| c.message.as_str().to_owned()))
+        .unwrap_or_else(|| "The policy in use does not allow it.".to_owned())
+}
+
+fn reason_text(
+    tool: &str,
+    d: &Decision,
+    approval: &Approval,
+    can_remember: bool,
+    unmapped: bool,
+    in_home: bool,
+) -> Option<String> {
+    let hint = |d: &Decision| {
+        if in_home && findings(d).iter().any(|f| f.contains("outside")) {
+            "This agent was started in the user's home folder, so Clampd treats nothing there as inside a project. Tell the user; starting the agent in a project folder avoids these holds.".to_owned()
+        } else if unmapped {
+            // Only the user can map a tool (doc 10 §4.3, OI-66).
+            "Clampd has no map for this tool, so it does not know what the tool does. Ask the user to map it: `clampd status` shows how.".to_owned()
+        } else {
+            hint(d)
+        }
+    };
+    let verdict = d.verdict.effective();
+    match approval {
+        Approval::Approved { .. } | Approval::Observed => None,
+        Approval::ClientPrompt { code } => Some(format!(
+            // Short lines: Claude Code does not wrap a long reason well.
+            "Clampd holds this {tool} call{}.\n{}\nApprove only if you expected it.{}",
+            because(d),
+            hint(d),
+            code.as_ref().map_or_else(String::new, |c| format!(
+                "\nTo allow calls like it for 30 days: clampd approve {c} --remember"
+            ))
+        )),
+        Approval::DeniedByUser { code } => Some(format!(
+            "The user denied this {tool} call (approval {code}). Do not retry it; ask the user how to proceed."
+        )),
+        Approval::Open { code, .. } => Some(format!(
+            "Clampd is holding this {tool} call for the user's approval{}. {} Ask the user to run `clampd approve {code}` in their own terminal{}, then retry the same call. Do not run clampd yourself.",
+            because(d),
+            hint(d),
+            if can_remember {
+                format!(
+                    " (or `clampd approve {code} --remember` to allow calls like this for 30 days)"
+                )
+            } else {
+                String::new()
+            }
+        )),
+        Approval::Unavailable => Some(format!(
+            "Clampd is holding this {tool} call{}, and approvals are unavailable because its state database could not be opened. {} Tell the user.",
+            because(d),
+            hint(d)
+        )),
+        Approval::NotHeld => match verdict {
+            Verdict::Allow | Verdict::AllowWithObligations => None,
+            _ => Some(format!(
+                "Clampd blocked this {tool} call{}. {}",
+                because(d),
+                hint(d)
+            )),
+        },
+    }
+}
+
+fn internal_error(tool: &str) -> Answer {
+    Answer::Deny(format!(
+        "Clampd could not check this {tool} call because of an internal error, so it is blocked. Tell the user."
+    ))
+}
+
+#[allow(clippy::too_many_lines)]
+fn decide_call(
+    call: &HookCall,
+    env: &Env,
+    managed: bool,
+    local: &mut Local,
+    fails: &mut Vec<Fail>,
+) -> Rendered {
+    let client = call.client;
+    let finish = |local: &Local, fails: &[Fail], answer: &Answer| {
+        for f in fails {
+            let mut meta = Map::new();
+            meta.insert("client".into(), json!(client.name()));
+            meta.insert("tool".into(), json!(call.tool));
+            meta.insert("failure".into(), json!(f.failure));
+            meta.insert("action".into(), json!(f.action));
+            local.append(Kind::FailApplied, env.now, meta, f.detail.as_bytes());
+        }
+        protocol::render(client, answer)
+    };
+    if managed && local.store.is_none() {
+        return finish(local, fails, &internal_error(&call.tool));
+    }
+
+    // Already answered (the hook is installed twice, doc 10 §4)?
+    let session_text = format!("{}:{}", client.name(), call.session);
+    let precheck_binding = CallBinding::compute(&call.tool, &call.args)
+        .ok()
+        .map(|b| Sha256Digest(*b.digest()));
+    if let (Some(store), Some(b)) = (local.store.as_ref(), precheck_binding.as_ref()) {
+        let (key, window) = call_key(call, b);
+        if let Ok(Some(earlier)) = store.seen(client.name(), &session_text, &key, window, env.now)
+            && let Ok(r) = serde_json::from_slice::<Rendered>(&earlier)
+        {
+            return r;
+        }
+    }
+
+    let (engine, trust) = engine_for(call, env, managed, local.store.as_ref(), fails);
+    let Some((engine, mode)) = engine else {
+        return finish(local, fails, &internal_error(&call.tool));
+    };
+    let agent = ids::agent(&local.device);
+    let key = SessionKey {
+        tenant: ids::tenant(),
+        agent,
+        session: ids::session(client.name(), &call.session),
+        root: agent,
+    };
+    let agent_key = AgentKey {
+        tenant: key.tenant,
+        agent,
+        surface: surface(client),
+    };
+
+    // Decide and save the session, as enforced; one retry on a lost race.
+    let mut outcome = None;
+    for attempt in 0..2 {
+        let (stored, baseline) = match local.store.as_ref() {
+            Some(s) => (
+                s.session(&key, env.now).unwrap_or_else(|e| {
+                    fails.push(Fail {
+                        failure: "state_unavailable",
+                        action: "decide_without_session",
+                        detail: e.to_string(),
+                    });
+                    None
+                }),
+                s.baseline(&agent_key).ok().flatten(),
+            ),
+            None => (None, None),
+        };
+        let expected = stored.as_ref().map(|s| s.seq);
+        let state = stored.map_or_else(
+            || session::new_session(key, Timestamp(env.now), &SessionConfig::default()),
+            |s| s.state,
+        );
+        let Some(built) = build_input(&engine, call, env, agent, state.clone(), baseline.clone())
+        else {
+            return finish(
+                local,
+                fails,
+                &Answer::Deny(format!(
+                    "Clampd cannot check this {} call: its arguments are too large or too deeply nested to bind, so it is blocked.",
+                    call.tool
+                )),
+            );
+        };
+        let decided = engine.decide(&built.input);
+        let verdict = decided.decision.verdict.effective();
+        // Observe mode (profile `enforce = "observe"`): record what would
+        // have happened, let the call run, and observe it as run.
+        let approval = if decided.decision.mode == EnforceMode::Observe && verdict != Verdict::Allow
+        {
+            Approval::Observed
+        } else if verdict == Verdict::Hold && client_prompt(client, call, env) {
+            Approval::ClientPrompt { code: None }
+        } else if verdict == Verdict::Hold {
+            match local
+                .store
+                .as_ref()
+                .map(|s| s.approval_for(&session_text, &built.binding, env.now))
+            {
+                None | Some(Err(_)) => Approval::Unavailable,
+                Some(Ok(Some(a))) if a.status == ApprovalStatus::Approved => {
+                    Approval::Approved { code: a.code }
+                }
+                Some(Ok(Some(a))) if a.status == ApprovalStatus::Denied => {
+                    Approval::DeniedByUser { code: a.code }
+                }
+                Some(Ok(_)) => Approval::Open {
+                    code: String::new(),
+                    new: false,
+                },
+            }
+        } else {
+            Approval::NotHeld
+        };
+        // As enforced (OI-35): an approved hold ran, so it is observed as
+        // allowed; a hold or deny did not run. A hold in the client's prompt
+        // is observed as allowed too: its answer is not visible to the hook
+        // (OI-54), and a missed step would be worse than an extra hold.
+        let enforced = match &approval {
+            Approval::Approved { .. } | Approval::ClientPrompt { .. } | Approval::Observed => {
+                Verdict::Allow
+            }
+            _ => verdict,
+        };
+        let observed = engine.observe(
+            state,
+            baseline,
+            &decided.trace,
+            enforced,
+            Timestamp(env.now),
+        );
+        let saved = match local.store.as_mut() {
+            None => Ok(()),
+            Some(s) => s.save_session(
+                SavedSession {
+                    state: &observed.state,
+                    baseline: &observed.baseline,
+                    expected_seq: expected,
+                },
+                env.now,
+            ),
+        };
+        match saved {
+            Ok(()) => {
+                outcome = Some((decided.decision, built.binding, approval, decided.remember));
+                break;
+            }
+            Err(StoreError::Conflict) if attempt == 0 => {}
+            Err(StoreError::Conflict) => {
+                fails.push(Fail {
+                    failure: "state_conflict",
+                    action: "deny",
+                    detail: "session changed twice".into(),
+                });
+                return finish(local, fails, &internal_error(&call.tool));
+            }
+            Err(e) => {
+                fails.push(Fail {
+                    failure: "state_unavailable",
+                    action: "decide_without_session",
+                    detail: e.to_string(),
+                });
+                outcome = Some((decided.decision, built.binding, approval, decided.remember));
+                break;
+            }
+        }
+    }
+    let Some((decision, binding, mut approval, drafts)) = outcome else {
+        return finish(local, fails, &internal_error(&call.tool));
+    };
+
+    // Approvals: use an approved one, or open (or reuse) one for a hold.
+    let mask = findings(&decision).iter().any(|f| f == SECRET_DETECTOR);
+    let summary_text = if mask {
+        "«masked: contains a secret»".to_owned()
+    } else {
+        summary(&call.args)
+    };
+    if let Approval::Approved { code } = &approval
+        && !local
+            .store
+            .as_ref()
+            .is_some_and(|s| s.consume(code, env.now).unwrap_or(false))
+    {
+        approval = Approval::Open {
+            code: String::new(),
+            new: false,
+        };
+    }
+    let req = ApprovalRequest {
+        client: client.name().to_owned(),
+        session: session_text.clone(),
+        binding,
+        tool: call.tool.clone(),
+        summary: summary_text.clone(),
+        reasons: findings(&decision),
+        remember: drafts
+            .into_iter()
+            .map(|d| RememberDraft {
+                guardrail: d.guardrail,
+                detector: d.detector,
+                matches: d.matches,
+            })
+            .collect(),
+        root: call
+            .cwd
+            .as_deref()
+            .map(|c| workspace::root_of(Path::new(c)).display().to_string()),
+    };
+    let can_remember = !req.remember.is_empty();
+    let mut opened_now = false;
+    if matches!(approval, Approval::ClientPrompt { .. })
+        && can_remember
+        && let Some(Ok(a)) = local.store.as_mut().map(|s| s.open_approval(&req, env.now))
+    {
+        opened_now = a.requested_at == env.now;
+        approval = Approval::ClientPrompt { code: Some(a.code) };
+    }
+
+    if let Approval::Open { .. } = approval {
+        approval = match local.store.as_mut().map(|s| s.open_approval(&req, env.now)) {
+            Some(Ok(a)) if a.status == ApprovalStatus::Approved => {
+                Approval::Approved { code: a.code }
+            }
+            Some(Ok(a)) if a.status == ApprovalStatus::Denied => {
+                Approval::DeniedByUser { code: a.code }
+            }
+            Some(Ok(a)) => Approval::Open {
+                new: a.requested_at == env.now,
+                code: a.code,
+            },
+            _ => Approval::Unavailable,
+        };
+    }
+
+    // The class it was evaluated as; `unknown` means unmapped (OI-66).
+    let class = engine.bundle().classify(client.name(), &call.tool);
+    let unmapped = class.as_str() == clampd_engine::policy::UNKNOWN;
+    let in_home = call
+        .cwd
+        .as_deref()
+        .is_some_and(|c| workspace::starts_in_home(Path::new(c), &env.home));
+    let reason = reason_text(
+        &call.tool,
+        &decision,
+        &approval,
+        can_remember,
+        unmapped,
+        in_home,
+    );
+    let answer = match (&approval, reason.clone()) {
+        (_, None) => Answer::Allow,
+        (Approval::ClientPrompt { .. }, Some(r)) => Answer::Ask(r),
+        (_, Some(r)) => Answer::Deny(r),
+    };
+    let rendered = protocol::render(client, &answer);
+
+    // A second hook process that decided the same call first wins: its
+    // answer is returned and this one writes no evidence.
+    if let Some(store) = local.store.as_mut() {
+        let (k, window) = call_key(call, &binding);
+        if let Ok(bytes) = serde_json::to_vec(&rendered)
+            && let Ok(Some(earlier)) =
+                store.remember((client.name(), &session_text, &k), &bytes, window, env.now)
+            && let Ok(r) = serde_json::from_slice::<Rendered>(&earlier)
+        {
+            return r;
+        }
+    }
+
+    // Evidence: identifiers in meta, the masked summary in the body.
+    let answered = match (&answer, &approval) {
+        (Answer::Allow, Approval::Approved { .. }) => "allow_approved",
+        (Answer::Allow, Approval::Observed) => "observed",
+        (Answer::Allow, _) => "allow",
+        (Answer::Ask(_), _) => "held_client_prompt",
+        (Answer::Deny(_), Approval::Open { .. } | Approval::Unavailable) => "hold",
+        (Answer::Deny(_), _) => "deny",
+    };
+    let mut meta = Map::new();
+    meta.insert("client".into(), json!(client.name()));
+    meta.insert("ses".into(), json!(key.session.to_string()));
+    if let Some(id) = &call.tool_use_id {
+        meta.insert("call".into(), json!(id));
+    }
+    meta.insert("tool".into(), json!(call.tool));
+    meta.insert("class".into(), json!(class.as_str()));
+    if in_home {
+        meta.insert("in_home".into(), json!(true));
+    }
+    meta.insert("verdict".into(), json!(answered));
+    meta.insert(
+        "engine_verdict".into(),
+        json!(clampd_policy::fixtures::verdict_name(decision.verdict)),
+    );
+    meta.insert("rules".into(), json!(findings(&decision)));
+    meta.insert(
+        "reasons".into(),
+        json!(
+            decision
+                .reasons
+                .iter()
+                .map(|r| r.message_key.as_str())
+                .collect::<Vec<_>>()
+        ),
+    );
+    let exceptions: Vec<&str> = decision
+        .reasons
+        .iter()
+        .filter(|r| r.code == ReasonCode::ExceptionApplied)
+        .filter_map(|r| r.message_key.as_str().strip_prefix("exception."))
+        .collect();
+    if !exceptions.is_empty() {
+        meta.insert("exceptions".into(), json!(exceptions));
+    }
+    meta.insert("mode".into(), json!(mode));
+    meta.insert("repo".into(), json!(trust.as_str()));
+    // Why a hold used the client's prompt or a code (doc 10 §7.4).
+    if let Some(pm) = &call.permission_mode {
+        meta.insert("permission_mode".into(), json!(pm));
+    }
+    if let Some(a) = env.attended {
+        meta.insert("attended".into(), json!(a));
+    }
+    meta.insert(
+        "bdl".into(),
+        serde_json::to_value(decision.bundle).unwrap_or(Value::Null),
+    );
+    meta.insert("bnd".into(), json!(binding.to_string()));
+    meta.insert(
+        "dec".into(),
+        serde_json::to_value(decision.id).unwrap_or(Value::Null),
+    );
+    match &approval {
+        Approval::Open { code, new } => {
+            meta.insert("approval".into(), json!(code));
+            if *new {
+                let mut m = Map::new();
+                m.insert("approval".into(), json!(code));
+                m.insert("bnd".into(), json!(binding.to_string()));
+                local.append(Kind::ApprovalRequested, env.now, m, b"");
+            }
+        }
+        Approval::Approved { code } | Approval::DeniedByUser { code } => {
+            meta.insert("approval".into(), json!(code));
+            if matches!(approval, Approval::Approved { .. }) {
+                let mut m = Map::new();
+                m.insert("approval".into(), json!(code));
+                m.insert("state".into(), json!("used"));
+                local.append(Kind::ApprovalResolved, env.now, m, b"");
+            }
+        }
+        Approval::ClientPrompt { code: Some(code) } => {
+            meta.insert("approval".into(), json!(code));
+            if opened_now {
+                let mut m = Map::new();
+                m.insert("approval".into(), json!(code));
+                m.insert("bnd".into(), json!(binding.to_string()));
+                local.append(Kind::ApprovalRequested, env.now, m, b"");
+            }
+        }
+        Approval::NotHeld
+        | Approval::Unavailable
+        | Approval::Observed
+        | Approval::ClientPrompt { code: None } => {}
+    }
+    // The workspace is a local path (it names the user), so it goes in the
+    // erasable body with the summary, never in meta (§8).
+    let workspace = call
+        .cwd
+        .as_deref()
+        .map(|c| workspace::root_of(Path::new(c)).display().to_string());
+    let body =
+        json!({ "summary": summary_text, "reason": reason, "workspace": workspace }).to_string();
+    let rendered_final = finish(local, fails, &answer);
+    local.append(Kind::Decision, env.now, meta, body.as_bytes());
+    rendered_final
+}

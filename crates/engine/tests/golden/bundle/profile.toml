@@ -1,0 +1,7 @@
+# Golden test profile: a CI job (doc 01 §12.1).
+[profile]
+mode = "ci"
+
+[approval]
+default_group = "ci-approvers"
+expires = "2h"

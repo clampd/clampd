@@ -1,0 +1,35 @@
+{
+  "$defs": {
+    "Kid": {
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9._-]+$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "JWS protected header. The verifier requires exactly these three members;\nanything else (`crit`, `jku`, `x5u`, …) is rejected.",
+  "properties": {
+    "alg": {
+      "description": "Must be `EdDSA`.",
+      "maxLength": 16,
+      "type": "string"
+    },
+    "kid": {
+      "$ref": "#/$defs/Kid",
+      "description": "Signing key id."
+    },
+    "typ": {
+      "description": "Must be `clampd-cap+jwt`.",
+      "maxLength": 32,
+      "type": "string"
+    }
+  },
+  "required": [
+    "alg",
+    "typ",
+    "kid"
+  ],
+  "title": "CapabilityHeader",
+  "type": "object"
+}

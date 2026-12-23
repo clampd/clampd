@@ -1,0 +1,288 @@
+# Release pipeline (doc 04 §9).
+#
+# Tag v*: build, independent rebuild check, SBOM, SLSA v1.0 provenance,
+# cosign keyless signatures, verification, then a *draft* GitHub release
+# that a maintainer publishes by hand.
+#
+# Manual run (workflow_dispatch): the same pipeline as a dry run. Signing and
+# provenance only run when the `sign` input is ticked, because both write the
+# repository name and workflow identity to the public Sigstore log (Rekor).
+#
+# Every third-party action is pinned by commit SHA, except the SLSA generator:
+# it must be called by tag, because it checks its own ref to produce
+# Build Level 3 provenance.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: "Sign and record provenance (writes to the public Sigstore log)"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # Keep in step with tools/release/verify.sh.
+  RELEASE_WORKFLOW: https://github.com/clampd/clampd/.github/workflows/release.yml
+
+jobs:
+  meta:
+    name: version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      sign: ${{ steps.v.outputs.sign }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: v
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          SIGN_INPUT: ${{ inputs.sign }}
+        run: |
+          crate=$(cargo metadata --no-deps --format-version 1 --locked \
+            | jq -r '.packages[] | select(.name == "clampd") | .version')
+          if [ "$REF_TYPE" = tag ]; then
+            [ "$REF_NAME" = "v$crate" ] || { echo "::error::tag $REF_NAME does not match crate version $crate"; exit 1; }
+            version=$crate; sign=true
+          else
+            version="$crate-dev.$(git rev-parse --short=12 HEAD)"; sign=${SIGN_INPUT:-false}
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sign=$sign" >> "$GITHUB_OUTPUT"
+          echo "version $version, sign $sign"
+
+  build:
+    name: build ${{ matrix.target }}
+    needs: meta
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, builder: zig, native: true }
+          - { os: ubuntu-24.04, target: aarch64-unknown-linux-musl, builder: zig, native: false }
+          - { os: macos-15, target: aarch64-apple-darwin, builder: cc, native: true }
+          - { os: macos-15, target: x86_64-apple-darwin, builder: cc, native: false }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install zig
+        if: matrix.builder == 'zig'
+        run: tools/release/setup-zig.sh "$RUNNER_TEMP/zig-toolchain"
+      - name: build
+        env:
+          TARGET: ${{ matrix.target }}
+          BUILDER: ${{ matrix.builder }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: tools/release/build.sh "$TARGET" "$BUILDER" "$VERSION" dist
+      - name: smoke test
+        if: matrix.native
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          out=$("dist/clampd-$VERSION-$TARGET" --version)
+          echo "$out"
+          case "$out" in "clampd ${VERSION%%-dev.*}"*) ;; *) echo "::error::unexpected --version output"; exit 1 ;; esac
+          # The whole baseline compiles and passes its tests on this
+          # platform (a musl stack misreport once broke this on Linux only).
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/dist/clampd-$VERSION-$TARGET" policy test)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bin-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  rebuild:
+    name: independent rebuild
+    needs: [meta, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      # A different checkout path proves the path remapping works.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: rebuild-src
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bin-x86_64-unknown-linux-musl
+          path: first
+      - name: install zig
+        run: rebuild-src/tools/release/setup-zig.sh "$RUNNER_TEMP/zig-toolchain"
+      - name: rebuild and compare
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          cd rebuild-src
+          tools/release/build.sh x86_64-unknown-linux-musl zig "$VERSION" ../second
+          cd ..
+          f="clampd-$VERSION-x86_64-unknown-linux-musl"
+          sha256sum "first/$f" "second/$f"
+          cmp "first/$f" "second/$f" || { echo "::error::rebuild is not bit-for-bit identical"; exit 1; }
+
+  sbom:
+    name: SBOM
+    needs: meta
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-cyclonedx@0.5.10
+      - name: generate CycloneDX per target
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          mkdir -p dist
+          for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo cyclonedx --manifest-path crates/bin/clampd/Cargo.toml --format json --spec-version 1.5 \
+              --describe binaries --target "$t" --no-build-deps
+            mv crates/bin/clampd/clampd_bin.cdx.json "dist/clampd-$VERSION-$t.cdx.json"
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  collect:
+    name: checksums
+    needs: [meta, build, rebuild, sbom]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      subjects: ${{ steps.h.outputs.subjects }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - id: h
+        run: |
+          cd dist
+          sha256sum -- * | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+          echo "subjects=$(base64 -w0 < SHA256SUMS)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  provenance:
+    needs: [meta, collect]
+    if: needs.meta.outputs.sign == 'true'
+    permissions:
+      actions: read
+      id-token: write
+      contents: write
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
+    with:
+      base64-subjects: ${{ needs.collect.outputs.subjects }}
+      provenance-name: clampd-${{ needs.meta.outputs.version }}.intoto.jsonl
+      upload-assets: false
+      # Required while the repository is private: the provenance names it in Rekor.
+      private-repository: true
+
+  sign:
+    needs: [meta, collect]
+    if: needs.meta.outputs.sign == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: keyless sign every file
+        run: |
+          cd dist
+          for f in *; do
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
+          done
+          ls -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signatures
+          path: dist/*.sigstore.json
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    needs: [meta, provenance, sign]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{release,signatures}"
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.provenance.outputs.provenance-name }}
+          path: dist
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: slsa-framework/slsa-verifier/actions/installer@ea584f4502babc6f60d9bc799dbbb13c1caa9ee6 # v2.7.1
+      - name: verify as a user would
+        env:
+          REF: ${{ github.ref }}
+        run: tools/release/verify.sh dist "$REF"
+
+  publish:
+    name: draft GitHub release
+    needs: [meta, verify]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --draft --verify-tag --title "clampd $TAG" \
+            --notes "Verify before use: tools/release/verify.sh (see docs/release.md)." dist/*

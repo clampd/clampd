@@ -1,0 +1,23 @@
+[[guardrail]]
+id = "seed.payment_hold"
+title = "Payments above an amount need approval"
+effect = "hold"
+params = [
+  { name = "threshold_minor", type = "long", default = 500000, min = 0 },
+  { name = "currency", type = "string", default = "EUR", enum = ["EUR", "GBP", "USD", "SEK"] },
+  { name = "approver_group", type = "string", default = "finance-approvers" },
+]
+cedar = '''
+@approval("{approver_group}") @sod("true") @expires("4h")
+@reason("Payment of {currency} above threshold requires approval")
+forbid (principal, action in Clampd::Action::"payment", resource)
+when { context has amount && context.amount.currency == "{currency}" && context.amount.minor > "{threshold_minor}" };
+'''
+  [[guardrail.test]]
+  action = "payment.initiate"
+  context = { amount = { minor = 600000, currency = "EUR" } }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "payment.initiate"
+  context = { amount = { minor = 100000, currency = "EUR" } }
+  expect = "no_match"

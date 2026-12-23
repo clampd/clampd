@@ -1,0 +1,303 @@
+{
+  "$defs": {
+    "ActionClass": {
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "type": "string"
+    },
+    "AgentId": {
+      "description": "UUIDv7 with the `agt_` prefix.",
+      "pattern": "^agt_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "ApprovalId": {
+      "description": "UUIDv7 with the `apr_` prefix.",
+      "pattern": "^apr_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "CallBinding": {
+      "description": "Hash of one exact tool call (doc 03 §4).",
+      "pattern": "^b[12]:sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "Epoch": {
+      "description": "Containment epoch: monotonic per principal, starts at 1 (doc 03 §2.4).",
+      "format": "uint64",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "ReasonCode": {
+      "description": "Stable reason codes. The list is documented and only ever grows.",
+      "oneOf": [
+        {
+          "const": "identity_invalid",
+          "description": "The caller's identity could not be verified.",
+          "type": "string"
+        },
+        {
+          "const": "binding_mismatch",
+          "description": "The call does not match the binding it was authorized for.",
+          "type": "string"
+        },
+        {
+          "const": "binding_unrepresentable",
+          "description": "The call has no safe canonical form (doc 03 §4).",
+          "type": "string"
+        },
+        {
+          "const": "contained",
+          "description": "The agent or its delegation subtree is contained.",
+          "type": "string"
+        },
+        {
+          "const": "epoch_stale",
+          "description": "The token or record is from an older containment epoch.",
+          "type": "string"
+        },
+        {
+          "const": "delegation_invalid",
+          "description": "The delegation chain is invalid or expired.",
+          "type": "string"
+        },
+        {
+          "const": "rule_block",
+          "description": "A detector matched a blocking rule.",
+          "type": "string"
+        },
+        {
+          "const": "policy_deny",
+          "description": "A guardrail denied the call.",
+          "type": "string"
+        },
+        {
+          "const": "posture_deny",
+          "description": "The profile's default posture for this action class is deny\n(for example unknown tools in CI and server profiles).",
+          "type": "string"
+        },
+        {
+          "const": "input_invalid",
+          "description": "The input is inconsistent (keys disagree, unsupported values).",
+          "type": "string"
+        },
+        {
+          "const": "policy_error",
+          "description": "A guardrail could not be evaluated (runtime error or invalid\ninput); fails closed as a deny (doc 01 §7.3).",
+          "type": "string"
+        },
+        {
+          "const": "scope_denied",
+          "description": "The call needs a scope the agent does not have.",
+          "type": "string"
+        },
+        {
+          "const": "tainted_sink",
+          "description": "Sensitive sink after untrusted input in the session.",
+          "type": "string"
+        },
+        {
+          "const": "approval_required",
+          "description": "A human approval is required.",
+          "type": "string"
+        },
+        {
+          "const": "exception_applied",
+          "description": "A user's exception suppressed a guardrail for this call (doc 10\n§7.2.1); the key is `exception.<id>`.",
+          "type": "string"
+        },
+        {
+          "const": "coverage_incomplete",
+          "description": "Inspection was incomplete and policy requires completeness.",
+          "type": "string"
+        },
+        {
+          "const": "rate_limited",
+          "description": "A rate limit was hit.",
+          "type": "string"
+        },
+        {
+          "const": "bundle_stale",
+          "description": "The policy bundle is too old.",
+          "type": "string"
+        },
+        {
+          "const": "version_unsupported",
+          "description": "A contract version newer than this reader supports.",
+          "type": "string"
+        },
+        {
+          "const": "engine_error",
+          "description": "Internal engine error (never a panic).",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown code.",
+          "type": "string"
+        }
+      ]
+    },
+    "RedactedSummary": {
+      "description": "Redacted description of the held call.",
+      "properties": {
+        "lines": {
+          "description": "Details, e.g. old and new values (at most 32 lines).",
+          "items": {
+            "$ref": "#/$defs/SummaryLine"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "title": {
+          "description": "One-line title, e.g. \"Change bank account of vendor V-1042\".",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "SodPolicy": {
+      "description": "Separation-of-duties policy for an approval.",
+      "properties": {
+        "allow_owner": {
+          "description": "May the agent's owner approve its own request?",
+          "type": "boolean"
+        },
+        "approvers": {
+          "description": "Distinct approvers needed (1 or 2).",
+          "format": "uint8",
+          "maximum": 2,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "allow_owner",
+        "approvers"
+      ],
+      "type": "object"
+    },
+    "SummaryLine": {
+      "description": "One line of an approval summary.",
+      "properties": {
+        "after": {
+          "description": "Value after, or the value.",
+          "maxLength": 512,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "before": {
+          "description": "Value before, if relevant.",
+          "maxLength": 512,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "description": "What the line is about.",
+          "maxLength": 128,
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
+    "TenantId": {
+      "description": "UUIDv7 with the `ten_` prefix.",
+      "pattern": "^ten_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "Timestamp": {
+      "description": "Unix time in milliseconds, UTC. The engine never reads the clock; callers pass it in.",
+      "format": "int64",
+      "type": "integer"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A request for a human to approve one exact call.",
+  "properties": {
+    "action": {
+      "$ref": "#/$defs/ActionClass",
+      "description": "Action class."
+    },
+    "agent": {
+      "$ref": "#/$defs/AgentId",
+      "description": "Requesting agent."
+    },
+    "binding": {
+      "$ref": "#/$defs/CallBinding",
+      "description": "The exact call; a call with other arguments does not match."
+    },
+    "epoch": {
+      "$ref": "#/$defs/Epoch",
+      "description": "Containment epoch when requested; containment voids the approval."
+    },
+    "expires_at": {
+      "$ref": "#/$defs/Timestamp",
+      "description": "Expires at."
+    },
+    "group": {
+      "description": "Approver group.",
+      "maxLength": 128,
+      "type": "string"
+    },
+    "id": {
+      "$ref": "#/$defs/ApprovalId",
+      "description": "Approval id."
+    },
+    "reasons": {
+      "description": "Why it was held.",
+      "items": {
+        "$ref": "#/$defs/ReasonCode"
+      },
+      "type": "array"
+    },
+    "requested_at": {
+      "$ref": "#/$defs/Timestamp",
+      "description": "Requested at."
+    },
+    "sod": {
+      "$ref": "#/$defs/SodPolicy",
+      "description": "Separation-of-duties rules."
+    },
+    "summary": {
+      "$ref": "#/$defs/RedactedSummary",
+      "description": "What the approver sees, already redacted."
+    },
+    "tenant": {
+      "$ref": "#/$defs/TenantId",
+      "description": "Tenant."
+    },
+    "v": {
+      "description": "Wire version.",
+      "maximum": 1,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "v",
+    "id",
+    "tenant",
+    "agent",
+    "binding",
+    "epoch",
+    "action",
+    "summary",
+    "reasons",
+    "requested_at",
+    "expires_at",
+    "sod",
+    "group"
+  ],
+  "title": "ApprovalSpec",
+  "type": "object"
+}

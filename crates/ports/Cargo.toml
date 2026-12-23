@@ -1,0 +1,15 @@
+[package]
+name = "clampd-ports"
+description = "Clampd port traits (identity, state, containment, secrets, signing, evidence, ...); no implementations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+clampd-contracts.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,34 @@
+{
+  "comment": "Inputs for call-binding test vectors. Run `node tools/vectors/gen.mjs` to regenerate binding.json. b1 expected values are copied unchanged from the old ag-common/contract_hash.rs parity test and must never be edited.",
+  "b1": [
+    { "name": "b1_sql", "tool": "db.query", "params": {"sql": "SELECT 1"}, "expected": "b1:sha256:d10381a5569472b326bcdbd0bf33156c833626610643373f01e52e8483fc15a4" },
+    { "name": "b1_framing_left", "tool": "a", "params": "b|c", "expected": "b1:sha256:485d108852299dcaecc1fabb6dbeab20e609b06bb8e2b6cf888208887e4744b5" },
+    { "name": "b1_framing_right", "tool": "a|b", "params": "c", "expected": "b1:sha256:56f25ddaedc1ba09b5c4073082ffc42572eace2dec242f0cab364ca34b129b89" },
+    { "name": "b1_empty", "tool": "x", "params": {}, "expected": "b1:sha256:a03d1a7678e05d355c973d943acc1dc7090157438df5f7713fd42e81bd91219d" },
+    { "name": "b1_key_order", "tool": "net.get", "params": {"url": "http://h/", "z": 1, "a": [1, 2]}, "expected": "b1:sha256:5acd373a260ac73be35509182e62bd96d44e6f96a048ac1ba2157ef70d90ee92" }
+  ],
+  "b2": [
+    { "name": "sql", "tool": "db.query", "params": {"sql": "SELECT 1"} },
+    { "name": "key_order", "tool": "net.get", "params": {"url": "http://h/", "z": 1, "a": [1, 2]} },
+    { "name": "empty_object", "tool": "x", "params": {} },
+    { "name": "null_params", "tool": "x", "params": null },
+    { "name": "string_params_left", "tool": "a", "params": "b|c" },
+    { "name": "string_params_right", "tool": "a|b", "params": "c" },
+    { "name": "array_params", "tool": "batch", "params": [3, "two", {"one": true}, null, []] },
+    { "name": "shell", "tool": "Bash", "params": {"command": "rm -rf ./build && git push origin main", "timeout": 120000} },
+    { "name": "http_route", "tool": "POST /vendors/{id}/bank-account", "params": {"path": {"id": "V-1042"}, "query": {"dry_run": ["false"]}, "body": {"iban": "LT121000011101001000", "currency": "EUR"}} },
+    { "name": "http_non_json_body", "tool": "PUT /files/{name}", "params": {"path": {"name": "report.pdf"}, "query": {}, "body": {"sha256": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}} },
+    { "name": "payment_amounts", "tool": "payments.create", "params": {"amount": 5000.5, "fee": 0.1, "total": 5000.6, "items": 3, "negative": -12.75} },
+    { "name": "rfc8785_numbers", "tool": "n", "params": [333333333.33333329, 1E30, 4.50, 2e-3, 0.000000000000000000000000001, -0.0, 0, 1e21, 1e20, 1e-6, 1e-7, 9007199254740992, -9007199254740991] },
+    { "name": "rfc8785_key_order", "tool": "k", "params": {"\u20ac": "Euro Sign", "\r": "Carriage Return", "\ufb33": "Hebrew Letter Dalet With Dagesh", "1": "One", "\ud83d\ude00": "Emoji: Grinning Face", "\u0080": "Control", "\u00f6": "Latin Small Letter O With Diaeresis"} },
+    { "name": "string_escapes", "tool": "fs.write", "params": {"content": "quote\" backslash\\ nl\n tab\t cr\r bs\b ff\f ctl\u0001\u001f del\u007f ls\u2028 ps\u2029 slash/ é 漢字 🚀"} },
+    { "name": "unicode_tool", "tool": "comms.email→send", "params": {"to": "ö@example.org"} },
+    { "name": "nested", "tool": "deep", "params": {"b": {"d": {"f": [1, {"h": 2, "g": 1}], "e": null}, "c": false}, "a": true} }
+  ],
+  "b2_errors": [
+    { "name": "integer_above_2_53", "tool": "n", "params_json": "{\"id\": 9007199254740993}", "error": "unrepresentable" },
+    { "name": "negative_integer_below_minus_2_53", "tool": "n", "params_json": "[-9007199254740993]", "error": "unrepresentable" },
+    { "name": "tool_contains_nul", "tool": "a\u0000b", "params_json": "{}", "error": "invalid_tool_id" },
+    { "name": "empty_tool", "tool": "", "params_json": "{}", "error": "invalid_tool_id" }
+  ]
+}

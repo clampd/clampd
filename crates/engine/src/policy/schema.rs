@@ -1,0 +1,192 @@
+//! The Clampd Cedar schema, generated from the action taxonomy (doc 01 §7.1).
+
+use crate::contracts::primitives::ActionClass;
+use std::collections::BTreeSet;
+use std::str::FromStr;
+
+/// Schema version: bump when the entity or context types change.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// Root of the action hierarchy.
+pub(super) const ANY: &str = "any";
+
+/// The class an unmapped action is evaluated as; always in every taxonomy.
+pub const UNKNOWN: &str = "unknown";
+
+/// The embedded baseline taxonomy file.
+const BASELINE_TOML: &str = include_str!("taxonomy.toml");
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaxonomyFile {
+    version: u32,
+    #[serde(default)]
+    class: Vec<ClassSpec>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClassSpec {
+    id: String,
+    description: String,
+}
+
+/// The action classes known to a bundle, with every ancestor
+/// (`payment.initiate` brings `payment`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Taxonomy {
+    classes: BTreeSet<String>,
+}
+
+impl Taxonomy {
+    /// A taxonomy from action classes; ancestors and `unknown` are added.
+    pub fn new(classes: impl IntoIterator<Item = ActionClass>) -> Self {
+        let mut set = BTreeSet::new();
+        set.insert(UNKNOWN.to_owned());
+        for c in classes {
+            let s = c.as_str();
+            let mut end = 0;
+            for (i, ch) in s.char_indices() {
+                if ch == '.' {
+                    set.insert(s.get(..i).unwrap_or_default().to_owned());
+                }
+                end = i + ch.len_utf8();
+            }
+            set.insert(s.get(..end).unwrap_or_default().to_owned());
+        }
+        set.remove(ANY);
+        set.remove("");
+        Self { classes: set }
+    }
+
+    /// A taxonomy from its TOML form (`taxonomy.toml`).
+    pub fn from_toml(text: &str) -> Result<Self, String> {
+        let file: TaxonomyFile = toml::from_str(text).map_err(|e| format!("taxonomy: {e}"))?;
+        if file.version != 1 {
+            return Err(format!(
+                "taxonomy: version {} is not supported (1)",
+                file.version
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        let mut classes = Vec::new();
+        for c in &file.class {
+            let class = ActionClass::from_str(&c.id)
+                .map_err(|_| format!("taxonomy: bad class id {:?}", c.id))?;
+            if c.id == ANY {
+                return Err(format!(
+                    "taxonomy: {ANY:?} is the root and cannot be declared"
+                ));
+            }
+            if c.description.trim().is_empty() {
+                return Err(format!("taxonomy: class {:?} needs a description", c.id));
+            }
+            if !seen.insert(c.id.clone()) {
+                return Err(format!("taxonomy: class {:?} is declared twice", c.id));
+            }
+            classes.push(class);
+        }
+        Ok(Self::new(classes))
+    }
+
+    /// This taxonomy plus the classes of another `taxonomy.toml` (a pack's
+    /// additions). Declaring a class the taxonomy already has is an error,
+    /// so two packs cannot silently disagree about a class.
+    pub fn extended(&self, text: &str) -> Result<Self, String> {
+        let more = Self::from_toml(text)?;
+        let file: TaxonomyFile = toml::from_str(text).map_err(|e| format!("taxonomy: {e}"))?;
+        if let Some(dup) = file.class.iter().find(|c| self.classes.contains(&c.id)) {
+            return Err(format!("taxonomy: class {:?} is already defined", dup.id));
+        }
+        let mut classes = self.classes.clone();
+        classes.extend(more.classes);
+        Ok(Self { classes })
+    }
+
+    /// The embedded baseline taxonomy (coding, CI and payment agents).
+    #[must_use]
+    pub fn baseline() -> Self {
+        // The embedded file is checked by a unit test; fall back to just
+        // `unknown` rather than panic.
+        Self::from_toml(BASELINE_TOML).unwrap_or_else(|_| Self::new([]))
+    }
+
+    /// The class to evaluate `action` as: itself if known, else `unknown`,
+    /// so the profile's default posture applies (03b §8).
+    #[must_use]
+    pub fn resolve(&self, action: &ActionClass) -> ActionClass {
+        if self.contains(action) {
+            return action.clone();
+        }
+        ActionClass::from_str(UNKNOWN).unwrap_or_else(|_| action.clone())
+    }
+
+    /// Whether `action` is a known class.
+    #[must_use]
+    pub fn contains(&self, action: &ActionClass) -> bool {
+        self.classes.contains(action.as_str())
+    }
+
+    /// All classes, sorted.
+    pub fn classes(&self) -> impl Iterator<Item = &str> {
+        self.classes.iter().map(String::as_str)
+    }
+
+    /// The Cedar schema text (`clampd.cedarschema`).
+    #[must_use]
+    pub fn schema_text(&self) -> String {
+        const APPLIES: &str = "appliesTo { principal: Agent, resource: [Vendor, Host, Repo, Resource], context: Ctx }";
+        let mut s = String::from(
+            "// Generated by clampd-engine; do not edit.\n\
+             namespace Clampd {\n\
+             \x20 entity AgentGroup in [AgentGroup];\n\
+             \x20 entity Agent in [AgentGroup] = { owner: String, trust: String, environment: String, containment: String };\n\
+             \x20 entity Vendor = { approved: Bool, country: String, bank_changed_days_ago: Long };\n\
+             \x20 entity Host = { approved: Bool, internal: Bool };\n\
+             \x20 entity Repo = { protected_branches: Set<String> };\n\
+             \x20 entity Resource = { kind: String };\n\
+             \x20 type Money = { minor: Long, currency: String };\n\
+             \x20 type Counters = { spend_24h_minor?: Long, calls_1m?: Long, external_sends_1h?: Long };\n\
+             \x20 type Ctx = {\n\
+             \x20   labels: Set<String>, taint: Set<String>, amount?: Money, recipients_external?: Long,\n\
+             \x20   counters: Counters, coverage_complete: Bool, surface: String, mode: String, hour_utc: Long, risk_bp: Long,\n\
+             \x20 };\n",
+        );
+        s.push_str(&format!("  action \"{ANY}\" {APPLIES};\n"));
+        for c in &self.classes {
+            s.push_str(&format!(
+                "  action \"{c}\" in [\"{}\"] {APPLIES};\n",
+                parent(c)
+            ));
+        }
+        s.push_str("}\n");
+        s
+    }
+}
+
+/// The parent class: `payment.initiate` → `payment`, `payment` → `any`.
+pub(super) fn parent(class: &str) -> &str {
+    class.rsplit_once('.').map_or(ANY, |(p, _)| p)
+}
+
+/// The top-level group: `payment.initiate` → `payment`; `any` → none.
+pub(super) fn group(class: &str) -> Option<&str> {
+    if class == ANY {
+        return None;
+    }
+    Some(class.split_once('.').map_or(class, |(g, _)| g))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_baseline_parses() {
+        let t = Taxonomy::from_toml(BASELINE_TOML).map_err(|e| e.to_string());
+        assert!(
+            matches!(&t, Ok(t) if t.classes().count() > 20 && t.classes().any(|c| c == UNKNOWN)),
+            "{t:?}"
+        );
+    }
+}

@@ -1,0 +1,21 @@
+[[guardrail]]
+id = "seed.throttle"
+title = "Rate limit shell"
+effect = "throttle"
+cedar = '''
+@rate("5/1m")
+forbid (principal, action == Clampd::Action::"shell.exec", resource) when { context.counters has calls_1m && context.counters.calls_1m > 30 };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { counters = { calls_1m = 31 } }
+  expect = "throttle"
+
+[[guardrail]]
+id = "seed.redact"
+title = "Redact IBANs to egress"
+effect = "redact"
+cedar = '''
+@fields("$.body.iban, $.body.account")
+forbid (principal, action in Clampd::Action::"egress", resource) when { context.labels.containsAny(["pii.iban", "pii.card"]) && context.taint.contains("untrusted_input") };
+'''

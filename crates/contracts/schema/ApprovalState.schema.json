@@ -1,0 +1,149 @@
+{
+  "$defs": {
+    "Timestamp": {
+      "description": "Unix time in milliseconds, UTC. The engine never reads the clock; callers pass it in.",
+      "format": "int64",
+      "type": "integer"
+    },
+    "UserRef": {
+      "description": "Reference to a human user. The id is opaque (it may come from an IdP).",
+      "properties": {
+        "display": {
+          "description": "Display name, shown only in the UI.",
+          "maxLength": 256,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Opaque user id.",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "State of an approval.",
+  "oneOf": [
+    {
+      "description": "Waiting.",
+      "properties": {
+        "state": {
+          "const": "pending",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Approved.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When."
+        },
+        "by": {
+          "$ref": "#/$defs/UserRef",
+          "description": "Approver.",
+          "x-clampd-pii": true
+        },
+        "state": {
+          "const": "approved",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "by",
+        "at"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Denied.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When."
+        },
+        "by": {
+          "$ref": "#/$defs/UserRef",
+          "description": "Approver.",
+          "x-clampd-pii": true
+        },
+        "note": {
+          "description": "Optional note.",
+          "maxLength": 1024,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "const": "denied",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "by",
+        "at"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Expired before a decision.",
+      "properties": {
+        "state": {
+          "const": "expired",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Approved and consumed by the call (single use).",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When."
+        },
+        "state": {
+          "const": "used",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "at"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Unknown: treated as not approved.",
+      "properties": {
+        "state": {
+          "const": "unspecified",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "ApprovalState"
+}

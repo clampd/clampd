@@ -1,0 +1,269 @@
+//! Client protocols (doc 10 §4.1, §4.2, §4.4; spike S2): Claude Code, and
+//! Grok Build (formerly Cursor) from a live capture. Copilot comes later.
+
+use serde_json::{Value, json};
+
+/// Largest hook input read from stdin (doc 10 §4).
+pub const MAX_INPUT: usize = 4 * 1024 * 1024;
+
+/// A supported client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Client {
+    /// Claude Code.
+    ClaudeCode,
+    /// Grok Build (formerly Cursor), Agents Window hooks (doc 10 §4.4).
+    GrokBuild,
+}
+
+impl Client {
+    /// The name on the command line and in evidence.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude-code",
+            // The name tool maps use (`client = "cursor"`), which users know.
+            Self::GrokBuild => "cursor",
+        }
+    }
+
+    /// The client named on the command line.
+    #[must_use]
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s {
+            "claude-code" => Some(Self::ClaudeCode),
+            "grok-build" | "cursor" => Some(Self::GrokBuild),
+            _ => None,
+        }
+    }
+}
+
+/// One pre-call event, as the engine needs it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HookCall {
+    /// Client.
+    pub client: Client,
+    /// The client's session id ("" when absent).
+    pub session: String,
+    /// The client's call id, for idempotency.
+    pub tool_use_id: Option<String>,
+    /// Tool name.
+    pub tool: String,
+    /// Tool arguments.
+    pub args: Value,
+    /// Working directory.
+    pub cwd: Option<String>,
+    /// Claude Code `permission_mode`.
+    pub permission_mode: Option<String>,
+    /// Grok Build input that arrived through Claude Code's settings (Grok
+    /// Build runs those hooks too, with its own input).
+    pub via_claude_settings: bool,
+}
+
+/// What the parser made of the input.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Parsed {
+    /// A call to decide.
+    Call(HookCall),
+    /// A valid event that is not a decision point (for example
+    /// `PostToolUse` when installed by hand): answered with no output.
+    NotADecision,
+}
+
+/// Why the input could not be read. The hook denies (doc 10 §16: the old
+/// guard allowed unreadable input).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreadable(pub &'static str);
+
+fn text(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+/// Parse a Claude Code hook event.
+///
+/// # Errors
+/// Input that is not a JSON object, or a `PreToolUse` without a tool name
+/// or arguments.
+pub fn parse(client: Client, input: &[u8]) -> Result<Parsed, Unreadable> {
+    if input.len() > MAX_INPUT {
+        return Err(Unreadable("hook input is larger than 4 MiB"));
+    }
+    let v: Value =
+        serde_json::from_slice(input).map_err(|_| Unreadable("hook input is not JSON"))?;
+    if !v.is_object() {
+        return Err(Unreadable("hook input is not a JSON object"));
+    }
+    match client {
+        // Grok Build runs Claude Code's hooks with its own input.
+        Client::ClaudeCode if v.get("cursor_version").is_some() => parse_grok_build(&v, true),
+        Client::ClaudeCode => parse_claude_code(&v),
+        Client::GrokBuild => parse_grok_build(&v, false),
+    }
+}
+
+fn parse_claude_code(v: &Value) -> Result<Parsed, Unreadable> {
+    match v.get("hook_event_name").and_then(Value::as_str) {
+        Some("PreToolUse") => {}
+        Some(_) => return Ok(Parsed::NotADecision),
+        None => return Err(Unreadable("hook input has no hook_event_name")),
+    }
+    let tool = text(v, "tool_name")
+        .filter(|t| !t.is_empty())
+        .ok_or(Unreadable("hook input has no tool_name"))?;
+    let args = v
+        .get("tool_input")
+        .cloned()
+        .ok_or(Unreadable("hook input has no tool_input"))?;
+    Ok(Parsed::Call(HookCall {
+        client: Client::ClaudeCode,
+        session: text(v, "session_id").unwrap_or_default(),
+        tool_use_id: text(v, "tool_use_id").filter(|t| !t.is_empty()),
+        tool,
+        args,
+        cwd: text(v, "cwd").filter(|c| c.starts_with('/')),
+        permission_mode: text(v, "permission_mode"),
+        via_claude_settings: false,
+    }))
+}
+
+/// Grok Build's Agents Window input (live capture 2026-12-23, doc 10
+/// §4.4). `preToolUse` for every tool; `beforeMCPExecution` for MCP tools,
+/// which alone names the server. Through the native entry an MCP tool's
+/// `preToolUse` is passed, because its `beforeMCPExecution` decides it;
+/// through Claude Code's settings (which have no such event) it is decided
+/// as `MCP:<tool>`, unmapped. There is no `cwd`: the workspace is the root
+/// in `workspace_roots` that holds the call's path, else the first.
+fn parse_grok_build(v: &Value, via_claude_settings: bool) -> Result<Parsed, Unreadable> {
+    let event = v
+        .get("hook_event_name")
+        .and_then(Value::as_str)
+        .ok_or(Unreadable("hook input has no hook_event_name"))?;
+    let named = text(v, "tool_name")
+        .filter(|t| !t.is_empty())
+        .ok_or(Unreadable("hook input has no tool_name"));
+    let (tool, args) = match event {
+        "preToolUse" | "PreToolUse" => {
+            let tool = named?;
+            if tool.starts_with("MCP:") && !via_claude_settings {
+                return Ok(Parsed::NotADecision);
+            }
+            let args = v
+                .get("tool_input")
+                .cloned()
+                .ok_or(Unreadable("hook input has no tool_input"))?;
+            (tool, args)
+        }
+        "beforeMCPExecution" if !via_claude_settings => {
+            let server = text(v, "mcp_server_name")
+                .filter(|s| !s.is_empty())
+                .ok_or(Unreadable("MCP hook input has no mcp_server_name"))?;
+            let tool = format!("mcp__{server}__{}", named?);
+            // `tool_input` is a JSON string here.
+            let args = match v.get("tool_input") {
+                Some(Value::String(s)) => {
+                    serde_json::from_str(s).unwrap_or_else(|_| Value::String(s.clone()))
+                }
+                Some(other) => other.clone(),
+                None => return Err(Unreadable("hook input has no tool_input")),
+            };
+            (tool, args)
+        }
+        _ => return Ok(Parsed::NotADecision),
+    };
+    let roots: Vec<&str> = v
+        .get("workspace_roots")
+        .and_then(Value::as_array)
+        .map(|r| {
+            r.iter()
+                .filter_map(Value::as_str)
+                .filter(|p| p.starts_with('/'))
+                .collect()
+        })
+        .unwrap_or_default();
+    let path = ["file_path", "path", "cwd"]
+        .iter()
+        .find_map(|k| args.get(k).and_then(Value::as_str))
+        .filter(|p| p.starts_with('/'));
+    let cwd = path
+        .and_then(|p| {
+            roots
+                .iter()
+                .find(|r| p == **r || p.starts_with(&format!("{}/", r.trim_end_matches('/'))))
+        })
+        .or_else(|| roots.first())
+        .map(|r| (*r).to_owned());
+    let session = text(v, "session_id")
+        .or_else(|| text(v, "conversation_id"))
+        .unwrap_or_default();
+    Ok(Parsed::Call(HookCall {
+        client: Client::GrokBuild,
+        session,
+        tool_use_id: text(v, "tool_use_id").filter(|t| !t.is_empty()),
+        tool,
+        args,
+        cwd,
+        permission_mode: None,
+        via_claude_settings,
+    }))
+}
+
+/// The answer to give the client.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Answer {
+    /// Let the call run.
+    Allow,
+    /// Block it, with a reason the model reads.
+    Deny(String),
+    /// Ask the person at the keyboard in the client's own prompt, showing
+    /// the reason (Claude Code `ask`, doc 10 §7.4).
+    Ask(String),
+}
+
+/// What the hook process writes and its exit code.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Rendered {
+    /// Standard output.
+    pub stdout: String,
+    /// Exit code.
+    pub exit: u8,
+}
+
+/// Render an answer for the client. Claude Code: allow is exit 0 with no
+/// output; deny is the documented JSON with exit 0 (S2 finding 1).
+#[must_use]
+pub fn render(client: Client, answer: &Answer) -> Rendered {
+    match (client, answer) {
+        // Grok Build: an answer every time, because with `failClosed` no
+        // output blocks; `ask` is not enforced for `preToolUse`, so the
+        // hook never asks there (holds are codes).
+        (Client::GrokBuild, Answer::Allow) => Rendered {
+            stdout: json!({ "permission": "allow" }).to_string() + "\n",
+            exit: 0,
+        },
+        (Client::GrokBuild, Answer::Deny(reason) | Answer::Ask(reason)) => Rendered {
+            stdout: json!({
+                "permission": "deny",
+                "user_message": reason,
+                "agent_message": reason,
+            })
+            .to_string()
+                + "\n",
+            exit: 0,
+        },
+        (Client::ClaudeCode, Answer::Allow) => Rendered {
+            stdout: String::new(),
+            exit: 0,
+        },
+        (Client::ClaudeCode, Answer::Deny(reason) | Answer::Ask(reason)) => Rendered {
+            stdout: json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": if matches!(answer, Answer::Ask(_)) { "ask" } else { "deny" },
+                    "permissionDecisionReason": reason,
+                }
+            })
+            .to_string()
+                + "\n",
+            exit: 0,
+        },
+    }
+}

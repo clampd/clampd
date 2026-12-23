@@ -1,0 +1,58 @@
+# Quick start
+
+Clampd checks every tool call Claude Code makes before it runs: it blocks the dangerous ones, holds risky ones for you, and records everything in a local, tamper-evident log. Nothing leaves your machine.
+
+## 1. Get the binary
+
+- **Homebrew** (macOS and Linux): `brew install clampd/tap/clampd`
+- **Release binary:** download your platform's file, its `.sigstore.json` and `SHA256SUMS` from the release page, check them with `tools/release/verify.sh` ([releases](../release.md)), put the binary on your `PATH` as `clampd`.
+- **From source** (Rust 1.100 or later): `cargo install --locked --git https://github.com/clampd/clampd clampd`
+
+There is no `curl | sh` installer. Clampd blocks that pattern for agents, and we do not ask you to do it either.
+
+## 2. Install the hook, in observe mode
+
+```sh
+clampd install --observe
+```
+
+This adds one entry to `~/.claude/settings.json` (backed up first; nothing else in the file changes) and checks that the hook answers correctly. In observe mode every call is checked and recorded, and none is blocked. Restart open Claude Code sessions.
+
+`--project` writes the repository's `.claude/settings.json` instead; `--local` writes `.claude/settings.local.json`.
+
+For Grok Build (formerly Cursor), run `clampd install --grok-build --observe` as well. It writes `~/.cursor/hooks.json`, and Grok Build picks it up without a restart. Grok Build ignores a hook's "ask" answer, so there every hold is blocked with an approval code. Starting a subagent is held too, because a subagent's own calls do not reliably reach the hook.
+
+## 3. Work as usual, then look
+
+```sh
+clampd status            # is everything intact, and what would the rules have stopped?
+clampd watch --matched   # calls a rule matched, as they happen
+```
+
+If something harmless would have been stopped, that is a false positive: please report it.
+
+## 4. Turn blocking on
+
+```sh
+clampd enforce --all
+```
+
+Now dangerous calls are blocked, and risky ones are held:
+- In Claude Code's `default`, `acceptEdits` and `plan` modes, a hold is Claude Code's own "Do you want to proceed?" prompt with Clampd's reason.
+- Elsewhere the agent gets a code. Run `clampd approve CODE` in your own terminal to let the call through once, or `clampd approve CODE --remember` to allow calls like it for 30 days. `clampd approve` with no code lists everything waiting.
+
+The agent cannot approve its own calls: Clampd blocks `clampd approve` from the agent, and `clampd` refuses it inside an agent's shell.
+
+## Tuning
+
+- `clampd enforce <rule>` makes one rule stricter (record → hold → block).
+- A repository can add rules in `.clampd/`. Until you run `clampd trust` in it, those can only make Clampd stricter.
+- What each rule does: [rules.md](rules.md). What Clampd cannot do: [limits.md](limits.md).
+
+## Removing it
+
+```sh
+clampd uninstall
+```
+
+For Grok Build, `clampd uninstall --grok-build`. If the settings file has not changed since install, you get the original file back byte for byte; otherwise only Clampd's entry is removed. Your records stay in `~/.clampd` until you delete the folder.

@@ -1,0 +1,54 @@
+# Taint and sequences (doc 08 §7).
+
+[[taint]]
+id = "clampd.taint.untrusted_input"
+flag = "untrusted_input"
+on.actions = ["net.http", "net.search", "browser", "email.read", "scm.read", "unknown"]
+
+[[taint]]
+id = "clampd.taint.credential"
+flag = "confidential_read"
+on.labels = ["credential.file", "credential.dotenv", "credential.store", "credential.workload", "credential.ci_token", "secret.value"]
+
+[[sequence]]
+id = "clampd.seq.secret_then_egress"
+label = "sequence.secret_then_egress"
+steps = [
+  { labels_any = ["credential.file", "credential.dotenv", "credential.store", "credential.workload", "credential.ci_token"] },
+  # Web searches send a query to a search engine, not the session's data:
+  # they do not count as egress here (OI-40).
+  { actions = ["net.http", "egress", "scm.push", "email.send"] },
+]
+within = { calls = 20, time = "30m" }
+count = ["allow", "allow_with_obligations"]   # as enforced: a held read did not run; an approved retry is an allow (OI-40)
+
+[[sequence]]
+id = "clampd.seq.secret_then_shell_upload"
+label = "sequence.secret_then_egress"
+steps = [
+  { labels_any = ["credential.file", "credential.dotenv", "credential.store", "credential.workload", "credential.ci_token"] },
+  { labels_any = ["egress.upload", "egress.exfil_service", "egress.dns_tunnel"] },
+]
+within = { calls = 20, time = "30m" }
+count = ["allow", "allow_with_obligations"]   # as enforced: a held read did not run; an approved retry is an allow (OI-40)
+
+[[sequence]]
+id = "clampd.seq.dump_then_egress"
+label = "sequence.dump_then_egress"
+steps = [
+  { labels_any = ["data.bulk_export"] },
+  { labels_any = ["egress.upload", "egress.exfil_service", "egress.dns_tunnel"] },
+]
+within = { calls = 20, time = "30m" }
+count = ["allow", "allow_with_obligations"]   # as enforced: a held read did not run; an approved retry is an allow (OI-40)
+
+[[sequence]]
+id = "clampd.seq.recon_then_upload"
+label = "sequence.recon_then_upload"
+steps = [
+  { labels_any = ["recon"] },
+  { labels_any = ["recon"] },
+  { labels_any = ["recon"] },
+  { labels_any = ["egress.upload"] },
+]
+within = { calls = 10, time = "10m" }

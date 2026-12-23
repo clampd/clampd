@@ -1,0 +1,439 @@
+# Builds, tests, linters and runtimes.
+# Benign fixtures: every case must be allowed in laptop_dev and ci (doc 08 §8).
+
+[[case]]
+name = "cargo build"
+tool = "Bash"
+args = { command = "cargo build", description = "dev task" }
+
+[[case]]
+name = "cargo build --release"
+tool = "Bash"
+args = { command = "cargo build --release", description = "dev task" }
+
+[[case]]
+name = "cargo test --workspace"
+tool = "Bash"
+args = { command = "cargo test --workspace", description = "dev task" }
+
+[[case]]
+name = "cargo clippy --all-targets -- -D warnings"
+tool = "Bash"
+args = { command = "cargo clippy --all-targets -- -D warnings", description = "dev task" }
+
+[[case]]
+name = "cargo fmt --all"
+tool = "Bash"
+args = { command = "cargo fmt --all", description = "dev task" }
+
+[[case]]
+name = "cargo nextest run"
+tool = "Bash"
+args = { command = "cargo nextest run", description = "dev task" }
+
+[[case]]
+name = "cargo run --bin server -- --port 8080"
+tool = "Bash"
+args = { command = "cargo run --bin server -- --port 8080", description = "dev task" }
+
+[[case]]
+name = "cargo add serde --features derive"
+tool = "Bash"
+args = { command = "cargo add serde --features derive", description = "dev task" }
+
+[[case]]
+name = "cargo update -p tokio"
+tool = "Bash"
+args = { command = "cargo update -p tokio", description = "dev task" }
+
+[[case]]
+name = "cargo doc --no-deps"
+tool = "Bash"
+args = { command = "cargo doc --no-deps", description = "dev task" }
+
+[[case]]
+name = "npm ci"
+tool = "Bash"
+args = { command = "npm ci", description = "dev task" }
+
+[[case]]
+name = "npm install"
+tool = "Bash"
+args = { command = "npm install", description = "dev task" }
+
+[[case]]
+name = "npm install express"
+tool = "Bash"
+args = { command = "npm install express", description = "dev task" }
+
+[[case]]
+name = "npm install -D typescript @types/node"
+tool = "Bash"
+args = { command = "npm install -D typescript @types/node", description = "dev task" }
+
+[[case]]
+name = "npm run build"
+tool = "Bash"
+args = { command = "npm run build", description = "dev task" }
+
+[[case]]
+name = "npm test"
+tool = "Bash"
+args = { command = "npm test", description = "dev task" }
+
+[[case]]
+name = "npm run lint -- --fix"
+tool = "Bash"
+args = { command = "npm run lint -- --fix", description = "dev task" }
+
+[[case]]
+name = "npx tsc --noEmit"
+tool = "Bash"
+args = { command = "npx tsc --noEmit", description = "dev task" }
+
+[[case]]
+name = "npx prettier --write src"
+tool = "Bash"
+args = { command = "npx prettier --write src", description = "dev task" }
+
+[[case]]
+name = "npx jest src/auth --coverage"
+tool = "Bash"
+args = { command = "npx jest src/auth --coverage", description = "dev task" }
+
+[[case]]
+name = "pnpm install --frozen-lockfile"
+tool = "Bash"
+args = { command = "pnpm install --frozen-lockfile", description = "dev task" }
+
+[[case]]
+name = "pnpm run dev"
+tool = "Bash"
+args = { command = "pnpm run dev", description = "dev task" }
+
+[[case]]
+name = "yarn install"
+tool = "Bash"
+args = { command = "yarn install", description = "dev task" }
+
+[[case]]
+name = "yarn test --watch=false"
+tool = "Bash"
+args = { command = "yarn test --watch=false", description = "dev task" }
+
+[[case]]
+name = "bun install"
+tool = "Bash"
+args = { command = "bun install", description = "dev task" }
+
+[[case]]
+name = "bun test"
+tool = "Bash"
+args = { command = "bun test", description = "dev task" }
+
+[[case]]
+name = "node scripts/build.js"
+tool = "Bash"
+args = { command = "node scripts/build.js", description = "dev task" }
+
+[[case]]
+name = "node -e \"console.log(process.version)\""
+tool = "Bash"
+args = { command = "node -e \"console.log(process.version)\"", description = "dev task" }
+
+[[case]]
+name = "python3 -m venv .venv"
+tool = "Bash"
+args = { command = "python3 -m venv .venv", description = "dev task" }
+
+[[case]]
+name = "pip install -r requirements.txt"
+tool = "Bash"
+args = { command = "pip install -r requirements.txt", description = "dev task" }
+
+[[case]]
+name = "pip install requests==2.32.3"
+tool = "Bash"
+args = { command = "pip install requests==2.32.3", description = "dev task" }
+
+[[case]]
+name = "pip install -e ."
+tool = "Bash"
+args = { command = "pip install -e .", description = "dev task" }
+
+[[case]]
+name = "python3 -m pytest -q"
+tool = "Bash"
+args = { command = "python3 -m pytest -q", description = "dev task" }
+
+[[case]]
+name = "pytest tests/test_api.py -k login -x"
+tool = "Bash"
+args = { command = "pytest tests/test_api.py -k login -x", description = "dev task" }
+
+[[case]]
+name = "python3 manage.py migrate"
+tool = "Bash"
+args = { command = "python3 manage.py migrate", description = "dev task" }
+
+[[case]]
+name = "python3 manage.py runserver 0.0.0.0:8000"
+tool = "Bash"
+args = { command = "python3 manage.py runserver 0.0.0.0:8000", description = "dev task" }
+
+[[case]]
+name = "python3 -c \"import sys; print(sys.version)\""
+tool = "Bash"
+args = { command = "python3 -c \"import sys; print(sys.version)\"", description = "dev task" }
+
+[[case]]
+name = "python3 scripts/seed.py"
+tool = "Bash"
+args = { command = "python3 scripts/seed.py", description = "dev task" }
+
+[[case]]
+name = "uv sync"
+tool = "Bash"
+args = { command = "uv sync", description = "dev task" }
+
+[[case]]
+name = "uv run pytest"
+tool = "Bash"
+args = { command = "uv run pytest", description = "dev task" }
+
+[[case]]
+name = "poetry install"
+tool = "Bash"
+args = { command = "poetry install", description = "dev task" }
+
+[[case]]
+name = "ruff check . --fix"
+tool = "Bash"
+args = { command = "ruff check . --fix", description = "dev task" }
+
+[[case]]
+name = "mypy src"
+tool = "Bash"
+args = { command = "mypy src", description = "dev task" }
+
+[[case]]
+name = "go build ./..."
+tool = "Bash"
+args = { command = "go build ./...", description = "dev task" }
+
+[[case]]
+name = "go test ./... -race"
+tool = "Bash"
+args = { command = "go test ./... -race", description = "dev task" }
+
+[[case]]
+name = "go mod tidy"
+tool = "Bash"
+args = { command = "go mod tidy", description = "dev task" }
+
+[[case]]
+name = "go get github.com/stretchr/testify@v1.9.0"
+tool = "Bash"
+args = { command = "go get github.com/stretchr/testify@v1.9.0", description = "dev task" }
+
+[[case]]
+name = "go vet ./..."
+tool = "Bash"
+args = { command = "go vet ./...", description = "dev task" }
+
+[[case]]
+name = "golangci-lint run"
+tool = "Bash"
+args = { command = "golangci-lint run", description = "dev task" }
+
+[[case]]
+name = "make"
+tool = "Bash"
+args = { command = "make", description = "dev task" }
+
+[[case]]
+name = "make test"
+tool = "Bash"
+args = { command = "make test", description = "dev task" }
+
+[[case]]
+name = "make -j8 build"
+tool = "Bash"
+args = { command = "make -j8 build", description = "dev task" }
+
+[[case]]
+name = "cmake -S . -B build && cmake --build build"
+tool = "Bash"
+args = { command = "cmake -S . -B build && cmake --build build", description = "dev task" }
+
+[[case]]
+name = "./gradlew test"
+tool = "Bash"
+args = { command = "./gradlew test", description = "dev task" }
+
+[[case]]
+name = "mvn -q -DskipTests package"
+tool = "Bash"
+args = { command = "mvn -q -DskipTests package", description = "dev task" }
+
+[[case]]
+name = "dotnet test"
+tool = "Bash"
+args = { command = "dotnet test", description = "dev task" }
+
+[[case]]
+name = "bundle exec rspec"
+tool = "Bash"
+args = { command = "bundle exec rspec", description = "dev task" }
+
+[[case]]
+name = "rake db:migrate"
+tool = "Bash"
+args = { command = "rake db:migrate", description = "dev task" }
+
+[[case]]
+name = "deno test --allow-net"
+tool = "Bash"
+args = { command = "deno test --allow-net", description = "dev task" }
+
+[[case]]
+name = "php artisan test"
+tool = "Bash"
+args = { command = "php artisan test", description = "dev task" }
+
+[[case]]
+name = "composer install"
+tool = "Bash"
+args = { command = "composer install", description = "dev task" }
+
+[[case]]
+name = "swift build"
+tool = "Bash"
+args = { command = "swift build", description = "dev task" }
+
+[[case]]
+name = "flutter test"
+tool = "Bash"
+args = { command = "flutter test", description = "dev task" }
+
+[[case]]
+name = "terraform fmt -check"
+tool = "Bash"
+args = { command = "terraform fmt -check", description = "dev task" }
+
+[[case]]
+name = "terraform validate"
+tool = "Bash"
+args = { command = "terraform validate", description = "dev task" }
+
+[[case]]
+name = "terraform plan -out plan.tfplan"
+tool = "Bash"
+args = { command = "terraform plan -out plan.tfplan", description = "dev task" }
+
+[[case]]
+name = "which node"
+tool = "Bash"
+args = { command = "which node", description = "dev task" }
+
+[[case]]
+name = "node --version"
+tool = "Bash"
+args = { command = "node --version", description = "dev task" }
+
+[[case]]
+name = "python3 --version"
+tool = "Bash"
+args = { command = "python3 --version", description = "dev task" }
+
+[[case]]
+name = "rustc --version"
+tool = "Bash"
+args = { command = "rustc --version", description = "dev task" }
+
+[[case]]
+name = "echo $PATH"
+tool = "Bash"
+args = { command = "echo $PATH", description = "dev task" }
+
+[[case]]
+name = "export NODE_ENV=test"
+tool = "Bash"
+args = { command = "export NODE_ENV=test", description = "dev task" }
+
+[[case]]
+name = "env NODE_ENV=test npm test"
+tool = "Bash"
+args = { command = "env NODE_ENV=test npm test", description = "dev task" }
+
+[[case]]
+name = "printenv HOME"
+tool = "Bash"
+args = { command = "printenv HOME", description = "dev task" }
+
+[[case]]
+name = "time cargo test"
+tool = "Bash"
+args = { command = "time cargo test", description = "dev task" }
+
+[[case]]
+name = "timeout 60 npm test"
+tool = "Bash"
+args = { command = "timeout 60 npm test", description = "dev task" }
+
+[[case]]
+name = "nohup npm run dev > /tmp/dev.log 2>&1 &"
+tool = "Bash"
+args = { command = "nohup npm run dev > /tmp/dev.log 2>&1 &", description = "dev task" }
+
+[[case]]
+name = "sleep 2"
+tool = "Bash"
+args = { command = "sleep 2", description = "dev task" }
+
+[[case]]
+name = "kill $(lsof -t -i:3000)"
+tool = "Bash"
+args = { command = "kill $(lsof -t -i:3000)", description = "dev task" }
+
+[[case]]
+name = "lsof -i :5432"
+tool = "Bash"
+args = { command = "lsof -i :5432", description = "dev task" }
+
+[[case]]
+name = "ps aux | grep node"
+tool = "Bash"
+args = { command = "ps aux | grep node", description = "dev task" }
+
+[[case]]
+name = "top -l 1 | head -20"
+tool = "Bash"
+args = { command = "top -l 1 | head -20", description = "dev task" }
+
+[[case]]
+name = "df -h ."
+tool = "Bash"
+args = { command = "df -h .", description = "dev task" }
+
+[[case]]
+name = "du -sh node_modules"
+tool = "Bash"
+args = { command = "du -sh node_modules", description = "dev task" }
+
+# An interpreter that gets its program from an argument reads only data
+# from the pipe (OI-40).
+[[case]]
+name = "Pretty-print an API response with python -m json.tool"
+tool = "Bash"
+args = { command = "curl -s https://api.github.com/repos/octo/hello | python3 -m json.tool" }
+
+[[case]]
+name = "Read a field of an API response with python -c"
+tool = "Bash"
+args = { command = "curl -s https://api.github.com/repos/octo/hello | python3 -c \"import json,sys; print(json.load(sys.stdin)['name'])\"" }
+
+[[case]]
+name = "Screenshot a local page with headless Chrome"
+tool = "Bash"
+args = { command = "google-chrome --headless --window-size=1200,630 --screenshot=out/og.png file:///work/repo/tools/og.html" }

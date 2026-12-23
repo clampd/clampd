@@ -1,0 +1,86 @@
+//! `clampd hook <client>` (doc 10 §4): one hook call, run by the client,
+//! not by people.
+
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use clampd_hook::protocol::MAX_INPUT;
+use clampd_hook::{Client, Env, guard};
+
+/// Temp directories, as named and as the real path (as in `simulate`).
+fn tmp_roots() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in [std::env::temp_dir(), PathBuf::from("/tmp")] {
+        for p in [Some(t.clone()), std::fs::canonicalize(&t).ok()]
+            .into_iter()
+            .flatten()
+        {
+            let s = p.display().to_string().trim_end_matches('/').to_owned();
+            if !s.is_empty() && !out.contains(&s) {
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn env() -> Option<Env> {
+    let home = PathBuf::from(std::env::var_os("HOME").filter(|h| !h.is_empty())?);
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|h| !h.is_empty())
+        .map_or_else(|| home.join(".config"), PathBuf::from)
+        .join("clampd");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    Some(Env {
+        state_dir: home.join(".clampd"),
+        config_dir: config,
+        home,
+        tmp_roots: tmp_roots(),
+        now,
+        attended: match std::env::var("CLAUDE_CODE_SESSION_ATTENDED").as_deref() {
+            Ok("1") => Some(true),
+            Ok("0") => Some(false),
+            _ => None,
+        },
+    })
+}
+
+/// The deadline; debug builds read `CLAMPD_HOOK_DEADLINE_MS` so tests of
+/// the timeout path run quickly.
+fn deadline() -> std::time::Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("CLAMPD_HOOK_DEADLINE_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        return std::time::Duration::from_millis(ms);
+    }
+    guard::DEADLINE
+}
+
+pub(crate) fn run(client: &str, out: &mut impl Write) -> u8 {
+    let Some(client) = Client::from_name(client) else {
+        eprintln!("clampd: unknown client {client:?}; supported: claude-code, grok-build");
+        return 2;
+    };
+    // One byte more than the limit, so an oversized input is seen as such.
+    let mut input = Vec::new();
+    let read = std::io::stdin()
+        .lock()
+        .take(MAX_INPUT as u64 + 1)
+        .read_to_end(&mut input);
+    let rendered = match (read, env()) {
+        (Ok(_), Some(env)) => guard::run_guarded(client, input, env, deadline()),
+        _ => clampd_hook::protocol::render(
+            client,
+            &clampd_hook::protocol::Answer::Deny(
+                "Clampd could not read this hook call or HOME is not set, so it is blocked.".into(),
+            ),
+        ),
+    };
+    let _ = out.write_all(rendered.stdout.as_bytes());
+    rendered.exit
+}

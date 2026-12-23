@@ -1,0 +1,179 @@
+{
+  "$defs": {
+    "BundleInfo": {
+      "description": "The bundle a command used.",
+      "properties": {
+        "digest": {
+          "description": "`sha256:<hex>` over every bundle source.",
+          "type": "string"
+        },
+        "mode": {
+          "description": "Profile mode.",
+          "type": "string"
+        },
+        "packs": {
+          "description": "Packs in load order.",
+          "items": {
+            "$ref": "#/$defs/PackRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "digest",
+        "mode",
+        "packs"
+      ],
+      "type": "object"
+    },
+    "CaseOutcome": {
+      "description": "One fixture case in one mode.",
+      "properties": {
+        "file": {
+          "description": "Fixture file, relative to the pack.",
+          "type": "string"
+        },
+        "findings": {
+          "description": "Detectors that fired.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "got": {
+          "description": "Actual verdict.",
+          "type": "string"
+        },
+        "mode": {
+          "description": "Profile mode.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Case name.",
+          "type": "string"
+        },
+        "pack": {
+          "description": "Pack id.",
+          "type": "string"
+        },
+        "pass": {
+          "description": "Whether the case passed.",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "Why it failed, beyond the verdict (a detector that did not fire).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasons": {
+          "description": "Reason keys of the decision.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "want": {
+          "description": "Expected verdict.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pack",
+        "file",
+        "name",
+        "mode",
+        "want",
+        "got",
+        "reasons",
+        "findings",
+        "pass"
+      ],
+      "type": "object"
+    },
+    "PackRef": {
+      "description": "A pack in a bundle.",
+      "properties": {
+        "id": {
+          "description": "`owner/name`.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "A directory, or `built-in`.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Semver.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "origin"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`clampd policy test --json`.",
+  "properties": {
+    "bundles": {
+      "description": "One bundle per mode tested.",
+      "items": {
+        "$ref": "#/$defs/BundleInfo"
+      },
+      "type": "array"
+    },
+    "cases": {
+      "description": "Fixture outcomes.",
+      "items": {
+        "$ref": "#/$defs/CaseOutcome"
+      },
+      "type": "array"
+    },
+    "failed": {
+      "description": "Failed checks.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "inline_tests": {
+      "description": "Inline detector and guardrail tests, all of which passed when the\nbundle compiled.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "passed": {
+      "description": "Passed checks.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "silent_detectors": {
+      "description": "Detectors of stable packs that no attack case fires (each a failure).",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "v": {
+      "description": "Format version (1).",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "v",
+    "bundles",
+    "inline_tests",
+    "cases",
+    "silent_detectors",
+    "passed",
+    "failed"
+  ],
+  "title": "TestReport",
+  "type": "object"
+}

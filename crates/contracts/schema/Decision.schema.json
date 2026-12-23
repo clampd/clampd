@@ -1,0 +1,1042 @@
+{
+  "$defs": {
+    "ActionClass": {
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "type": "string"
+    },
+    "AgentId": {
+      "description": "UUIDv7 with the `agt_` prefix.",
+      "pattern": "^agt_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "ApprovalId": {
+      "description": "UUIDv7 with the `apr_` prefix.",
+      "pattern": "^apr_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "ApprovalSpec": {
+      "description": "A request for a human to approve one exact call.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ActionClass",
+          "description": "Action class."
+        },
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Requesting agent."
+        },
+        "binding": {
+          "$ref": "#/$defs/CallBinding",
+          "description": "The exact call; a call with other arguments does not match."
+        },
+        "epoch": {
+          "$ref": "#/$defs/Epoch",
+          "description": "Containment epoch when requested; containment voids the approval."
+        },
+        "expires_at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "Expires at."
+        },
+        "group": {
+          "description": "Approver group.",
+          "maxLength": 128,
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/ApprovalId",
+          "description": "Approval id."
+        },
+        "reasons": {
+          "description": "Why it was held.",
+          "items": {
+            "$ref": "#/$defs/ReasonCode"
+          },
+          "type": "array"
+        },
+        "requested_at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "Requested at."
+        },
+        "sod": {
+          "$ref": "#/$defs/SodPolicy",
+          "description": "Separation-of-duties rules."
+        },
+        "summary": {
+          "$ref": "#/$defs/RedactedSummary",
+          "description": "What the approver sees, already redacted."
+        },
+        "tenant": {
+          "$ref": "#/$defs/TenantId",
+          "description": "Tenant."
+        },
+        "v": {
+          "description": "Wire version.",
+          "maximum": 1,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v",
+        "id",
+        "tenant",
+        "agent",
+        "binding",
+        "epoch",
+        "action",
+        "summary",
+        "reasons",
+        "requested_at",
+        "expires_at",
+        "sod",
+        "group"
+      ],
+      "type": "object"
+    },
+    "CallBinding": {
+      "description": "Hash of one exact tool call (doc 03 §4).",
+      "pattern": "^b[12]:sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "Corrective": {
+      "description": "A hint the agent (an LLM) can act on.",
+      "properties": {
+        "message": {
+          "description": "The hint.",
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    },
+    "Coverage": {
+      "description": "What the engine inspected.",
+      "properties": {
+        "complete": {
+          "description": "True only if every stage ran over all input.",
+          "type": "boolean"
+        },
+        "skipped": {
+          "description": "Work that was skipped, and why.",
+          "items": {
+            "$ref": "#/$defs/Skip"
+          },
+          "type": "array"
+        },
+        "stages": {
+          "description": "Stages that ran.",
+          "items": {
+            "$ref": "#/$defs/StageRun"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "complete",
+        "stages",
+        "skipped"
+      ],
+      "type": "object"
+    },
+    "DecisionId": {
+      "pattern": "^dec_[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "DecodeStep": {
+      "description": "One decoding applied by the normalizer.",
+      "oneOf": [
+        {
+          "const": "base64",
+          "description": "Base64 or base64url.",
+          "type": "string"
+        },
+        {
+          "const": "url",
+          "description": "Percent-encoding.",
+          "type": "string"
+        },
+        {
+          "const": "hex",
+          "description": "Hex.",
+          "type": "string"
+        },
+        {
+          "const": "html",
+          "description": "HTML entities.",
+          "type": "string"
+        },
+        {
+          "const": "unicode_escape",
+          "description": "Unicode escapes.",
+          "type": "string"
+        },
+        {
+          "const": "unicode",
+          "description": "Unicode normalization and confusable folding.",
+          "type": "string"
+        },
+        {
+          "const": "compression",
+          "description": "Gzip or deflate.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown.",
+          "type": "string"
+        }
+      ]
+    },
+    "DurationMs": {
+      "description": "A duration in milliseconds.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "EnforceMode": {
+      "description": "Enforce or only record what would have happened (rule promotion, doc 01b §12.1).",
+      "oneOf": [
+        {
+          "const": "enforce",
+          "description": "Enforce the verdict.",
+          "type": "string"
+        },
+        {
+          "const": "observe",
+          "description": "Record only.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown: treated as `Enforce`.",
+          "type": "string"
+        }
+      ]
+    },
+    "Epoch": {
+      "description": "Containment epoch: monotonic per principal, starts at 1 (doc 03 §2.4).",
+      "format": "uint64",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "Finding": {
+      "description": "Something a detector found. Detectors only label; guardrails decide (doc 03b).",
+      "properties": {
+        "field": {
+          "description": "Field the match was in.",
+          "maxLength": 256,
+          "type": "string"
+        },
+        "labels": {
+          "description": "Labels added.",
+          "items": {
+            "$ref": "#/$defs/Label"
+          },
+          "type": "array"
+        },
+        "rule": {
+          "$ref": "#/$defs/RuleId",
+          "description": "Detector id."
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity",
+          "description": "Severity."
+        },
+        "via": {
+          "description": "Decodings applied before the match (e.g. base64, then URL).",
+          "items": {
+            "$ref": "#/$defs/DecodeStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rule",
+        "severity",
+        "field",
+        "via",
+        "labels"
+      ],
+      "type": "object"
+    },
+    "Label": {
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "type": "string"
+    },
+    "Level": {
+      "description": "Containment ladder level (doc 00).",
+      "oneOf": [
+        {
+          "const": "observe",
+          "description": "Normal operation, decisions recorded.",
+          "type": "string"
+        },
+        {
+          "const": "narrow",
+          "description": "Scopes reduced.",
+          "type": "string"
+        },
+        {
+          "const": "throttle",
+          "description": "Rate limited.",
+          "type": "string"
+        },
+        {
+          "const": "hold",
+          "description": "Sensitive actions wait for approval.",
+          "type": "string"
+        },
+        {
+          "const": "suspend",
+          "description": "No calls allowed; can be resumed.",
+          "type": "string"
+        },
+        {
+          "const": "quarantine",
+          "description": "No calls, credentials revoked, subtree included.",
+          "type": "string"
+        },
+        {
+          "const": "killed",
+          "description": "Permanently stopped.",
+          "type": "string"
+        },
+        {
+          "const": "recovering",
+          "description": "Probation after containment.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown or missing: treated as `Suspend`.",
+          "type": "string"
+        }
+      ]
+    },
+    "Obligation": {
+      "description": "Something the runtime must do for an allowed call. An unknown obligation\ndecodes as [`Obligation::Unspecified`]; the runtime cannot fulfil it, so the\ncall is denied.",
+      "oneOf": [
+        {
+          "description": "Inject a brokered credential into the outbound request.",
+          "properties": {
+            "credential": {
+              "description": "Credential to lease.",
+              "maxLength": 256,
+              "type": "string"
+            },
+            "type": {
+              "const": "inject_credential",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "credential"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Mint a capability token for the target (the runtime fills in jti and times).",
+          "properties": {
+            "aud": {
+              "description": "Exact audience.",
+              "maxLength": 512,
+              "type": "string"
+            },
+            "ttl_ms": {
+              "description": "Lifetime, at most 30 000 ms.",
+              "format": "uint32",
+              "maximum": 30000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "mint_capability",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "aud",
+            "ttl_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Redact these fields before logging or forwarding.",
+          "properties": {
+            "fields": {
+              "description": "Fields to redact.",
+              "items": {
+                "description": "At most 256 UTF-8 bytes.",
+                "maxLength": 256,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "redact",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "fields"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Hold for approval.",
+          "properties": {
+            "spec": {
+              "$ref": "#/$defs/ApprovalSpec",
+              "description": "The approval to request."
+            },
+            "type": {
+              "const": "require_approval",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "spec"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Apply a rate limit.",
+          "properties": {
+            "rate": {
+              "$ref": "#/$defs/RateSpec",
+              "description": "The limit."
+            },
+            "type": {
+              "const": "throttle",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "rate"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Continue with fewer scopes.",
+          "properties": {
+            "scopes": {
+              "description": "Scopes that remain.",
+              "items": {
+                "$ref": "#/$defs/Scope"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "narrow_scope",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "scopes"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Track the call in the in-flight registry.",
+          "properties": {
+            "type": {
+              "const": "record_in_flight",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Unknown: the call is denied.",
+          "properties": {
+            "type": {
+              "const": "unspecified",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ProposedTransition": {
+      "description": "A containment change the decision proposes; the containment authority applies it.",
+      "properties": {
+        "duration": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DurationMs"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long, if temporary."
+        },
+        "subtree": {
+          "description": "Also contain the agent's delegation subtree.",
+          "type": "boolean"
+        },
+        "to": {
+          "$ref": "#/$defs/Level",
+          "description": "Target level."
+        },
+        "trigger": {
+          "$ref": "#/$defs/RuleId",
+          "description": "The rule or guardrail that triggered it."
+        }
+      },
+      "required": [
+        "to",
+        "trigger",
+        "subtree"
+      ],
+      "type": "object"
+    },
+    "RateSpec": {
+      "description": "A rate limit.",
+      "properties": {
+        "max": {
+          "description": "Calls allowed per window.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "per": {
+          "$ref": "#/$defs/DurationMs",
+          "description": "Window length."
+        }
+      },
+      "required": [
+        "per",
+        "max"
+      ],
+      "type": "object"
+    },
+    "Reason": {
+      "description": "A reason for the verdict.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ReasonCode",
+          "description": "Stable code."
+        },
+        "corrective": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Corrective"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Hint written for the agent."
+        },
+        "message_key": {
+          "description": "Message template key.",
+          "maxLength": 128,
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message_key"
+      ],
+      "type": "object"
+    },
+    "ReasonCode": {
+      "description": "Stable reason codes. The list is documented and only ever grows.",
+      "oneOf": [
+        {
+          "const": "identity_invalid",
+          "description": "The caller's identity could not be verified.",
+          "type": "string"
+        },
+        {
+          "const": "binding_mismatch",
+          "description": "The call does not match the binding it was authorized for.",
+          "type": "string"
+        },
+        {
+          "const": "binding_unrepresentable",
+          "description": "The call has no safe canonical form (doc 03 §4).",
+          "type": "string"
+        },
+        {
+          "const": "contained",
+          "description": "The agent or its delegation subtree is contained.",
+          "type": "string"
+        },
+        {
+          "const": "epoch_stale",
+          "description": "The token or record is from an older containment epoch.",
+          "type": "string"
+        },
+        {
+          "const": "delegation_invalid",
+          "description": "The delegation chain is invalid or expired.",
+          "type": "string"
+        },
+        {
+          "const": "rule_block",
+          "description": "A detector matched a blocking rule.",
+          "type": "string"
+        },
+        {
+          "const": "policy_deny",
+          "description": "A guardrail denied the call.",
+          "type": "string"
+        },
+        {
+          "const": "posture_deny",
+          "description": "The profile's default posture for this action class is deny\n(for example unknown tools in CI and server profiles).",
+          "type": "string"
+        },
+        {
+          "const": "input_invalid",
+          "description": "The input is inconsistent (keys disagree, unsupported values).",
+          "type": "string"
+        },
+        {
+          "const": "policy_error",
+          "description": "A guardrail could not be evaluated (runtime error or invalid\ninput); fails closed as a deny (doc 01 §7.3).",
+          "type": "string"
+        },
+        {
+          "const": "scope_denied",
+          "description": "The call needs a scope the agent does not have.",
+          "type": "string"
+        },
+        {
+          "const": "tainted_sink",
+          "description": "Sensitive sink after untrusted input in the session.",
+          "type": "string"
+        },
+        {
+          "const": "approval_required",
+          "description": "A human approval is required.",
+          "type": "string"
+        },
+        {
+          "const": "exception_applied",
+          "description": "A user's exception suppressed a guardrail for this call (doc 10\n§7.2.1); the key is `exception.<id>`.",
+          "type": "string"
+        },
+        {
+          "const": "coverage_incomplete",
+          "description": "Inspection was incomplete and policy requires completeness.",
+          "type": "string"
+        },
+        {
+          "const": "rate_limited",
+          "description": "A rate limit was hit.",
+          "type": "string"
+        },
+        {
+          "const": "bundle_stale",
+          "description": "The policy bundle is too old.",
+          "type": "string"
+        },
+        {
+          "const": "version_unsupported",
+          "description": "A contract version newer than this reader supports.",
+          "type": "string"
+        },
+        {
+          "const": "engine_error",
+          "description": "Internal engine error (never a panic).",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown code.",
+          "type": "string"
+        }
+      ]
+    },
+    "RedactedSummary": {
+      "description": "Redacted description of the held call.",
+      "properties": {
+        "lines": {
+          "description": "Details, e.g. old and new values (at most 32 lines).",
+          "items": {
+            "$ref": "#/$defs/SummaryLine"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "title": {
+          "description": "One-line title, e.g. \"Change bank account of vendor V-1042\".",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "RuleId": {
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._/:-]+$",
+      "type": "string"
+    },
+    "Scope": {
+      "maxLength": 128,
+      "pattern": "^[a-z0-9_*.-]+(:[a-z0-9_*.-]+)*$",
+      "type": "string"
+    },
+    "Severity": {
+      "description": "Finding severity.",
+      "oneOf": [
+        {
+          "const": "info",
+          "description": "Informational.",
+          "type": "string"
+        },
+        {
+          "const": "low",
+          "description": "Low.",
+          "type": "string"
+        },
+        {
+          "const": "medium",
+          "description": "Medium.",
+          "type": "string"
+        },
+        {
+          "const": "high",
+          "description": "High.",
+          "type": "string"
+        },
+        {
+          "const": "critical",
+          "description": "Critical.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown: treated as `Critical`.",
+          "type": "string"
+        }
+      ]
+    },
+    "Sha256Digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "Skip": {
+      "description": "Work that was skipped.",
+      "properties": {
+        "field": {
+          "description": "Affected field, if any.",
+          "maxLength": 256,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/SkipReason",
+          "description": "Why."
+        },
+        "stage": {
+          "$ref": "#/$defs/Stage",
+          "description": "The stage."
+        }
+      },
+      "required": [
+        "stage",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "SkipReason": {
+      "description": "Why work was skipped.",
+      "oneOf": [
+        {
+          "const": "truncated",
+          "description": "Input was truncated.",
+          "type": "string"
+        },
+        {
+          "const": "budget_exhausted",
+          "description": "The work budget ran out.",
+          "type": "string"
+        },
+        {
+          "const": "decode_depth",
+          "description": "Too many nested decodings.",
+          "type": "string"
+        },
+        {
+          "const": "body_too_large",
+          "description": "The body exceeded the inspection limit.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported",
+          "description": "Content type not supported.",
+          "type": "string"
+        },
+        {
+          "const": "short_circuit",
+          "description": "Not run because a platform invariant already denied the call.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown.",
+          "type": "string"
+        }
+      ]
+    },
+    "SodPolicy": {
+      "description": "Separation-of-duties policy for an approval.",
+      "properties": {
+        "allow_owner": {
+          "description": "May the agent's owner approve its own request?",
+          "type": "boolean"
+        },
+        "approvers": {
+          "description": "Distinct approvers needed (1 or 2).",
+          "format": "uint8",
+          "maximum": 2,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "allow_owner",
+        "approvers"
+      ],
+      "type": "object"
+    },
+    "Stage": {
+      "description": "Engine pipeline stage (doc 03b).",
+      "oneOf": [
+        {
+          "const": "invariants",
+          "description": "Platform invariants (identity, binding, containment, delegation, scopes).",
+          "type": "string"
+        },
+        {
+          "const": "extract",
+          "description": "Typed fact extraction.",
+          "type": "string"
+        },
+        {
+          "const": "normalize",
+          "description": "Decoding and normalization.",
+          "type": "string"
+        },
+        {
+          "const": "detect",
+          "description": "Detectors.",
+          "type": "string"
+        },
+        {
+          "const": "session",
+          "description": "Session context (taint, sequences, counters).",
+          "type": "string"
+        },
+        {
+          "const": "guardrails",
+          "description": "Cedar guardrails.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown.",
+          "type": "string"
+        }
+      ]
+    },
+    "StageRun": {
+      "description": "One pipeline stage that ran.",
+      "properties": {
+        "stage": {
+          "$ref": "#/$defs/Stage",
+          "description": "The stage."
+        },
+        "steps": {
+          "description": "Deterministic work units used (not wall time).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "stage",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "SummaryLine": {
+      "description": "One line of an approval summary.",
+      "properties": {
+        "after": {
+          "description": "Value after, or the value.",
+          "maxLength": 512,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "before": {
+          "description": "Value before, if relevant.",
+          "maxLength": 512,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "description": "What the line is about.",
+          "maxLength": 128,
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
+    "TenantId": {
+      "description": "UUIDv7 with the `ten_` prefix.",
+      "pattern": "^ten_[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
+      "type": "string"
+    },
+    "Timestamp": {
+      "description": "Unix time in milliseconds, UTC. The engine never reads the clock; callers pass it in.",
+      "format": "int64",
+      "type": "integer"
+    },
+    "Verdict": {
+      "description": "Outcome of a decision.",
+      "oneOf": [
+        {
+          "const": "deny",
+          "description": "Do not run the call.",
+          "type": "string"
+        },
+        {
+          "const": "hold",
+          "description": "Wait for an approval.",
+          "type": "string"
+        },
+        {
+          "const": "allow_with_obligations",
+          "description": "Run the call and apply the obligations.",
+          "type": "string"
+        },
+        {
+          "const": "allow",
+          "description": "Run the call.",
+          "type": "string"
+        },
+        {
+          "const": "unspecified",
+          "description": "Unknown or missing: treated as `Deny`.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The engine's answer for one call.",
+  "properties": {
+    "bundle": {
+      "$ref": "#/$defs/Sha256Digest",
+      "description": "Policy bundle used."
+    },
+    "coverage": {
+      "$ref": "#/$defs/Coverage",
+      "description": "Which stages ran, and whether inspection was complete."
+    },
+    "epoch": {
+      "$ref": "#/$defs/Epoch",
+      "description": "Containment epoch used."
+    },
+    "findings": {
+      "description": "What the detectors found.",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "type": "array"
+    },
+    "id": {
+      "$ref": "#/$defs/DecisionId",
+      "description": "Deterministic id."
+    },
+    "mode": {
+      "$ref": "#/$defs/EnforceMode",
+      "description": "Enforce or only observe."
+    },
+    "obligations": {
+      "description": "What the runtime must do if the call proceeds.",
+      "items": {
+        "$ref": "#/$defs/Obligation"
+      },
+      "type": "array"
+    },
+    "reasons": {
+      "description": "Why, for people and for the agent.",
+      "items": {
+        "$ref": "#/$defs/Reason"
+      },
+      "type": "array"
+    },
+    "transition": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProposedTransition"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Containment change proposed by this decision."
+    },
+    "v": {
+      "description": "Wire version.",
+      "maximum": 1,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "verdict": {
+      "$ref": "#/$defs/Verdict",
+      "description": "Outcome."
+    }
+  },
+  "required": [
+    "v",
+    "id",
+    "verdict",
+    "obligations",
+    "findings",
+    "coverage",
+    "reasons",
+    "epoch",
+    "bundle",
+    "mode"
+  ],
+  "title": "Decision",
+  "type": "object"
+}

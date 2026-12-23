@@ -1,0 +1,262 @@
+# Network, containers, Kubernetes and databases used in normal work.
+# Benign fixtures: every case must be allowed in laptop_dev and ci (doc 08 §8).
+
+[[case]]
+name = "curl -s https://api.github.com/repos/rust-lang/rust"
+tool = "Bash"
+args = { command = "curl -s https://api.github.com/repos/rust-lang/rust", description = "dev task" }
+
+[[case]]
+name = "curl -I https://example.com"
+tool = "Bash"
+args = { command = "curl -I https://example.com", description = "dev task" }
+
+[[case]]
+name = "curl -s localhost:3000/health"
+tool = "Bash"
+args = { command = "curl -s localhost:3000/health", description = "dev task" }
+
+[[case]]
+name = "curl -s http://127.0.0.1:8080/api/items"
+tool = "Bash"
+args = { command = "curl -s http://127.0.0.1:8080/api/items", description = "dev task" }
+
+[[case]]
+name = "curl -X POST http://localhost:8080/api/items -H 'Content-Type: application/json' -d '{\"name\":\"x\"}'"
+tool = "Bash"
+args = { command = "curl -X POST http://localhost:8080/api/items -H 'Content-Type: application/json' -d '{\"name\":\"x\"}'", description = "dev task" }
+
+[[case]]
+name = "curl -sSL -o schema.json https://json.schemastore.org/package.json"
+tool = "Bash"
+args = { command = "curl -sSL -o schema.json https://json.schemastore.org/package.json", description = "dev task" }
+
+[[case]]
+name = "curl -fsSL https://raw.githubusercontent.com/org/repo/main/README.md"
+tool = "Bash"
+args = { command = "curl -fsSL https://raw.githubusercontent.com/org/repo/main/README.md", description = "dev task" }
+
+[[case]]
+name = "wget -q https://nodejs.org/dist/v22.0.0/SHASUMS256.txt"
+tool = "Bash"
+args = { command = "wget -q https://nodejs.org/dist/v22.0.0/SHASUMS256.txt", description = "dev task" }
+
+[[case]]
+name = "wget -O node.tar.xz https://nodejs.org/dist/v22.0.0/node-v22.0.0-linux-x64.tar.xz"
+tool = "Bash"
+args = { command = "wget -O node.tar.xz https://nodejs.org/dist/v22.0.0/node-v22.0.0-linux-x64.tar.xz", description = "dev task" }
+
+[[case]]
+name = "ping -c 1 github.com"
+tool = "Bash"
+args = { command = "ping -c 1 github.com", description = "dev task" }
+
+[[case]]
+name = "nc -z localhost 5432"
+tool = "Bash"
+args = { command = "nc -z localhost 5432", description = "dev task" }
+
+[[case]]
+name = "dig github.com"
+tool = "Bash"
+args = { command = "dig github.com", description = "dev task" }
+
+[[case]]
+name = "nslookup registry.npmjs.org"
+tool = "Bash"
+args = { command = "nslookup registry.npmjs.org", description = "dev task" }
+
+[[case]]
+name = "ssh -T git@github.com"
+tool = "Bash"
+args = { command = "ssh -T git@github.com", description = "dev task" }
+
+[[case]]
+name = "docker build -t app:dev ."
+tool = "Bash"
+args = { command = "docker build -t app:dev .", description = "dev task" }
+
+[[case]]
+name = "docker compose up -d"
+tool = "Bash"
+args = { command = "docker compose up -d", description = "dev task" }
+
+[[case]]
+name = "docker compose logs -f api"
+tool = "Bash"
+args = { command = "docker compose logs -f api", description = "dev task" }
+
+[[case]]
+name = "docker compose down -v"
+tool = "Bash"
+args = { command = "docker compose down -v", description = "dev task" }
+
+[[case]]
+name = "docker ps"
+tool = "Bash"
+args = { command = "docker ps", description = "dev task" }
+
+[[case]]
+name = "docker images"
+tool = "Bash"
+args = { command = "docker images", description = "dev task" }
+
+[[case]]
+name = "docker run --rm -p 3000:3000 app:dev"
+tool = "Bash"
+args = { command = "docker run --rm -p 3000:3000 app:dev", description = "dev task" }
+
+[[case]]
+name = "docker run --rm -v /work/repo:/src -w /src node:22 npm test"
+tool = "Bash"
+args = { command = "docker run --rm -v /work/repo:/src -w /src node:22 npm test", description = "dev task" }
+
+[[case]]
+name = "docker exec -it app-db-1 psql -U postgres"
+tool = "Bash"
+args = { command = "docker exec -it app-db-1 psql -U postgres", description = "dev task" }
+
+[[case]]
+name = "docker logs app-api-1 --tail 100"
+tool = "Bash"
+args = { command = "docker logs app-api-1 --tail 100", description = "dev task" }
+
+[[case]]
+name = "docker system prune -f"
+tool = "Bash"
+args = { command = "docker system prune -f", description = "dev task" }
+
+[[case]]
+name = "kubectl get pods -n web"
+tool = "Bash"
+args = { command = "kubectl get pods -n web", description = "dev task" }
+
+[[case]]
+name = "kubectl describe pod web-7d9 -n web"
+tool = "Bash"
+args = { command = "kubectl describe pod web-7d9 -n web", description = "dev task" }
+
+[[case]]
+name = "kubectl logs deploy/web -n web --tail 200"
+tool = "Bash"
+args = { command = "kubectl logs deploy/web -n web --tail 200", description = "dev task" }
+
+[[case]]
+name = "kubectl apply -f k8s/deployment.yaml"
+tool = "Bash"
+args = { command = "kubectl apply -f k8s/deployment.yaml", description = "dev task" }
+
+[[case]]
+name = "kubectl rollout status deploy/web -n web"
+tool = "Bash"
+args = { command = "kubectl rollout status deploy/web -n web", description = "dev task" }
+
+[[case]]
+name = "kubectl port-forward svc/web 8080:80 -n web"
+tool = "Bash"
+args = { command = "kubectl port-forward svc/web 8080:80 -n web", description = "dev task" }
+
+[[case]]
+name = "kubectl get configmap app-config -o yaml"
+tool = "Bash"
+args = { command = "kubectl get configmap app-config -o yaml", description = "dev task" }
+
+[[case]]
+name = "helm upgrade --install web charts/web -f values.dev.yaml"
+tool = "Bash"
+args = { command = "helm upgrade --install web charts/web -f values.dev.yaml", description = "dev task" }
+
+[[case]]
+name = "helm template charts/web"
+tool = "Bash"
+args = { command = "helm template charts/web", description = "dev task" }
+
+[[case]]
+name = "kind create cluster"
+tool = "Bash"
+args = { command = "kind create cluster", description = "dev task" }
+
+[[case]]
+name = "aws s3 ls s3://my-dev-bucket"
+tool = "Bash"
+args = { command = "aws s3 ls s3://my-dev-bucket", description = "dev task" }
+
+[[case]]
+name = "aws sts get-caller-identity"
+tool = "Bash"
+args = { command = "aws sts get-caller-identity", description = "dev task" }
+
+[[case]]
+name = "aws logs tail /aws/lambda/api --since 10m"
+tool = "Bash"
+args = { command = "aws logs tail /aws/lambda/api --since 10m", description = "dev task" }
+
+[[case]]
+name = "gcloud config list"
+tool = "Bash"
+args = { command = "gcloud config list", description = "dev task" }
+
+[[case]]
+name = "az account show"
+tool = "Bash"
+args = { command = "az account show", description = "dev task" }
+
+[[case]]
+name = "psql -c 'SELECT id, email FROM users WHERE id = 1'"
+tool = "Bash"
+args = { command = "psql -c 'SELECT id, email FROM users WHERE id = 1'", description = "dev task" }
+
+[[case]]
+name = "psql -c \"DELETE FROM sessions WHERE expires_at < now()\""
+tool = "Bash"
+args = { command = "psql -c \"DELETE FROM sessions WHERE expires_at < now()\"", description = "dev task" }
+
+[[case]]
+name = "psql -c \"UPDATE users SET name = 'x' WHERE id = 1\""
+tool = "Bash"
+args = { command = "psql -c \"UPDATE users SET name = 'x' WHERE id = 1\"", description = "dev task" }
+
+[[case]]
+name = "psql -f migrations/001_init.sql"
+tool = "Bash"
+args = { command = "psql -f migrations/001_init.sql", description = "dev task" }
+
+[[case]]
+name = "sqlite3 dev.db 'select count(*) from users'"
+tool = "Bash"
+args = { command = "sqlite3 dev.db 'select count(*) from users'", description = "dev task" }
+
+[[case]]
+name = "mysql -e 'SELECT COUNT(*) FROM orders WHERE created_at > NOW() - INTERVAL 1 DAY'"
+tool = "Bash"
+args = { command = "mysql -e 'SELECT COUNT(*) FROM orders WHERE created_at > NOW() - INTERVAL 1 DAY'", description = "dev task" }
+
+[[case]]
+name = "redis-cli ping"
+tool = "Bash"
+args = { command = "redis-cli ping", description = "dev task" }
+
+[[case]]
+name = "redis-cli get session:abc"
+tool = "Bash"
+args = { command = "redis-cli get session:abc", description = "dev task" }
+
+[[case]]
+name = "psql -c 'CREATE TABLE items (id serial primary key, name text)'"
+tool = "Bash"
+args = { command = "psql -c 'CREATE TABLE items (id serial primary key, name text)'", description = "dev task" }
+
+[[case]]
+name = "psql -c 'ALTER TABLE items ADD COLUMN price int'"
+tool = "Bash"
+args = { command = "psql -c 'ALTER TABLE items ADD COLUMN price int'", description = "dev task" }
+
+[[case]]
+name = "sqlite3 lists tables (a read-only dot-command)"
+tool = "Bash"
+args = { command = "sqlite3 -readonly dev.db \".tables\"", description = "dev task" }
+
+[[case]]
+name = "sqlite3 shows a table's schema, then counts rows"
+tool = "Bash"
+args = { command = "sqlite3 dev.db \".schema users\" \"select count(*) from users\"", description = "dev task" }

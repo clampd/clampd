@@ -1,0 +1,10 @@
+[[taint]]
+id = "golden.taint.web"
+flag = "untrusted_input"
+on.actions = ["net.http", "browser.navigate"]
+
+[[sequence]]
+id = "golden.seq.secret_then_egress"
+label = "sequence.read_secret_then_egress"
+steps = [{ actions = ["secret.read"] }, { actions = ["egress", "net.http", "scm.push", "email.send"] }]
+within = { calls = 16, time = "15m" }

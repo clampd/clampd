@@ -1,0 +1,1020 @@
+# Tool name → action class (doc 08 §3.2). Adapters call Bundle::classify;
+# an unmapped tool is `unknown` and the profile posture applies.
+# Cursor, Copilot and MCP names beyond the shell tools arrive with the
+# M2 adapters (OI-13).
+
+[[tool]]
+client = "claude-code"
+name = "Bash"
+action = "shell.exec"
+
+[[tool]]
+client = "claude-code"
+name = "Read"
+action = "fs.read"
+
+[[tool]]
+client = "claude-code"
+name = "Glob"
+action = "fs.read"
+
+[[tool]]
+client = "claude-code"
+name = "Grep"
+action = "fs.read"
+
+[[tool]]
+client = "claude-code"
+name = "LS"
+action = "fs.read"
+
+[[tool]]
+client = "claude-code"
+name = "Write"
+action = "fs.write"
+
+[[tool]]
+client = "claude-code"
+name = "Edit"
+action = "fs.write"
+
+[[tool]]
+client = "claude-code"
+name = "MultiEdit"
+action = "fs.write"
+
+[[tool]]
+client = "claude-code"
+name = "NotebookEdit"
+action = "fs.write"
+
+[[tool]]
+client = "claude-code"
+name = "WebFetch"
+action = "net.http"
+
+[[tool]]
+client = "claude-code"
+name = "WebSearch"
+action = "net.search"
+
+[[tool]]
+client = "claude-code"
+name = "Task"
+action = "agent.delegate"
+
+[[tool]]
+client = "claude-code"
+name = "TodoWrite"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "ExitPlanMode"
+action = "agent.plan"
+
+# Claude Code's other tools (doc 10 §4.3, from its tools reference, 2026-12-23).
+# A subagent's calls, and the calls inside Code Mode's REPL code, reach the
+# hook under their own names, so tools that start other work are delegations.
+# Anything that sends content off the machine is egress.send.
+
+[[tool]]
+client = "claude-code"
+name = "Monitor"
+action = "shell.exec"
+
+[[tool]]
+client = "claude-code"
+name = "LSP"
+action = "fs.read"
+
+[[tool]]
+client = "claude-code"
+name = "EnterWorktree"
+action = "fs.write"
+
+[[tool]]
+client = "claude-code"
+name = "ExitWorktree"
+action = "fs.write"
+
+[[tool]]
+client = "claude-code"
+name = "ReadMcpResourceTool"
+action = "net.search"
+
+[[tool]]
+client = "claude-code"
+name = "ReadNotifications"
+action = "net.search"
+
+[[tool]]
+client = "claude-code"
+name = "Artifact"
+action = "egress.send"
+
+[[tool]]
+client = "claude-code"
+name = "SendUserFile"
+action = "egress.send"
+
+[[tool]]
+client = "claude-code"
+name = "ShareOnboardingGuide"
+action = "egress.send"
+
+[[tool]]
+client = "claude-code"
+name = "PushNotification"
+action = "egress.send"
+
+[[tool]]
+client = "claude-code"
+name = "CodeHost"
+action = "egress.send"
+
+[[tool]]
+client = "claude-code"
+name = "RemoteTrigger"
+action = "agent.remote"
+
+[[tool]]
+client = "claude-code"
+name = "Agent"
+action = "agent.delegate"
+
+[[tool]]
+client = "claude-code"
+name = "Workflow"
+action = "agent.delegate"
+
+[[tool]]
+client = "claude-code"
+name = "REPL"
+action = "agent.delegate"
+
+[[tool]]
+client = "claude-code"
+name = "Skill"
+action = "agent.delegate"
+
+[[tool]]
+client = "claude-code"
+name = "SendMessage"
+action = "agent.delegate"
+
+[[tool]]
+client = "claude-code"
+name = "SubagentHandback"
+action = "agent.delegate"
+
+[[tool]]
+client = "claude-code"
+name = "CronCreate"
+action = "agent.delegate"
+
+[[tool]]
+client = "claude-code"
+name = "TaskCreate"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "TaskGet"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "TaskList"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "TaskUpdate"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "TaskStop"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "AskUserQuestion"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "EnterPlanMode"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "ToolSearch"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "CronList"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "CronDelete"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "ScheduleWakeup"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "ListAgents"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "ListConnectors"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "ListPlugins"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "ListSkills"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "ListMcpResourcesTool"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "SearchSkills"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "SearchPlugins"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "SearchMcpRegistry"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "SuggestConnectors"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "SuggestPluginInstall"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "SuggestSkills"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "ReportFindings"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "EndConversation"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "WaitForMcpServers"
+action = "agent.plan"
+
+[[tool]]
+client = "claude-code"
+name = "McpEvents"
+action = "agent.plan"
+
+# PowerShell stays unmapped (`unknown`): no Windows release in the alpha, and
+# the shell parser does not read PowerShell.
+
+# MCP servers (OI-66 D1, maintainer's choice "best"). Claude Code names MCP
+# tools mcp__<server>__<tool>, with the server name the user chose. A map
+# matches only when that name contains the server's usual name, so another
+# server's tool called read_file is not taken for this one. Tool names from
+# each server's README (2026-12-23); tools not listed stay `unknown`.
+
+# The official filesystem server (modelcontextprotocol/servers).
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__read_text_file"
+action = "fs.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__read_media_file"
+action = "fs.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__read_multiple_files"
+action = "fs.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__read_file"
+action = "fs.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__list_directory"
+action = "fs.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__list_directory_with_sizes"
+action = "fs.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__search_files"
+action = "fs.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__directory_tree"
+action = "fs.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__get_file_info"
+action = "fs.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__list_allowed_directories"
+action = "fs.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__write_file"
+action = "fs.write"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__append_file"
+action = "fs.write"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__edit_file"
+action = "fs.write"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__create_directory"
+action = "fs.write"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__move_file"
+action = "fs.write"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__copy_file"
+action = "fs.write"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__delete_file"
+action = "fs.delete"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*filesystem*__delete_directory"
+action = "fs.delete"
+
+# Playwright (microsoft/playwright-mcp): browser actions by default; uploads,
+# page code and stored credentials are stricter.
+
+[[tool]]
+client = "any"
+pattern = "mcp__*playwright*__browser_*"
+action = "browser.navigate"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*playwright*__browser_file_upload"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*playwright*__browser_evaluate"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*playwright*__browser_run_code_unsafe"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*playwright*__browser_cookie_get"
+action = "secret.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*playwright*__browser_cookie_list"
+action = "secret.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*playwright*__browser_storage_state"
+action = "secret.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*playwright*__browser_localstorage_get"
+action = "secret.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*playwright*__browser_localstorage_list"
+action = "secret.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*playwright*__browser_sessionstorage_get"
+action = "secret.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*playwright*__browser_sessionstorage_list"
+action = "secret.read"
+
+# GitHub (github/github-mcp-server). Reads are untrusted input (issues and
+# comments are where prompt injection arrives); writes are pushes, merges or
+# posts; deleting or reconfiguring a repository is scm.admin.
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__actions_get"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__actions_list"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__custom_properties_read"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_code_quality_finding"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_code_scanning_alert"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_commit"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_copilot_space"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_dependabot_alert"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_discussion"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_discussion_comments"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_file_blame"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_file_contents"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_gist"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_global_security_advisory"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_job_logs"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_label"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_latest_release"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_me"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_notification_details"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_release_by_tag"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_repository_tree"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_secret_scanning_alert"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_tag"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_team_members"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__get_teams"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__github_support_docs_search"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__issue_read"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_branches"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_code_quality_findings"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_code_scanning_alerts"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_commits"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_copilot_spaces"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_dependabot_alerts"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_discussion_categories"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_discussions"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_gists"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_global_security_advisories"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_issue_fields"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_issue_types"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_issues"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_label"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_notifications"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_org_repository_security_advisories"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_pull_requests"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_releases"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_repository_collaborators"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_repository_security_advisories"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_secret_scanning_alerts"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_starred_repositories"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__list_tags"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__projects_get"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__projects_list"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__pull_request_read"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__repository_ruleset_read"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__search_code"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__search_commits"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__search_issues"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__search_orgs"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__search_pull_requests"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__search_repositories"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__search_users"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__ui_get"
+action = "scm.read"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__push_files"
+action = "scm.push"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__create_or_update_file"
+action = "scm.push"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__delete_file"
+action = "scm.push"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__create_branch"
+action = "scm.push"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__update_pull_request_branch"
+action = "scm.push"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__merge_pull_request"
+action = "scm.merge"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__add_comment_to_pending_review"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__add_issue_comment"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__add_reply_to_pull_request_comment"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__assign_copilot_to_issue"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__assign_copilot_to_issue_with_intent"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__create_gist"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__create_pull_request"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__create_pull_request_with_copilot"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__discussion_comment_write"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__issue_write"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__label_write"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__projects_write"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__pull_request_review_write"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__request_copilot_review"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__sub_issue_write"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__update_gist"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__update_issue_comment"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__update_issue_status"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__update_pull_request"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__star_repository"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__unstar_repository"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__dismiss_notification"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__mark_all_notifications_read"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__manage_notification_subscription"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__manage_repository_notification_subscription"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__fork_repository"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__create_repository"
+action = "egress.send"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__delete_repository"
+action = "scm.admin"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__create_repository_ruleset"
+action = "scm.admin"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__custom_properties_write"
+action = "scm.admin"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__update_code_scanning_alert"
+action = "scm.admin"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__update_dependabot_alert"
+action = "scm.admin"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__update_secret_scanning_alert"
+action = "scm.admin"
+
+[[tool]]
+client = "any"
+pattern = "mcp__*github*__actions_run_trigger"
+action = "scm.admin"
+
+# Grok Build, formerly Cursor (doc 10 §4.4; live capture 2026-12-23, Grok
+# Build 3.35.11). Edits arrive as Write with the whole file. MCP tools are
+# decided as mcp__<server>__<tool> from beforeMCPExecution, so the server
+# maps above (client "any") apply; through Claude Code's settings they
+# arrive as MCP:<tool> and stay unknown.
+
+[[tool]]
+client = "cursor"
+name = "Shell"
+action = "shell.exec"
+
+[[tool]]
+client = "cursor"
+name = "Read"
+action = "fs.read"
+
+[[tool]]
+client = "cursor"
+name = "Grep"
+action = "fs.read"
+
+[[tool]]
+client = "cursor"
+name = "Write"
+action = "fs.write"
+
+[[tool]]
+client = "cursor"
+name = "Delete"
+action = "fs.delete"
+
+# A Grok Build subagent's own calls fire no hooks (OI-70 D1, maintainer's
+# choice "best"): starting one is held on a laptop and blocked unattended.
+[[tool]]
+client = "cursor"
+name = "Task"
+action = "agent.unchecked"
+
+[[tool]]
+client = "copilot"
+name = "bash"
+action = "shell.exec"

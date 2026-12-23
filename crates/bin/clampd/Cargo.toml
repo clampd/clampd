@@ -1,0 +1,29 @@
+[package]
+name = "clampd"
+description = "Clampd: decide, hold, contain and prove AI agent tool calls"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "clampd"
+path = "src/main.rs"
+
+[dependencies]
+clampd-contracts.workspace = true
+clampd-hook.workspace = true
+clampd-local.workspace = true
+clampd-policy.workspace = true
+clap = { version = "4", features = ["derive"] }
+serde = "1"
+serde_json = "1"
+
+[dev-dependencies]
+clampd-local.workspace = true
+tempfile = "3"
+
+[lints]
+workspace = true

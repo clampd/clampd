@@ -1,0 +1,238 @@
+{
+  "$defs": {
+    "BundleInfo": {
+      "description": "The bundle a command used.",
+      "properties": {
+        "digest": {
+          "description": "`sha256:<hex>` over every bundle source.",
+          "type": "string"
+        },
+        "mode": {
+          "description": "Profile mode.",
+          "type": "string"
+        },
+        "packs": {
+          "description": "Packs in load order.",
+          "items": {
+            "$ref": "#/$defs/PackRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "digest",
+        "mode",
+        "packs"
+      ],
+      "type": "object"
+    },
+    "Count": {
+      "description": "A count by name.",
+      "properties": {
+        "count": {
+          "description": "How many.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Detector, guardrail, tool or verdict.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "count"
+      ],
+      "type": "object"
+    },
+    "PackRef": {
+      "description": "A pack in a bundle.",
+      "properties": {
+        "id": {
+          "description": "`owner/name`.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "A directory, or `built-in`.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Semver.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "origin"
+      ],
+      "type": "object"
+    },
+    "SimulatedCall": {
+      "description": "A simulated call that was not allowed, or whose verdict changed.",
+      "properties": {
+        "against": {
+          "description": "Verdict under the `--against` bundle, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "description": "Unix milliseconds.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "findings": {
+          "description": "Detector ids that fired under the bundle, sorted.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reasons": {
+          "description": "Reason keys.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "session": {
+          "description": "Session id from the log.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "One-line argument summary: truncated, secrets masked, or a hash with\n`--redact`.",
+          "type": "string"
+        },
+        "tool": {
+          "description": "Tool name.",
+          "type": "string"
+        },
+        "verdict": {
+          "description": "Verdict under the bundle.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "session",
+        "tool",
+        "summary",
+        "verdict",
+        "reasons",
+        "findings"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`clampd policy simulate --json`.",
+  "properties": {
+    "after_denied": {
+      "description": "Calls after a call the bundle would have denied in the same session:\nthey ran only because nothing blocked the earlier call.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "against": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BundleInfo"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The `--against` bundle."
+    },
+    "bundle": {
+      "$ref": "#/$defs/BundleInfo",
+      "description": "The bundle."
+    },
+    "calls": {
+      "description": "Calls read.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "changed": {
+      "description": "Calls whose verdict differs under `--against`.",
+      "items": {
+        "$ref": "#/$defs/SimulatedCall"
+      },
+      "type": "array"
+    },
+    "detectors": {
+      "description": "Detectors that fired, most first.",
+      "items": {
+        "$ref": "#/$defs/Count"
+      },
+      "type": "array"
+    },
+    "guardrails": {
+      "description": "Guardrails that fired, most first.",
+      "items": {
+        "$ref": "#/$defs/Count"
+      },
+      "type": "array"
+    },
+    "not_allowed": {
+      "description": "The first held or denied calls (`--show`).",
+      "items": {
+        "$ref": "#/$defs/SimulatedCall"
+      },
+      "type": "array"
+    },
+    "sessions": {
+      "description": "Sessions read.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "skipped": {
+      "description": "Log lines skipped (unknown or unreadable), by reason.",
+      "items": {
+        "$ref": "#/$defs/Count"
+      },
+      "type": "array"
+    },
+    "unmapped_tools": {
+      "description": "Tools with no tool-map entry, decided as `unknown`.",
+      "items": {
+        "$ref": "#/$defs/Count"
+      },
+      "type": "array"
+    },
+    "v": {
+      "description": "Format version (1).",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "verdicts": {
+      "description": "Calls by verdict.",
+      "items": {
+        "$ref": "#/$defs/Count"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "v",
+    "bundle",
+    "calls",
+    "sessions",
+    "skipped",
+    "verdicts",
+    "detectors",
+    "guardrails",
+    "unmapped_tools",
+    "after_denied",
+    "not_allowed",
+    "changed"
+  ],
+  "title": "SimulationReport",
+  "type": "object"
+}

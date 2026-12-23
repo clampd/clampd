@@ -1,0 +1,29 @@
+{
+  "_meta": {
+    "source": "session transcript tool_result blocks, captured live",
+    "tool": "Claude Code 2.1.352",
+    "date": "2026-12-22"
+  },
+  "tool_results": [
+    {
+      "case": "pre-deny-json",
+      "is_error": true,
+      "content": "PreToolUse:Bash hook error: CLAMPD-JSON-REASON-41: denied by policy baseline/test. Do not retry."
+    },
+    {
+      "case": "pre-deny-exit2",
+      "is_error": true,
+      "content": "PreToolUse:Bash hook error: [<hook command path>]: CLAMPD-STDERR-REASON-42: denied via exit code 2.\n"
+    },
+    {
+      "case": "pre-crash-onfailure-block",
+      "is_error": true,
+      "content": "PreToolUse:Bash hook error: [<hook command path>]: failed; blocking because onFailure is \"block\"\nTraceback (most recent call last): ... RuntimeError: CLAMPD-CRASH-43 simulated hook crash"
+    },
+    {
+      "case": "pre-allow",
+      "is_error": false,
+      "content": "hello-allowed"
+    }
+  ]
+}
