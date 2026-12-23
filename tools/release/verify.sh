@@ -37,7 +37,7 @@ src_flag=()
 case "$ref" in refs/tags/*) src_flag=(--source-tag "${ref#refs/tags/}") ;; refs/heads/*) src_flag=(--source-branch "${ref#refs/heads/}") ;; esac
 while read -r _ f; do
   case "$f" in *.cdx.json) continue ;; esac
-  slsa-verifier verify-artifact --provenance-path "$prov" --source-uri "$repo" "${src_flag[@]}" "$f" >/dev/null
+  slsa-verifier verify-artifact --provenance-path "$prov" --source-uri "$repo" ${src_flag[@]+"${src_flag[@]}"} "$f" >/dev/null
   echo "  ok  $f"
 done < SHA256SUMS
 
