@@ -17,6 +17,10 @@ root=$(pwd)/target/e2e
 # Not under /tmp: Clampd treats temp folders as scratch space.
 rm -rf "$root" && mkdir -p "$root/home" "$root/project"
 export HOME=$root/home
+# As an interactive Claude Code session sets it: holds become Claude Code's
+# own approval prompt. Without it (for example in CI) holds come back as a
+# deny that carries an approval code; both count as a hold below.
+export CLAUDE_CODE_SESSION_ATTENDED=1
 cd "$root/project"
 git init -q . && echo "API_KEY=example" > .env
 
@@ -28,6 +32,7 @@ call() { # call <expect> <rule|-> <tool> <tool_input-json>
   case "$out" in
     "") got=allow ;;
     *'"permissionDecision":"ask"'*) got=hold ;;
+    *'"permissionDecision":"deny"'*'is holding this'*) got=hold ;;
     *'"permissionDecision":"deny"'*) got=deny ;;
     *) got=unknown ;;
   esac
