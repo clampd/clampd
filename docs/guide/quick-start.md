@@ -6,7 +6,8 @@ Clampd checks every tool call Claude Code makes before it runs: it blocks the da
 
 - **Homebrew** (macOS and Linux): `brew install clampd/tap/clampd`
 - **Release binary:** download your platform's file, its `.sigstore.json` and `SHA256SUMS` from the release page, check them with `tools/release/verify.sh` ([releases](../release.md)), put the binary on your `PATH` as `clampd`.
-- **From source** (Rust 1.100 or later): `cargo install --locked --git https://github.com/clampd/clampd clampd`
+- **From crates.io** (Rust 1.100 or later): `cargo install --locked clampd`. This builds from the published source; the release binaries above are the ones that are signed and reproducible.
+- **From source**: `cargo install --locked --git https://github.com/clampd/clampd clampd`
 
 There is no `curl | sh` installer. Clampd blocks that pattern for agents, and we do not ask you to do it either.
 

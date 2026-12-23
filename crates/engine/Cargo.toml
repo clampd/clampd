@@ -6,7 +6,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
 
 # Allowed dependencies are pure libraries only. CI fails if tokio, reqwest,
 # tonic, redis, hyper, rusqlite or similar IO crates appear in this crate's tree.

@@ -22,7 +22,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn main() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("packs");
     let root = root.canonicalize().expect("packs directory");
     println!("cargo:rerun-if-changed={}", root.display());
     let mut code = String::from(
