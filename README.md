@@ -16,6 +16,17 @@ clampd enforce --all          # turn blocking on
 
 Status: alpha. Claude Code and Grok Build (formerly Cursor) are supported; GitHub Copilot comes after the alpha.
 
+## See it work
+
+`tools/demo/e2e.sh` feeds real Claude Code hook events to a `clampd` binary in a throwaway home folder under `./target/e2e`, checks each answer (`ls` allowed; `curl … | sh`, reading `.env`, an upload after that read, `rm -rf ~/projects`, `sudo`, `DROP TABLE` held; a force-push to `main` denied), then verifies the evidence chain and shows that changing one record is detected. Nothing it decides on is run.
+
+```sh
+tools/demo/e2e.sh                 # the clampd on your PATH, e.g. from Homebrew
+tools/demo/e2e.sh ./target/debug/clampd
+```
+
+CI runs it on every change.
+
 ## Design
 
 Clampd is built design first. Code comments cite the design documents as "doc NN §x"; the documents themselves are kept in a separate repository. The user-facing ones are in `docs/guide/`.

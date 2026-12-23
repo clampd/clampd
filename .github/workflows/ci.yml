@@ -45,6 +45,8 @@ jobs:
         run: cargo test --workspace --doc --locked
       - name: Engine purity
         run: tools/ci/check-engine-deps.sh
+      - name: End-to-end demo
+        run: cargo build --locked -p clampd && tools/demo/e2e.sh target/debug/clampd
 
   deny:
     name: cargo-deny
