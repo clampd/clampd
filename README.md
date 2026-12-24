@@ -11,10 +11,11 @@ clampd enforce --all          # turn blocking on
 
 - [Quick start](docs/guide/quick-start.md): installing, holds and approvals, tuning, removing
 - [What Clampd checks, and what it does](docs/guide/rules.md), generated from the rules themselves
+- [In CI: agents in GitHub Actions](docs/guide/ci.md)
 - [What Clampd does not do](docs/guide/limits.md)
 - [Releases and verifying them](docs/release.md)
 
-Status: alpha. Claude Code and Grok Build (formerly Cursor) are supported; GitHub Copilot comes after the alpha.
+Status: alpha. Claude Code and Grok Build (formerly Cursor) are supported on your machine, and Claude Code in GitHub Actions through [`clampd/action`](https://github.com/clampd/action) (since 0.2). GitHub Copilot comes after the alpha.
 
 ## See it work
 
