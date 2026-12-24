@@ -48,6 +48,23 @@ jobs:
       - name: End-to-end demo
         run: cargo build --locked -p clampd && tools/demo/e2e.sh target/debug/clampd
 
+  ci-system:
+    # clampd ci init --system and finalize as root on a real runner, as
+    # clampd/action runs them (doc 11 §6, S6b, S6c).
+    name: CI mode, root-owned hook
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked -p clampd
+      - run: tools/ci/ci-system.sh target/debug/clampd
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-24.04

@@ -220,11 +220,17 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
           path: dist
+      # GitHub build attestations for every file, so `gh attestation verify`
+      # works too: clampd/action checks them (doc 11 §5.1).
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: keyless sign every file
         run: |
@@ -245,6 +251,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -265,6 +272,15 @@ jobs:
         env:
           REF: ${{ github.ref }}
         run: tools/release/verify.sh dist "$REF"
+      - name: verify as clampd/action does
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          for f in dist/clampd-*; do
+            case "$f" in *.json) continue ;; esac
+            gh attestation verify "$f" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/release.yml"
+          done
 
   publish:
     name: draft GitHub release
