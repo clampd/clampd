@@ -1,5 +1,5 @@
 id = "clampd/baseline"
-version = "0.2.2"
+version = "0.2.3"
 min_engine = "0.2.2"   # shell.git
 status = "stable"
 description = "Containment for coding agents and CI jobs: destructive shell, remote code, credentials, metadata, exfiltration, protected branches and self-modification"
