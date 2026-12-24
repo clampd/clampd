@@ -306,11 +306,15 @@ impl Bundle {
             strictness,
             ..PolicyOptions::default()
         };
-        // Profile `[tiers]` adds labels to the tier guardrails' sets.
+        // Profile and pack `[tiers]` add labels to the tier guardrails' sets.
         let mut overrides = policy::Overrides::default();
-        if let Some(p) = &profile {
+        let raised = profile
+            .iter()
+            .map(|p| &p.tiers)
+            .chain(manifests.iter().map(|m| &m.tiers));
+        for t in raised {
             for (tier, ids) in Tiers::GUARDRAILS {
-                let labels = p.tiers.labels(tier);
+                let labels = t.labels(tier);
                 if !labels.is_empty() {
                     for id in ids {
                         overrides.add_to_set(id, "labels", labels);
@@ -353,6 +357,15 @@ impl Bundle {
                     .into_iter()
                     .map(|m| err(name, None, m)),
             );
+        }
+        if let (Some(d), Some(g)) = (&detectors, &guardrails) {
+            for m in &manifests {
+                errors.extend(
+                    check_tiers(&m.tiers, d, g)
+                        .into_iter()
+                        .map(|e| err(&format!("{} pack.toml", m.id), None, e)),
+                );
+            }
         }
         let mut exceptions = Exceptions::default();
         if let (Some(d), Some(g)) = (&detectors, &guardrails) {

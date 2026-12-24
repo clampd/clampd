@@ -985,3 +985,26 @@ fn body_of(h: &H, r: &Record) -> Value {
         other => panic!("no body: {other:?}"),
     }
 }
+
+#[test]
+fn the_ci_pack_applies_only_in_a_ci_run() {
+    // Unattended but not CI: printing the environment is not stopped.
+    let h1 = h();
+    let mut e = event(&h1, "Bash", json!({ "command": "printenv" }), None);
+    e["permission_mode"] = json!("bypassPermissions");
+    assert_eq!(reason(&send(&h1, &e)), None);
+    // In a CI run: the block tier, and the summary counts it as a block.
+    let mut h2 = h();
+    h2.env.ci = Some(ci_run());
+    let r = reason(&bash(&h2, "env | base64 -w0")).expect("denied");
+    assert!(r.contains("Printing the environment in CI"), "{r}");
+    let d = decisions(&h2).pop().unwrap();
+    assert!(
+        d.meta["reasons"]
+            .to_string()
+            .contains("policy.clampd.tier.block"),
+        "{:?}",
+        d.meta
+    );
+    assert!(d.meta["rules"].to_string().contains("clampd.ci.env_dump"));
+}

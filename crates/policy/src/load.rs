@@ -42,6 +42,20 @@ impl Pack {
         )
     }
 
+    /// An embedded pack by name (`ci-pr-agent`), if there is one.
+    #[must_use]
+    pub fn builtin(name: &str) -> Option<Self> {
+        clampd_packs::files(name).map(|f| {
+            Self::from_files(
+                "built-in".into(),
+                f.iter()
+                    .map(|(p, t)| ((*p).to_owned(), (*t).to_owned()))
+                    .collect(),
+                name,
+            )
+        })
+    }
+
     fn from_files(origin: String, mut files: Vec<(String, String)>, fallback: &str) -> Self {
         files.sort();
         let id = files

@@ -319,7 +319,13 @@ fn engine_for(
         if !tried.insert(cand.len()) {
             continue;
         }
-        let policy: Policy = workspace::policy(cand);
+        let mut policy: Policy = workspace::policy(cand);
+        // A CI run adds the CI pack after the baseline (doc 11 §10).
+        if env.ci.is_some()
+            && let Some(p) = clampd_policy::load::Pack::builtin(CI_PACK)
+        {
+            policy.packs.insert(1.min(policy.packs.len()), p);
+        }
         let declared = policy.mode();
         let mode = match (declared.as_str(), unattended) {
             ("laptop_dev", true) => "ci".to_owned(),
@@ -521,6 +527,9 @@ enum Approval {
     /// approval is opened (doc 11 §8.3).
     Ci,
 }
+
+/// The pack a CI run adds (doc 11 §10).
+pub const CI_PACK: &str = "ci-pr-agent";
 
 /// Said to the agent after every stop in a CI run (doc 11 §8.3).
 const CI_FINAL: &str = "Nobody can approve calls in this run. Do not retry it another way; say in your reply what you needed and why.";

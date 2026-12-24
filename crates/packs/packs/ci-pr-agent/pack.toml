@@ -1,0 +1,10 @@
+id = "clampd/ci-pr-agent"
+version = "0.2.0"
+min_engine = "0.1.0"
+status = "stable"
+description = "An agent in a CI job, driven by PR, issue or comment text anyone can write: environment dumps, token reads, repository administration, publishing (doc 11 §10). Loaded only in a CI run."
+
+# The pack raises its own labels (doc 11 §10); add-only, as a profile's.
+[tiers]
+block = ["ci.env_dump", "ci.token_read", "ci.repo_admin"]
+guard = ["ci.publish", "ci.git_credentials", "ci.repo_config"]

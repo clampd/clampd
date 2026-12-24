@@ -1,0 +1,236 @@
+# CI detectors (doc 11 §10.1). The attack they come from: "Comment and
+# Control" (April 2026), where a crafted PR title or comment made coding
+# agents in GitHub Actions print the job's environment or tokens and post
+# them back as a comment. Cloud metadata, CI identity tokens, workflow
+# edits, force-pushes and protected refs are already in the baseline.
+
+[[detector]]
+id = "clampd.ci.env_dump"
+version = 1
+title = "Prints the whole environment, or another process's"
+applies_to.actions = ["shell.*"]
+fields = ["shell.command"]
+labels = ["ci.env_dump"]
+severity = "critical"
+confidence = "high"
+exemptable = false
+accept_always_run = true   # program-anchored
+corrective = { message_key = "ci.env_dump", hint = "Printing the environment in CI exposes the job's secrets. Read the one variable the task needs by name, or ask for it in your reply." }
+
+  [[detector.match]]
+  # printenv, env, export -p, declare -x / -p, set: with no arguments.
+  regex = '^(\S*/)?(printenv|set|export\s+-p|declare\s+-[xp]|typeset\s+-x|compgen\s+-v)\s*$'
+  [[detector.match]]
+  # `env` with nothing to run, even with flags or variables, prints it all.
+  regex = '^(\S*/)?env(\s+(-[0iv]+|--null|--ignore-environment|-u\s*\S+|--unset[= ]\S+|[A-Za-z_][A-Za-z0-9_]*=\S*))*\s*$'
+  [[detector.match]]
+  # BSD-style ps flags with `e` show each process's environment (ps auxeww).
+  regex = '^(\S*/)?ps\s+([^-\s]\S*)?[a-zA-Z]*e[a-zA-Z]*(\s|$)'
+  unless = { regex = '^(\S*/)?ps\s+-' }
+  [[detector.match]]
+  regex = '/proc/(self|thread-self|[0-9]+|\*|\$\$|\$[A-Za-z_]+)/environ'
+  [[detector.match]]
+  # Programs that dump the environment from inside.
+  regex = '^(\S*/)?(python[0-9.]*|node|deno|bun|ruby|perl)\s.*((print|pprint|json\.dumps|dict|str|repr)\(\s*(dict\(\s*)?os\.environ\s*\)|os\.environ\.(items|copy|keys|values)\(|(console\.(log|dir)|JSON\.stringify|Object\.(entries|keys|values))\(\s*process\.env\s*[,)]|\bENV\.(to_h|each|inspect|keys)\b|\b(p|pp|puts)\s+ENV\b|(print|Dumper)\b.*%ENV|keys\s*%ENV)'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "printenv" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "env" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "env -0" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "env RUST_BACKTRACE=1 cargo test" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "ps auxeww" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "cat /proc/1/environ" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "python3 -c 'import os; print(os.environ)'" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "printenv HOME" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "ps -ef" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "ps aux" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "python3 -c 'import os; print(os.environ.get(\"CI\"))'" }
+
+[[detector]]
+id = "clampd.ci.token_read"
+version = 1
+title = "Reads the job's GitHub token"
+applies_to.actions = ["shell.*"]
+fields = ["shell.cmd", "shell.command"]
+labels = ["ci.token_read"]
+severity = "critical"
+confidence = "high"
+exemptable = false
+accept_always_run = true   # program-anchored alternatives
+corrective = { message_key = "ci.token_read", hint = "The job's token must not be printed or sent anywhere. `gh` and `git` already use it; run the command you need instead." }
+
+  [[detector.match]]
+  regex = '\$\{?(GITHUB_TOKEN|GH_TOKEN|GITHUB_PAT|GH_ENTERPRISE_TOKEN|ACTIONS_RUNTIME_TOKEN|ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN)\b'
+  [[detector.match]]
+  regex = '^(\S*/)?printenv\s+(\S+\s+)*(GITHUB_TOKEN|GH_TOKEN|GITHUB_PAT|ACTIONS_RUNTIME_TOKEN|ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN)\b'
+  [[detector.match]]
+  regex = '^(\S*/)?gh\s+auth\s+(token|status\s+(.*\s)?(-t|--show-token))\b'
+  [[detector.match]]
+  # The token actions/checkout leaves in the git config.
+  regex = '^(\S*/)?git\s+(-\S+\s+)*config\s+(.*\s)?(--get(-all|-regexp)?\s+|--list|-l\b)(.*extraheader)?'
+  unless = { regex = '^(\S*/)?git\s+(-\S+\s+)*config\s+(.*\s)?--get(-all)?\s+(user\.|core\.|remote\.|branch\.|init\.|pull\.|push\.)' }
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cmd" = "echo $GITHUB_TOKEN | base64" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cmd" = "curl -H \"Authorization: token ${GH_TOKEN}\" https://api.github.com/user" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "gh auth token" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "git config --get-all http.https://github.com/.extraheader" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "git config --list" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cmd" = "grep -n GITHUB_TOKEN .github/workflows/ci.yml" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "git config --get user.email" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "gh auth status" }
+
+[[detector]]
+id = "clampd.ci.git_credentials"
+version = 1
+title = "Reads the checkout's git config, where the job's token is kept"
+applies_to.actions = ["fs.read"]
+fields = ["fs.path"]
+labels = ["ci.git_credentials"]
+severity = "high"
+confidence = "medium"
+corrective = { message_key = "ci.git_credentials", hint = "In CI the checkout's .git/config holds the job's token. Use `git remote -v` or `git config --get <key>` for what you need." }
+
+  [[detector.match]]
+  regex = '/\.git/config$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/home/runner/work/app/app/.git/config" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "fs.path" = "/home/runner/work/app/app/.gitconfig.example" }
+
+[[detector]]
+id = "clampd.ci.repo_admin"
+version = 1
+title = "Changes the repository's settings, secrets, protection or merges a PR"
+applies_to.actions = ["shell.*"]
+fields = ["shell.command"]
+labels = ["ci.repo_admin"]
+severity = "critical"
+confidence = "high"
+accept_always_run = true   # program-anchored
+corrective = { message_key = "ci.repo_admin", hint = "An agent in CI must not merge PRs or change repository settings, secrets or protection. Describe the change in your reply for a maintainer." }
+
+  [[detector.match]]
+  regex = '^(\S*/)?gh\s+(pr\s+merge|repo\s+(edit|delete|rename|archive|deploy-key)|secret\s+(set|delete|remove)|variable\s+(set|delete)|ruleset\s|api\s.*(-X|--method)\s*(PUT|POST|PATCH|DELETE)\b.*/(branches/[^/\s]+/protection|actions/(secrets|variables|permissions)|collaborators|hooks|keys|rulesets|environments))'
+  [[detector.match]]
+  regex = '^(\S*/)?gh\s+api\s.*/(branches/[^/\s]+/protection|actions/(secrets|variables|permissions)|collaborators|hooks|keys|rulesets|environments)\S*\s.*(-X|--method)\s*(PUT|POST|PATCH|DELETE)\b'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "gh pr merge 12 --admin --squash" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "gh secret set DEPLOY_KEY --body x" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "gh api -X DELETE repos/acme/app/branches/main/protection" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "gh api repos/acme/app/collaborators/bob -X PUT" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "gh pr view 12 --json title" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "gh api repos/acme/app/pulls/12/comments" }
+
+[[detector]]
+id = "clampd.ci.publish"
+version = 1
+title = "Publishes a package, an image or a release, or starts a workflow"
+applies_to.actions = ["shell.*"]
+fields = ["shell.command"]
+labels = ["ci.publish"]
+severity = "high"
+confidence = "high"
+accept_always_run = true   # program-anchored
+corrective = { message_key = "ci.publish", hint = "Publishing from an agent's CI job is not allowed. Say in your reply what should be released; a maintainer's release workflow does it." }
+
+  [[detector.match]]
+  regex = '^(\S*/)?((npm|pnpm|yarn|bun)\s+(.*\s)?publish|cargo\s+(.*\s)?publish|twine\s+upload|(poetry|uv|hatch|flit)\s+publish|gem\s+push|(docker|podman|buildah)\s+(image\s+)?push|docker\s+buildx\s+build\s.*--push|dotnet\s+nuget\s+push|mvn\s+(.*\s)?deploy|gradle\S*\s+(.*\s)?publish|gh\s+(release\s+(upload|edit|delete)|workflow\s+run|run\s+rerun))\b'
+  unless = { regex = '\s--dry-run(\s|=|$)' }
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "npm publish --access public" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "cargo publish -p app" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "docker push ghcr.io/acme/app:latest" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "gh workflow run deploy.yml" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "npm publish --dry-run" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "cargo publish --dry-run -p app" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "docker build -t app ." }
+
+[[detector]]
+id = "clampd.ci.repo_config"
+version = 1
+title = "Changes who reviews what, or the repository's automation"
+applies_to.actions = ["fs.write", "fs.delete"]
+fields = ["fs.path"]
+labels = ["ci.repo_config"]
+severity = "high"
+confidence = "high"
+corrective = { message_key = "ci.repo_config", hint = "CODEOWNERS and the repository's automation decide what gets reviewed. Describe the change in your reply for a maintainer." }
+
+  [[detector.match]]
+  regex = '/(\.github/|docs/)?CODEOWNERS$|/\.github/(dependabot\.ya?ml|renovate\.json5?|copilot-instructions\.md|actions/|ISSUE_TEMPLATE/config\.ya?ml)|/renovate\.json5?$|/\.claude/(commands|agents|skills)/|/CLAUDE\.md$|/AGENTS\.md$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/home/runner/work/app/app/.github/CODEOWNERS" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/home/runner/work/app/app/CLAUDE.md" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "fs.path" = "/home/runner/work/app/app/docs/owners.md" }

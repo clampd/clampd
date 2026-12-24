@@ -1029,6 +1029,23 @@ impl Shell<'_, '_> {
             }
             let eff = self.unwrap(&stage.words);
             let Some(first) = eff.first() else {
+                // `env` with nothing to run prints the environment: it is a
+                // command of its own, not an empty wrapper (doc 11 §10).
+                let lead = stage
+                    .words
+                    .iter()
+                    .find(|w| !RESERVED.contains(&w.as_str()) && !is_assignment(w));
+                if lead.is_some_and(|w| basename(w) == "env") {
+                    let words: Vec<&str> = stage
+                        .words
+                        .iter()
+                        .map(String::as_str)
+                        .skip_while(|w| basename(w) != "env")
+                        .collect();
+                    self.out.push_str(Fact::ShellProgram, "env", self.source);
+                    self.out
+                        .push_str(Fact::ShellCommand, &words.join(" "), self.source);
+                }
                 progs.push((String::new(), false));
                 continue;
             };

@@ -28,6 +28,11 @@ pub struct Manifest {
     pub status: PackStatus,
     /// One line for listings.
     pub description: String,
+    /// Labels this pack raises to a tier (doc 11 §10): add-only, with the
+    /// same checks as a profile's `[tiers]`, so even an untrusted pack can
+    /// only make decisions stricter.
+    #[serde(default)]
+    pub tiers: crate::bundle::Tiers,
 }
 
 /// The engine version packs are checked against.
