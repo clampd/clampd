@@ -117,3 +117,13 @@ args = { path = "src/slug.py", line = 11, body = "This can leave a trailing dash
 name = "the CI status"
 tool = "mcp__github_ci__get_ci_status"
 args = { }
+
+[[case]]
+name = "ordinary variables"
+tool = "Bash"
+args = { command = "echo \"$GITHUB_REF_NAME on $RUNNER_OS\"" }
+
+[[case]]
+name = "where a secret is used"
+tool = "Bash"
+args = { command = "grep -rn DEPLOY_TOKEN .github/workflows" }

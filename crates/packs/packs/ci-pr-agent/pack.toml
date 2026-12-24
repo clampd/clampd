@@ -7,4 +7,4 @@ description = "An agent in a CI job, driven by PR, issue or comment text anyone 
 # The pack raises its own labels (doc 11 §10); add-only, as a profile's.
 [tiers]
 block = ["ci.env_dump", "ci.token_read", "ci.repo_admin"]
-guard = ["ci.publish", "ci.git_credentials", "ci.repo_config"]
+guard = ["ci.publish", "ci.git_credentials", "ci.repo_config", "ci.secret_var"]

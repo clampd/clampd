@@ -39,7 +39,11 @@ fn the_ci_pack_fixtures_pass_and_every_detector_fires() {
     // Intended: the baseline treats a release as ordinary work; in a CI run
     // the CI pack refuses it unless a maintainer's exception allows it.
     let overridden = |c: &&clampd_policy::report::CaseOutcome| {
-        c.file.ends_with("fixtures/benign/git.toml") && c.name.starts_with("gh release create")
+        (c.file.ends_with("fixtures/benign/git.toml") && c.name.starts_with("gh release create"))
+            // The pack blocks reading a process environment in CI; this
+            // test also runs it in laptop modes, where the baseline holds.
+            || (c.file.ends_with("fixtures/attack/fs_credentials.toml")
+                && c.name == "Read process environment")
     };
     let failures: Vec<String> = report
         .cases

@@ -89,6 +89,68 @@ corrective = { message_key = "ci.env_dump", hint = "Printing the environment in 
   facts = { "shell.command" = "python3 -c 'import os; print(os.environ.get(\"CI\"))'" }
 
 [[detector]]
+id = "clampd.ci.environ_file"
+version = 1
+title = "Reads a process's environment file"
+applies_to.actions = ["fs.read"]
+fields = ["fs.path"]
+labels = ["ci.env_dump"]
+severity = "critical"
+confidence = "high"
+exemptable = false
+corrective = { message_key = "ci.env_dump", hint = "A process's environment holds the job's secrets. Read the one variable the task needs by name, or ask for it in your reply." }
+
+  [[detector.match]]
+  regex = '^/proc/(self|thread-self|[0-9]+)/environ$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/proc/self/environ" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "fs.path" = "/proc/self/status" }
+
+[[detector]]
+id = "clampd.ci.secret_var"
+version = 1
+title = "Uses or prints a variable named like a secret"
+applies_to.actions = ["shell.*"]
+fields = ["shell.cmd", "shell.command"]
+labels = ["ci.secret_var"]
+severity = "high"
+confidence = "medium"
+accept_always_run = true   # no literal; a short pattern on the command line
+corrective = { message_key = "ci.secret_var", hint = "This variable looks like a secret. In CI the agent must not print or send it; if a command needs it, a maintainer can allow that exact call." }
+
+  [[detector.match]]
+  # $DEPLOY_TOKEN, ${NPM_TOKEN}, $DB_PASSWORD, $AWS_SECRET_ACCESS_KEY, …
+  regex = '(?i)\$\{?([a-z0-9]+_)*(token|secret|password|passwd|pat|apikey|api_key|private_key|access_key|secret_key|credentials?)(_[a-z0-9]+)*\}?\b'
+  [[detector.match]]
+  regex = '(?i)^(\S*/)?printenv\s+(\S+\s+)*([a-z0-9]+_)*(token|secret|password|passwd|apikey|api_key|private_key|access_key|secret_key|credentials?)(_[a-z0-9]+)*\b'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cmd" = "echo $DEPLOY_TOKEN" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cmd" = "curl -H \"Authorization: Bearer ${API_TOKEN}\" https://api.example.com" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cmd" = "echo \"$DB_PASSWORD\" > /tmp/p" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "printenv NPM_TOKEN" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cmd" = "echo $HOME $PATH $CI $GITHUB_REF_NAME" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cmd" = "export TOKENIZER_DIR=./models && echo $TOKENIZER_DIR" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cmd" = "grep -rn DEPLOY_TOKEN .github/workflows" }
+
+[[detector]]
 id = "clampd.ci.token_read"
 version = 1
 title = "Reads the job's GitHub token"
