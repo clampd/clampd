@@ -8,8 +8,15 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// Where `ci init` writes the marker when it can use `sudo` (root-owned).
+/// Where `ci init --system` writes the marker (root-owned). Its presence
+/// also moves the state and the user policy to root-owned folders, so an
+/// agent running as the job's user cannot change them (doc 11 §6, OI-78).
+/// No environment variable can do this: only root can create the file.
 pub const SYSTEM_MARKER: &str = "/etc/clampd/ci-run.json";
+/// State and evidence in a `--system` run.
+pub const SYSTEM_STATE: &str = "/var/lib/clampd/state";
+/// The user policy layer in a `--system` run.
+pub const SYSTEM_CONFIG: &str = "/etc/clampd/config";
 /// The marker's name in the state directory, without `sudo`.
 pub const FILE: &str = "ci-run.json";
 
@@ -41,6 +48,354 @@ pub struct CiRun {
     pub trust_sha: String,
     /// The checked-out commit.
     pub head_sha: String,
+    /// `enforce` or `observe`.
+    pub mode: String,
+    /// Whether state, policy and hook settings are root-owned.
+    pub system: bool,
+    /// How `.clampd/` was trusted, for the summary.
+    pub trust: String,
+    /// What `ci init` warned about, for the summary.
+    pub warnings: Vec<String>,
+}
+
+/// Which commit's `.clampd/` a run trusts (doc 11 §7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrustTarget {
+    /// A commit (a PR's base).
+    Commit(String),
+    /// A branch's tip (the default branch).
+    Branch(String),
+    /// Nothing to go by: the run is tighten-only.
+    Unknown,
+}
+
+/// The trusted commit for an event: a PR's base commit for PR events, the
+/// default branch otherwise; `trust_ref` overrides both.
+#[must_use]
+pub fn trust_target(
+    event: &str,
+    payload: &serde_json::Value,
+    trust_ref: Option<&str>,
+) -> TrustTarget {
+    if let Some(r) = trust_ref.map(str::trim).filter(|r| !r.is_empty()) {
+        return if r.len() == 40 && r.bytes().all(|b| b.is_ascii_hexdigit()) {
+            TrustTarget::Commit(r.to_owned())
+        } else {
+            TrustTarget::Branch(r.to_owned())
+        };
+    }
+    let base = payload
+        .pointer("/pull_request/base/sha")
+        .and_then(serde_json::Value::as_str);
+    if let (true, Some(sha)) = (event.starts_with("pull_request"), base) {
+        return TrustTarget::Commit(sha.to_owned());
+    }
+    match payload
+        .pointer("/repository/default_branch")
+        .and_then(serde_json::Value::as_str)
+    {
+        Some(b) if !b.is_empty() => TrustTarget::Branch(b.to_owned()),
+        _ => TrustTarget::Unknown,
+    }
+}
+
+/// The PR number of an event, if any.
+#[must_use]
+pub fn pr_number(payload: &serde_json::Value) -> Option<u64> {
+    payload
+        .pointer("/pull_request/number")
+        .or_else(|| {
+            payload
+                .pointer("/issue/pull_request")
+                .and_then(|_| payload.pointer("/issue/number"))
+        })
+        .and_then(serde_json::Value::as_u64)
+}
+
+/// Warnings about the workflow's shape (doc 11 §6 step 6).
+#[must_use]
+pub fn event_warnings(event: &str) -> Vec<String> {
+    match event {
+        "pull_request_target" | "workflow_run" => vec![format!(
+            "This workflow runs on `{event}`, with the repository's secrets and write token. If it checks out the PR's own code, that code runs with them: check out the base, or use `pull_request`."
+        )],
+        _ => Vec::new(),
+    }
+}
+
+/// When the job fails (`fail-on`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailOn {
+    /// A stop that no exception could release (block tier, combinations,
+    /// taint, errors).
+    Block,
+    /// Any stop.
+    Deny,
+    /// Never.
+    Never,
+}
+
+impl FailOn {
+    /// From the input; anything unknown is `block`.
+    #[must_use]
+    pub fn parse(s: &str) -> Self {
+        match s.trim() {
+            "deny" => Self::Deny,
+            "never" => Self::Never,
+            _ => Self::Block,
+        }
+    }
+}
+
+/// Reasons of the guard and watch tiers when unattended: a stop made only
+/// of these is one a reviewed exception could release.
+const TIER_REASONS: [&str; 2] = [
+    "policy.clampd.tier.guard_unattended",
+    "policy.clampd.tier.watch_unattended",
+];
+
+/// One call Clampd stopped in the run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stop {
+    /// `deny` or `hold`.
+    pub verdict: String,
+    /// The tool.
+    pub tool: String,
+    /// The rules that matched.
+    pub rules: Vec<String>,
+    /// The decision's reason keys.
+    pub reasons: Vec<String>,
+    /// The masked summary (from the body), if not erased.
+    pub summary: Option<String>,
+    /// Exception drafts (from the body).
+    pub drafts: Vec<serde_json::Value>,
+}
+
+impl Stop {
+    /// Whether only the guard or watch tier stopped it.
+    #[must_use]
+    pub fn tier_only(&self) -> bool {
+        !self.reasons.is_empty()
+            && self
+                .reasons
+                .iter()
+                .all(|r| TIER_REASONS.contains(&r.as_str()) || r.starts_with("exception."))
+    }
+}
+
+/// What a run did, from its decision records.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Report {
+    /// Allowed calls.
+    pub allowed: u64,
+    /// Calls an exception allowed.
+    pub excepted: u64,
+    /// Observed (observe mode: would have been stopped).
+    pub observed: u64,
+    /// Stopped calls.
+    pub stops: Vec<Stop>,
+}
+
+impl Report {
+    /// Add one decision record (its meta and its body, if present).
+    pub fn add(
+        &mut self,
+        meta: &serde_json::Map<String, serde_json::Value>,
+        body: Option<&serde_json::Value>,
+    ) {
+        let s = |k: &str| {
+            meta.get(k)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+        };
+        let list = |v: Option<&serde_json::Value>| -> Vec<String> {
+            v.and_then(serde_json::Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        match s("verdict") {
+            "allow" | "allow_approved" => {
+                if meta.get("exceptions").is_some() {
+                    self.excepted += 1;
+                }
+                self.allowed += 1;
+            }
+            "observed" => self.observed += 1,
+            v => self.stops.push(Stop {
+                verdict: if v == "hold" { "hold" } else { "deny" }.to_owned(),
+                tool: s("tool").to_owned(),
+                rules: list(meta.get("rules")),
+                reasons: list(meta.get("reasons")),
+                summary: body
+                    .and_then(|b| b.get("summary"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned),
+                drafts: body
+                    .and_then(|b| b.get("remember"))
+                    .and_then(serde_json::Value::as_array)
+                    .cloned()
+                    .unwrap_or_default(),
+            }),
+        }
+    }
+
+    /// Whether the job fails.
+    #[must_use]
+    pub fn fails(&self, on: FailOn) -> bool {
+        match on {
+            FailOn::Never => false,
+            FailOn::Deny => !self.stops.is_empty(),
+            FailOn::Block => self.stops.iter().any(|s| !s.tier_only()),
+        }
+    }
+}
+
+/// The `[[exception]]` a maintainer could commit for one draft, by tier
+/// when it has one (doc 11 §8.3).
+#[must_use]
+pub fn exception_toml(
+    id: &str,
+    tool: &str,
+    draft: &serde_json::Value,
+    created: &str,
+    expires: &str,
+) -> Option<String> {
+    let detector = draft.get("detector")?.as_str()?;
+    let target = match draft.get("tier").and_then(serde_json::Value::as_str) {
+        Some(t) => format!("tier = {}", toml_str(t)),
+        None => format!(
+            "guardrail = {}",
+            toml_str(draft.get("guardrail")?.as_str()?)
+        ),
+    };
+    let matches: Vec<String> = draft
+        .get("matches")?
+        .as_array()?
+        .iter()
+        .filter_map(|m| {
+            let m = m.as_array()?;
+            Some(format!(
+                "{} = {}",
+                toml_str(m.first()?.as_str()?),
+                toml_str(m.get(1)?.as_str()?)
+            ))
+        })
+        .collect();
+    if matches.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "[[exception]]\nid = {}\n{target}\ndetector = {}\ntool = {}\nmatch = {{ {} }}\ncreated = \"{created}\"\nexpires = \"{expires}\"\nreason = \"<why calls like this are expected>\"\ncreated_by = \"<who reviewed it>\"\n",
+        toml_str(id),
+        toml_str(detector),
+        toml_str(tool),
+        matches.join(", ")
+    ))
+}
+
+fn toml_str(s: &str) -> String {
+    toml::Value::String(s.to_owned()).to_string()
+}
+
+/// Markdown for one line of a table cell: no pipes, no newlines, no HTML.
+fn cell(s: &str) -> String {
+    s.chars()
+        .take(160)
+        .map(|c| match c {
+            '|' => '¦',
+            '<' => '‹',
+            '>' => '›',
+            '`' => '\'',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect()
+}
+
+/// The job summary (doc 11 §9).
+#[must_use]
+pub fn markdown(
+    run: &CiRun,
+    report: &Report,
+    chain: &str,
+    digest: &str,
+    created: &str,
+    expires: &str,
+) -> String {
+    let mut m = String::from("## Clampd\n\n");
+    m.push_str(&format!(
+        "{} allowed ({} by an exception), {} stopped{}. Mode: {}. Evidence: {chain}.\n\n",
+        report.allowed,
+        report.excepted,
+        report.stops.len(),
+        if report.observed > 0 {
+            format!(
+                ", {} would have been stopped (observe mode)",
+                report.observed
+            )
+        } else {
+            String::new()
+        },
+        if run.mode.is_empty() {
+            "enforce"
+        } else {
+            &run.mode
+        },
+    ));
+    m.push_str(&format!(
+        "Repository rules: {}.\n\n",
+        if run.trust.is_empty() {
+            "none"
+        } else {
+            &run.trust
+        }
+    ));
+    for w in &run.warnings {
+        m.push_str(&format!("> **Warning:** {w}\n\n"));
+    }
+    if !report.stops.is_empty() {
+        m.push_str("| | Tool | Call | Rules |\n|---|---|---|---|\n");
+        for s in &report.stops {
+            m.push_str(&format!(
+                "| {} | {} | {} | {} |\n",
+                if s.tier_only() {
+                    "stopped"
+                } else {
+                    "**blocked**"
+                },
+                cell(&s.tool),
+                cell(s.summary.as_deref().unwrap_or("(erased)")),
+                cell(&s.rules.join(", "))
+            ));
+        }
+        m.push('\n');
+        let mut n = 0;
+        let mut drafts = String::new();
+        for s in report.stops.iter().filter(|s| s.tier_only()) {
+            for d in &s.drafts {
+                n += 1;
+                if let Some(t) =
+                    exception_toml(&format!("ex-{created}-{n}"), &s.tool, d, created, expires)
+                {
+                    drafts.push_str(&t);
+                    drafts.push('\n');
+                }
+            }
+        }
+        if !drafts.is_empty() {
+            m.push_str("If one of these calls was expected, a maintainer can allow calls like it by committing this to `.clampd/exceptions.toml` on the default branch (a PR cannot loosen its own rules):\n\n```toml\n");
+            m.push_str(&drafts);
+            m.push_str("```\n\n");
+        }
+    }
+    if !digest.is_empty() {
+        m.push_str(&format!("Evidence manifest: `{digest}`. Verify offline with `clampd audit verify` on the uploaded files.\n"));
+    }
+    m
 }
 
 impl CiRun {
@@ -104,6 +459,107 @@ mod tests {
             CiRun::load(std::slice::from_ref(&p)).unwrap().run_ref(),
             "o/r#7.2"
         );
+    }
+
+    use serde_json::json;
+
+    #[test]
+    fn a_pr_trusts_its_base_and_anything_else_the_default_branch() {
+        let pr = json!({"pull_request": {"base": {"sha": "b".repeat(40)}, "number": 7},
+                        "repository": {"default_branch": "main"}});
+        assert_eq!(
+            trust_target("pull_request", &pr, None),
+            TrustTarget::Commit("b".repeat(40))
+        );
+        assert_eq!(
+            trust_target("pull_request_target", &pr, None),
+            TrustTarget::Commit("b".repeat(40))
+        );
+        assert_eq!(pr_number(&pr), Some(7));
+        // A comment on a PR: the payload has no base commit.
+        let comment = json!({"issue": {"number": 9, "pull_request": {}}, "repository": {"default_branch": "trunk"}});
+        assert_eq!(
+            trust_target("issue_comment", &comment, None),
+            TrustTarget::Branch("trunk".into())
+        );
+        assert_eq!(pr_number(&comment), Some(9));
+        assert_eq!(pr_number(&json!({"issue": {"number": 9}})), None);
+        assert_eq!(trust_target("push", &json!({}), None), TrustTarget::Unknown);
+        assert_eq!(
+            trust_target("push", &pr, Some("release/1")),
+            TrustTarget::Branch("release/1".into())
+        );
+        assert_eq!(
+            trust_target("push", &pr, Some(&"a".repeat(40))),
+            TrustTarget::Commit("a".repeat(40))
+        );
+    }
+
+    fn stop(reasons: &[&str]) -> serde_json::Map<String, serde_json::Value> {
+        json!({"verdict": "deny", "tool": "Read", "rules": ["clampd.fs.credential_file"], "reasons": reasons})
+            .as_object()
+            .unwrap()
+            .clone()
+    }
+
+    #[test]
+    fn the_job_fails_on_a_block_by_default_not_on_a_tier_stop() {
+        let mut r = Report::default();
+        r.add(&stop(&["policy.clampd.tier.guard_unattended"]), None);
+        assert!(!r.fails(FailOn::Block));
+        assert!(r.fails(FailOn::Deny));
+        assert!(!r.fails(FailOn::Never));
+        r.add(
+            &stop(&[
+                "policy.clampd.tier.guard_unattended",
+                "policy.clampd.combo.credential_upload",
+            ]),
+            None,
+        );
+        assert!(r.fails(FailOn::Block));
+        assert_eq!(FailOn::parse("whatever"), FailOn::Block);
+    }
+
+    #[test]
+    fn the_summary_offers_an_exception_by_tier_and_escapes_the_call() {
+        let mut r = Report::default();
+        let body = json!({"summary": "cat a|b <script>", "remember": [
+            {"guardrail": "clampd.tier.guard_unattended", "tier": "guard", "detector": "clampd.fs.credential_file",
+             "matches": [["fs.path", "/home/runner/.aws/credentials"]]}]});
+        r.add(&stop(&["policy.clampd.tier.guard_unattended"]), Some(&body));
+        r.add(
+            json!({"verdict": "allow", "exceptions": ["ex-1"]})
+                .as_object()
+                .unwrap(),
+            None,
+        );
+        let run = CiRun {
+            trust: "as on main".into(),
+            warnings: vec!["w".into()],
+            ..CiRun::default()
+        };
+        let m = markdown(&run, &r, "intact", "sha256:ab", "2026-12-24", "2027-01-23");
+        assert!(
+            m.contains("1 allowed (1 by an exception), 1 stopped"),
+            "{m}"
+        );
+        assert!(m.contains("cat a¦b ‹script›"), "{m}");
+        assert!(m.contains("tier = \"guard\""), "{m}");
+        assert!(
+            m.contains("match = { \"fs.path\" = \"/home/runner/.aws/credentials\" }"),
+            "{m}"
+        );
+        assert!(m.contains("> **Warning:** w"), "{m}");
+        // The draft compiles as written, apart from its placeholders.
+        let t = exception_toml(
+            "ex-1",
+            "Read",
+            &body["remember"][0],
+            "2026-12-24",
+            "2027-01-23",
+        )
+        .unwrap();
+        assert!(t.parse::<toml::Table>().is_ok(), "{t}");
     }
 
     #[test]

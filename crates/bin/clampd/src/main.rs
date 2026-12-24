@@ -8,6 +8,7 @@
 
 mod approve;
 mod audit;
+mod ci;
 mod hook;
 mod install;
 mod policy;
@@ -60,6 +61,10 @@ enum Command {
         /// The code from the agent's message.
         code: String,
     },
+    /// Set up and finish a CI job around an agent (doc 11; the GitHub
+    /// Action runs these).
+    #[command(subcommand)]
+    Ci(ci::Command),
     /// Decide one coding-agent tool call (run by the agent's hook, doc 10).
     Hook {
         /// The client: claude-code.
@@ -251,6 +256,7 @@ fn run() -> ExitCode {
         },
         Command::Deny { code } => approve::run_real(approve::Cmd::Deny(code), &mut out),
         Command::Audit(cmd) => audit::run(cmd, &mut out),
+        Command::Ci(cmd) => ci::run(cmd, &mut out),
         Command::Hook { client } => hook::run(&client, &mut out),
         Command::Policy(cmd) => policy::run(cmd, &mut out),
     };

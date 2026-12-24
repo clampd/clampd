@@ -967,26 +967,28 @@ fn decide_call(
     }
     if let Some(run) = &env.ci {
         meta.insert("ci".into(), json!(run.run_ref()));
-        // What a maintainer could commit to allow it (doc 11 §8.3): a hold,
-        // or a deny only the guard or watch tier causes; not for a call
-        // whose facts contain a secret.
-        if matches!(approval, Approval::Ci | Approval::NotHeld) && can_remember && !mask {
-            meta.insert(
-                "remember".into(),
-                json!(
-                    req.remember
-                        .iter()
-                        .map(|d| json!({
-                            "guardrail": d.guardrail,
-                            "tier": d.tier,
-                            "detector": d.detector,
-                            "matches": d.matches,
-                        }))
-                        .collect::<Vec<_>>()
-                ),
-            );
-        }
     }
+    // What a maintainer could commit to allow it (doc 11 §8.3): a CI hold,
+    // or a CI deny only the guard or watch tier causes; not for a call whose
+    // facts contain a secret. Fact values are call arguments, so they go in
+    // the erasable body, never in meta.
+    let drafts = (env.ci.is_some()
+        && matches!(approval, Approval::Ci | Approval::NotHeld)
+        && can_remember
+        && !mask)
+        .then(|| {
+            json!(
+                req.remember
+                    .iter()
+                    .map(|d| json!({
+                        "guardrail": d.guardrail,
+                        "tier": d.tier,
+                        "detector": d.detector,
+                        "matches": d.matches,
+                    }))
+                    .collect::<Vec<_>>()
+            )
+        });
     meta.insert(
         "bdl".into(),
         serde_json::to_value(decision.bundle).unwrap_or(Value::Null),
@@ -1036,8 +1038,11 @@ fn decide_call(
         .cwd
         .as_deref()
         .map(|c| workspace::root_of(Path::new(c)).display().to_string());
-    let body =
-        json!({ "summary": summary_text, "reason": reason, "workspace": workspace }).to_string();
+    let mut body = json!({ "summary": summary_text, "reason": reason, "workspace": workspace });
+    if let Some(d) = drafts {
+        body["remember"] = d;
+    }
+    let body = body.to_string();
     let rendered_final = finish(local, fails, &answer);
     local.append(Kind::Decision, env.now, meta, body.as_bytes());
     rendered_final

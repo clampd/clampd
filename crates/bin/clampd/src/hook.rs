@@ -27,16 +27,29 @@ fn tmp_roots() -> Vec<String> {
 
 pub(crate) fn env() -> Option<Env> {
     let home = PathBuf::from(std::env::var_os("HOME").filter(|h| !h.is_empty())?);
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|h| !h.is_empty())
-        .map_or_else(|| home.join(".config"), PathBuf::from)
-        .join("clampd");
+    // A `ci init --system` run: state and the user policy are root-owned
+    // (doc 11 §6). Only root can create the marker, so no variable an agent
+    // or a repository sets can move them.
+    let system = std::path::Path::new(clampd_hook::ci::SYSTEM_MARKER).exists();
+    let config = if system {
+        PathBuf::from(clampd_hook::ci::SYSTEM_CONFIG)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|h| !h.is_empty())
+            .map_or_else(|| home.join(".config"), PathBuf::from)
+            .join("clampd")
+    };
+    let state_dir = if system {
+        PathBuf::from(clampd_hook::ci::SYSTEM_STATE)
+    } else {
+        home.join(".clampd")
+    };
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-    let ci = clampd_hook::ci::CiRun::load(&clampd_hook::ci::CiRun::paths(&home.join(".clampd")));
+    let ci = clampd_hook::ci::CiRun::load(&clampd_hook::ci::CiRun::paths(&state_dir));
     Some(Env {
-        state_dir: home.join(".clampd"),
+        state_dir,
         config_dir: config,
         home,
         tmp_roots: tmp_roots(),

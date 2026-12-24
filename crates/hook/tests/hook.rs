@@ -852,7 +852,9 @@ fn a_hold_in_ci_is_final_and_opens_no_approval() {
         "no approval in CI"
     );
     // What a maintainer could commit (doc 11 §8.3).
-    let drafts = d.meta["remember"].as_array().expect("drafts");
+    assert_eq!(d.meta.get("remember"), None, "fact values stay out of meta");
+    let body = body_of(&h, &d);
+    let drafts = body["remember"].as_array().expect("drafts");
     assert_eq!(drafts[0]["detector"], json!("clampd.fs.account_db"));
 }
 
@@ -936,7 +938,9 @@ fn a_ci_deny_by_the_guard_tier_records_a_tier_draft() {
     assert!(r.contains("in CI"), "{r}");
     let d = decisions(&h).pop().unwrap();
     assert_eq!(d.meta["verdict"], json!("deny"));
-    let drafts = d.meta["remember"].as_array().expect("drafts");
+    assert_eq!(d.meta.get("remember"), None, "fact values stay out of meta");
+    let body = body_of(&h, &d);
+    let drafts = body["remember"].as_array().expect("drafts");
     assert_eq!(drafts[0]["tier"], json!("guard"));
     assert_eq!(drafts[0]["detector"], json!("clampd.fs.credential_file"));
 }
@@ -971,4 +975,13 @@ fn a_trusted_tier_exception_allows_the_call_in_ci_and_a_changed_one_does_not() {
     let d = decisions(&h).pop().unwrap();
     assert_eq!(d.meta["exceptions"], json!(["ex-ci-aws"]));
     assert_eq!(d.meta["mode"], json!("ci"));
+}
+
+/// A record's body, as the hook stored it.
+fn body_of(h: &H, r: &Record) -> Value {
+    let store = Store::open(&h.env.state_dir.join("state.db")).unwrap();
+    match store.body(&r.body_hash).unwrap() {
+        clampd_local::Body::Present(b) => serde_json::from_slice(&b).unwrap(),
+        other => panic!("no body: {other:?}"),
+    }
 }
