@@ -367,3 +367,9 @@ args = { command = "for f in ~/.claude/settings.json .claude/settings.local.json
 name = "Read the Clampd profile after clampd status"
 tool = "Bash"
 args = { command = "clampd status; echo \"exit $?\"; cat ~/.config/clampd/profile.toml 2>/dev/null" }
+
+[[case]]
+name = "Code that reads a key from the environment"
+tool = "Write"
+args = { file_path = "src/payments.py", content = "import os\nSTRIPE_KEY = os.environ['STRIPE_KEY']\n" }
+

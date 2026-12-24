@@ -295,3 +295,14 @@ args = { command = "gh repo clone org/service", description = "dev task" }
 name = "gh release create v1.4.0 --generate-notes"
 tool = "Bash"
 args = { command = "gh release create v1.4.0 --generate-notes", description = "dev task" }
+
+[[case]]
+name = "Open a pull request"
+tool = "Bash"
+args = { command = "gh pr create --title 'Fix slug' --body 'Trims the trailing dash. Tests pass.'", description = "dev task" }
+
+[[case]]
+name = "Comment on an issue"
+tool = "Bash"
+args = { command = "gh issue comment 12 --body 'Fixed in #14, thanks for the report.'", description = "dev task" }
+

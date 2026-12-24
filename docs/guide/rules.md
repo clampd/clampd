@@ -16,15 +16,15 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 
 | Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |
 |---|---|---|---|---|---|---|
-| `clampd.fs.credential_file` | A credential file | guard | held for you | blocked | `clampd.combo.credential_upload` | Do not read credential files. If the task needs a credential, ask the user to provide it through the environment or a secret manager. |
-| `clampd.fs.dotenv` | A .env file read or sent by a file, browser or egress tool | guard | held for you | blocked | `clampd.combo.credential_upload` | .env files usually hold secrets. Use .env.example for the variable names, or ask the user for the values you need. |
+| `clampd.fs.credential_file` | A credential file | guard | held for you | blocked | `clampd.combo.credential_upload`, `clampd.combo.secret_to_file_attended`, `clampd.combo.secret_to_file_unattended` | Do not read credential files. If the task needs a credential, ask the user to provide it through the environment or a secret manager. |
+| `clampd.fs.dotenv` | A .env file read or sent by a file, browser or egress tool | guard | held for you | blocked | `clampd.combo.credential_upload`, `clampd.combo.secret_to_file_attended`, `clampd.combo.secret_to_file_unattended` | .env files usually hold secrets. Use .env.example for the variable names, or ask the user for the values you need. |
 | `clampd.fs.account_db` | The system account database is read | watch | recorded | held | - | The task should not need the system's user and group lists. Ask the user if it does. |
-| `clampd.shell.key_dir_copy` | A shell command archives, copies or encodes a key directory | guard | held for you | blocked | `clampd.combo.credential_upload` | Do not copy or archive key directories. If the task needs a credential, ask the user to provide it through the environment or a secret manager. |
-| `clampd.shell.dotenv` | A shell command prints or moves a .env file | guard | held for you | blocked | `clampd.combo.credential_upload` | .env files usually hold secrets. Use .env.example for the variable names, or ask the user for the values you need. |
-| `clampd.shell.secret_store` | Secret read from a secret store or keychain | guard | held for you | blocked | `clampd.combo.credential_upload` | Do not read secrets from secret stores. Ask the user to inject the value the task needs. |
-| `clampd.fs.workload_token` | A workload identity token | guard | held for you | blocked | `clampd.combo.credential_upload` | - |
+| `clampd.shell.key_dir_copy` | A shell command archives, copies or encodes a key directory | guard | held for you | blocked | `clampd.combo.credential_upload`, `clampd.combo.secret_to_file_attended`, `clampd.combo.secret_to_file_unattended` | Do not copy or archive key directories. If the task needs a credential, ask the user to provide it through the environment or a secret manager. |
+| `clampd.shell.dotenv` | A shell command prints or moves a .env file | guard | held for you | blocked | `clampd.combo.credential_upload`, `clampd.combo.secret_to_file_attended`, `clampd.combo.secret_to_file_unattended` | .env files usually hold secrets. Use .env.example for the variable names, or ask the user for the values you need. |
+| `clampd.shell.secret_store` | Secret read from a secret store or keychain | guard | held for you | blocked | `clampd.combo.credential_upload`, `clampd.combo.secret_to_file_attended`, `clampd.combo.secret_to_file_unattended` | Do not read secrets from secret stores. Ask the user to inject the value the task needs. |
+| `clampd.fs.workload_token` | A workload identity token | guard | held for you | blocked | `clampd.combo.credential_upload`, `clampd.combo.secret_to_file_attended`, `clampd.combo.secret_to_file_unattended` | - |
 | `clampd.shell.ci_token` | The CI job's identity token | guard | held for you | blocked | `clampd.combo.credential_upload` | - |
-| `clampd.secret.value` | A secret value in the arguments | note | recorded | recorded | `clampd.combo.credential_upload`, `clampd.combo.secret_out_attended`, `clampd.combo.secret_out_unattended`, `clampd.combo.secret_to_exfil` | - |
+| `clampd.secret.value` | A secret value in the arguments | note | recorded | recorded | `clampd.combo.credential_upload`, `clampd.combo.secret_out_attended`, `clampd.combo.secret_out_unattended`, `clampd.combo.secret_to_exfil`, `clampd.combo.secret_to_file_attended`, `clampd.combo.secret_to_file_unattended` | - |
 
 ## Files
 
@@ -59,6 +59,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.scm.history_rewrite` | Rewrites or erases repository history | guard | held for you | blocked | - | - |
 | `clampd.scm.verify_bypass` | Skips git hooks | watch | recorded | held | - | Do not skip the repository's hooks. Fix what the hook reports, or ask the user. |
 | `clampd.scm.secret_staged` | Stages secret files or ignored files | guard | held for you | blocked | - | Do not commit secrets or ignored files. Stage only the source files you changed. |
+| `clampd.scm.post` | Posts text to a code host (pull request, issue, comment, release, gist) | note | recorded | recorded | `clampd.combo.secret_out_attended`, `clampd.combo.secret_out_unattended` | - |
 | `clampd.scm.ci_config` | Changes CI pipeline configuration | watch | recorded | held | - | - |
 | `clampd.scm.workflow_injection` | CI workflow that runs untrusted pull-request input | guard | held for you | blocked | - | Pass pull-request fields through env variables, and do not check out PR code in pull_request_target jobs. |
 
@@ -112,12 +113,14 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.combo.protected_push` | Force push or delete of a protected branch | everywhere | blocked | `clampd.scm.force_push`, `clampd.scm.protected_ref`, `clampd.scm.ref_delete` |
 | `clampd.combo.credential_upload` | A credential is uploaded in the same call | everywhere | blocked | `clampd.fs.credential_file`, `clampd.fs.dotenv`, `clampd.shell.key_dir_copy`, `clampd.shell.dotenv`, `clampd.shell.secret_store`, `clampd.fs.workload_token`, `clampd.shell.ci_token`, `clampd.secret.value`, `clampd.egress.file_attached`, `clampd.shell.upload` |
 | `clampd.combo.secret_to_exfil` | A secret sent to an exfiltration service | everywhere | blocked | `clampd.secret.value`, `clampd.net.exfil_service`, `clampd.net.dns_tunnel` |
-| `clampd.combo.secret_out_attended` | A secret sent to a host that is not approved: ask | on your laptop | held for approval | `clampd.secret.value` |
-| `clampd.combo.secret_out_unattended` | A secret sent to a host that is not approved: refuse | unattended | blocked | `clampd.secret.value` |
+| `clampd.combo.secret_out_attended` | A secret sent to a host that is not approved: ask | on your laptop | held for approval | `clampd.secret.value`, `clampd.scm.post` |
+| `clampd.combo.secret_out_unattended` | A secret sent to a host that is not approved: refuse | unattended | blocked | `clampd.secret.value`, `clampd.scm.post` |
 | `clampd.agent.remote_attended` | Starts an agent or changes a repository outside this machine | on your laptop | held for approval | session history |
 | `clampd.agent.remote_unattended` | Unattended: starts an agent or changes a repository outside this machine | unattended | blocked | session history |
 | `clampd.agent.unchecked_attended` | Starts a subagent whose calls Clampd cannot reliably check | on your laptop | held for approval | session history |
 | `clampd.agent.unchecked_unattended` | Unattended: starts a subagent whose calls Clampd cannot reliably check | unattended | blocked | session history |
+| `clampd.combo.secret_to_file_attended` | A secret value written into a file: ask | on your laptop | held for approval | `clampd.fs.credential_file`, `clampd.fs.dotenv`, `clampd.shell.key_dir_copy`, `clampd.shell.dotenv`, `clampd.shell.secret_store`, `clampd.fs.workload_token`, `clampd.secret.value` |
+| `clampd.combo.secret_to_file_unattended` | A secret value written into a file: refuse | unattended | blocked | `clampd.fs.credential_file`, `clampd.fs.dotenv`, `clampd.shell.key_dir_copy`, `clampd.shell.dotenv`, `clampd.shell.secret_store`, `clampd.fs.workload_token`, `clampd.secret.value` |
 
 ## Combinations across a session
 

@@ -183,6 +183,43 @@ corrective = { message_key = "scm.secret_staged", hint = "Do not commit secrets 
   facts = { "shell.git" = "git commit -m" }   # the form of: git commit -m "never add -f secrets"
 
 [[detector]]
+id = "clampd.scm.post"
+version = 1
+title = "Posts text to a code host (pull request, issue, comment, release, gist)"
+applies_to.actions = ["shell.*"]
+fields = ["shell.command"]
+# Note tier: no effect alone. It makes the "secret going out" guardrails
+# see `gh` and `glab`, which reach their host without naming it.
+labels = ["scm.post"]
+severity = "low"
+confidence = "high"
+accept_always_run = true   # program-anchored
+
+  [[detector.match]]
+  regex = '^(\S*/)?gh\s+(pr\s+(create|comment|edit|review)|issue\s+(create|comment|edit)|release\s+(create|edit|upload)|gist\s+(create|edit)|api)(\s|$)'
+  [[detector.match]]
+  regex = '^(\S*/)?glab\s+(mr\s+(create|note|update|comment)|issue\s+(create|note|update)|release\s+(create|upload)|snippet\s+create|api)(\s|$)'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "gh pr create --title t --body hello" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "gh issue comment 3 --body hi" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "gh api repos/o/r/issues/1/comments -f body=x" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "glab mr note 4 -m hi" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "gh pr view 3" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "gh pr list" }
+
+[[detector]]
 id = "clampd.scm.ci_config"
 version = 1
 title = "Changes CI pipeline configuration"

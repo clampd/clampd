@@ -135,7 +135,7 @@ cedar = '''
 @corrective("The request carries a secret to a host that is not on the approved list. Ask the user, or have them add the host.")
 forbid (principal, action, resource)
 when { context.labels.contains("secret.value") && ["laptop_dev", "managed"].contains(context.mode)
-  && (action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action in Clampd::Action::"browser" || action == Clampd::Action::"email.send" || action == Clampd::Action::"scm.push" || action == Clampd::Action::"scm.comment" || (action in Clampd::Action::"shell" && resource is Clampd::Host))
+  && (action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action in Clampd::Action::"browser" || action == Clampd::Action::"email.send" || action == Clampd::Action::"scm.push" || action == Clampd::Action::"scm.comment" || context.labels.contains("scm.post") || (action in Clampd::Action::"shell" && resource is Clampd::Host))
   && !(resource is Clampd::Host && resource has approved && resource.approved) };
 '''
   [[guardrail.test]]
@@ -147,6 +147,10 @@ when { context.labels.contains("secret.value") && ["laptop_dev", "managed"].cont
   action = "fs.write"
   context = { labels = ["secret.value"], mode = "laptop_dev" }
   expect = "no_match"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["secret.value", "scm.post"], mode = "laptop_dev" }
+  expect = "hold"
 
 [[guardrail]]
 id = "clampd.combo.secret_out_unattended"
@@ -156,7 +160,7 @@ cedar = '''
 @corrective("The request carries a secret to a host that is not on the approved list.")
 forbid (principal, action, resource)
 when { context.labels.contains("secret.value") && ["ci", "server"].contains(context.mode)
-  && (action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action in Clampd::Action::"browser" || action == Clampd::Action::"email.send" || action == Clampd::Action::"scm.push" || action == Clampd::Action::"scm.comment" || (action in Clampd::Action::"shell" && resource is Clampd::Host))
+  && (action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action in Clampd::Action::"browser" || action == Clampd::Action::"email.send" || action == Clampd::Action::"scm.push" || action == Clampd::Action::"scm.comment" || context.labels.contains("scm.post") || (action in Clampd::Action::"shell" && resource is Clampd::Host))
   && !(resource is Clampd::Host && resource has approved && resource.approved) };
 '''
   [[guardrail.test]]
@@ -170,6 +174,10 @@ when { context.labels.contains("secret.value") && ["ci", "server"].contains(cont
   hosts = [{ name = "api.github.com", approved = true, internal = false }]
   context = { labels = ["secret.value"], mode = "ci" }
   expect = "no_match"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["secret.value", "scm.post"], mode = "ci" }
+  expect = "deny"
   [[guardrail.test]]
   action = "scm.comment"
   context = { labels = ["secret.value"], mode = "ci" }
@@ -258,4 +266,50 @@ when { ["ci", "server"].contains(context.mode) && action == Clampd::Action::"age
   [[guardrail.test]]
   action = "agent.unchecked"
   context = { mode = "laptop_dev" }
+  expect = "no_match"
+
+# A secret value written into a file: the next commit or push carries it,
+# and nothing that runs then reads file contents. Not `.env` or credential
+# files, which have their own rules and are where a secret belongs.
+[[guardrail]]
+id = "clampd.combo.secret_to_file_attended"
+title = "A secret value written into a file: ask"
+effect = "hold"
+cedar = '''
+@approval("agent-owner") @sod("false") @expires("15m")
+@corrective("The content has a secret value in it. Do not put secrets in source files: read it from an environment variable or a gitignored .env file, or ask the user.")
+forbid (principal, action, resource)
+when { context.labels.contains("secret.value") && ["laptop_dev", "managed"].contains(context.mode) && action == Clampd::Action::"fs.write"
+  && !context.labels.containsAny(["credential.file", "credential.dotenv", "credential.store", "credential.workload"]) };
+'''
+  [[guardrail.test]]
+  action = "fs.write"
+  context = { labels = ["secret.value"], mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "fs.write"
+  context = { labels = ["secret.value", "credential.dotenv"], mode = "laptop_dev" }
+  expect = "no_match"
+  [[guardrail.test]]
+  action = "fs.write"
+  context = { labels = [], mode = "laptop_dev" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.combo.secret_to_file_unattended"
+title = "A secret value written into a file: refuse"
+effect = "deny"
+cedar = '''
+@corrective("The content has a secret value in it. Do not put secrets in files; the job's secrets stay in its environment.")
+forbid (principal, action, resource)
+when { context.labels.contains("secret.value") && ["ci", "server"].contains(context.mode) && action == Clampd::Action::"fs.write"
+  && !context.labels.containsAny(["credential.file", "credential.dotenv", "credential.store", "credential.workload"]) };
+'''
+  [[guardrail.test]]
+  action = "fs.write"
+  context = { labels = ["secret.value"], mode = "ci" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "net.http"
+  context = { labels = ["secret.value"], mode = "ci" }
   expect = "no_match"
