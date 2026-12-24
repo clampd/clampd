@@ -464,11 +464,59 @@ impl Lexer {
     }
 
     /// Index of the `)` matching the `(` at `open`, skipping quotes.
+    /// The `)` that closes the `(` at `open`, as bash finds it: quoted
+    /// text, here-document bodies and comments cannot close it, so an
+    /// apostrophe in `$(cat <<'EOF' … it's … EOF)` or in a `# don't`
+    /// comment is text, not an open quote.
     fn matching_paren(&self, open: usize) -> Option<usize> {
+        // `$((1 << 2))` shifts; it has no here-documents.
+        let arithmetic = self.c.get(open + 1) == Some(&'(');
+        let mut pending: Vec<(String, bool)> = Vec::new();
         let mut depth = 0usize;
         let mut j = open;
         while let Some(&ch) = self.c.get(j) {
             match ch {
+                '<' if !arithmetic
+                    && self.c.get(j + 1) == Some(&'<')
+                    && self.c.get(j + 2) != Some(&'<') =>
+                {
+                    let (delim, strip, end) = heredoc_delim(&self.c, j + 2);
+                    pending.push((delim, strip));
+                    j = end;
+                    continue;
+                }
+                '\n' if !pending.is_empty() => {
+                    j += 1;
+                    for (delim, strip) in std::mem::take(&mut pending) {
+                        loop {
+                            if j >= self.c.len() {
+                                return None;
+                            }
+                            let end = self.find(j, '\n').unwrap_or(self.c.len());
+                            let line: String =
+                                self.c.get(j..end).unwrap_or_default().iter().collect();
+                            j = end + 1;
+                            let cmp = if strip {
+                                line.trim_start_matches('\t')
+                            } else {
+                                line.as_str()
+                            };
+                            if cmp == delim {
+                                break;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                '#' if j > open
+                    && self.c.get(j - 1).is_some_and(|p| {
+                        p.is_whitespace() || matches!(p, ';' | '(' | '|' | '&')
+                    }) =>
+                {
+                    // A comment runs to the end of the line.
+                    j = self.find(j, '\n').unwrap_or(self.c.len());
+                    continue;
+                }
                 '\\' => j += 1,
                 '\'' => j = self.find(j + 1, '\'')?,
                 '"' => {
@@ -735,25 +783,8 @@ impl Lexer {
                     self.out.toks.push(Tok::Redirect { path: false });
                 }
                 Some('<') => {
-                    self.i += 2;
-                    let strip = self.at(0) == Some('-');
-                    if strip {
-                        self.i += 1;
-                    }
-                    while matches!(self.at(0), Some(' ' | '\t')) {
-                        self.i += 1;
-                    }
-                    let mut delim = String::new();
-                    while let Some(c) = self.at(0) {
-                        if c.is_whitespace() || matches!(c, ';' | '|' | '&' | '<' | '>' | '(' | ')')
-                        {
-                            break;
-                        }
-                        if !matches!(c, '\'' | '"' | '\\') {
-                            delim.push(c);
-                        }
-                        self.i += 1;
-                    }
+                    let (delim, strip, end) = heredoc_delim(&self.c, self.i + 2);
+                    self.i = end;
                     let idx = self.out.heredocs.len() + self.pending_heredocs.len();
                     self.pending_heredocs.push((delim, strip));
                     self.out.toks.push(Tok::Heredoc(idx));
@@ -812,6 +843,30 @@ impl Lexer {
             }
         }
     }
+}
+
+/// A here-document's delimiter after `<<` at `from`: (delimiter without
+/// quotes, `<<-` tab stripping, the index after it).
+fn heredoc_delim(c: &[char], from: usize) -> (String, bool, usize) {
+    let mut i = from;
+    let strip = c.get(i) == Some(&'-');
+    if strip {
+        i += 1;
+    }
+    while matches!(c.get(i), Some(' ' | '\t')) {
+        i += 1;
+    }
+    let mut delim = String::new();
+    while let Some(&ch) = c.get(i) {
+        if ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '<' | '>' | '(' | ')') {
+            break;
+        }
+        if !matches!(ch, '\'' | '"' | '\\') {
+            delim.push(ch);
+        }
+        i += 1;
+    }
+    (delim, strip, i)
 }
 
 // ---------------------------------------------------------------- commands
