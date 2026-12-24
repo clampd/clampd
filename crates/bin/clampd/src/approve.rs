@@ -923,6 +923,50 @@ mod tests {
         intact(&env);
     }
 
+    /// Spike S6b: a call held before `clampd trust` must be allowed by the
+    /// repository's exception after it, in a new session.
+    #[test]
+    fn a_repository_exception_applies_once_trusted_after_a_hold() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = env(&dir);
+        let project = dir.path().join("project");
+        std::fs::create_dir_all(project.join(".git")).unwrap();
+        std::fs::create_dir_all(project.join(".clampd")).unwrap();
+        let dotenv = project.join(".env");
+        std::fs::write(&dotenv, "FAKE=1\n").unwrap();
+        std::fs::write(
+            project.join(".clampd/exceptions.toml"),
+            format!(
+                "[[exception]]\nid = \"ex-ci-env\"\nguardrail = \"clampd.tier.guard_attended\"\n\
+                 detector = \"clampd.fs.dotenv\"\ntool = \"Read\"\nmatch = {{ \"fs.path\" = {:?} }}\n\
+                 created = \"2026-12-20\"\nexpires = \"2027-01-31\"\nreason = \"ci reads its fake .env\"\n\
+                 created_by = \"maintainer\"\n",
+                dotenv.display().to_string()
+            ),
+        )
+        .unwrap();
+        let read = || json!({ "file_path": dotenv.display().to_string() });
+        assert_ne!(
+            call(&env, &dir, 1, "Read", read()),
+            "",
+            "held while untrusted"
+        );
+        assert_eq!(last_decision(&env)["meta"]["repo"], json!("untrusted"));
+        let (rc, out) = term_in(
+            Cmd::Trust { revoke: false },
+            &env,
+            project,
+            true,
+            false,
+            "y\n",
+        );
+        assert_eq!(rc, 0, "{out}");
+        env.now += 5_000;
+        let r = call(&env, &dir, 2, "Read", read());
+        assert_eq!(last_decision(&env)["meta"]["repo"], json!("trusted"), "{r}");
+        assert_eq!(r, "", "the trusted exception allows it");
+    }
+
     #[test]
     fn enforce_raises_a_rule_in_the_user_profile() {
         let dir = tempfile::tempdir().unwrap();
