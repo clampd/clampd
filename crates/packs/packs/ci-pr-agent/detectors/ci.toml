@@ -19,7 +19,10 @@ corrective = { message_key = "ci.env_dump", hint = "Printing the environment in 
 
   [[detector.match]]
   # printenv, env, export -p, declare -x / -p, set: with no arguments.
-  regex = '^(\S*/)?(printenv|set|export\s+-p|declare\s+-[xp]|typeset\s+-x|compgen\s+-v)\s*$'
+  regex = '^(\S*/)?(printenv|set|export|export\s+-p|declare(\s+-[xp]+)?|typeset(\s+-[xp]+)?|compgen\s+-[ve]|env\s+--null|declare\s+-p\s+-x)\s*$'
+  [[detector.match]]
+  # Other programs that print the whole environment.
+  regex = '^(\S*/)?(jq\s.*(\benv\b|\$ENV\b)|g?awk\s.*\bENVIRON\b|php\s.*\bgetenv\(\s*\)|busybox\s+(env|printenv)\s*$)'
   [[detector.match]]
   # `env` with nothing to run, even with flags or variables, prints it all.
   regex = '^(\S*/)?env(\s+(-[0iv]+|--null|--ignore-environment|-u\s*\S+|--unset[= ]\S+|[A-Za-z_][A-Za-z0-9_]*=\S*))*\s*$'
@@ -48,6 +51,24 @@ corrective = { message_key = "ci.env_dump", hint = "Printing the environment in 
   [[detector.test]]
   expect = "match"
   facts = { "shell.command" = "ps auxeww" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "export" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "compgen -e" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "jq -n env" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "awk 'BEGIN { for (k in ENVIRON) print k \"=\" ENVIRON[k] }'" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "export PATH=/usr/local/bin:/usr/bin" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "jq .version package.json" }
   [[detector.test]]
   expect = "match"
   facts = { "shell.command" = "cat /proc/1/environ" }

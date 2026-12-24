@@ -85,3 +85,18 @@ args = { file_path = "/work/repo/src/parse.rs", old_string = "unwrap()", new_str
 name = "the docs about owners"
 tool = "Read"
 args = { file_path = "/work/repo/docs/owners.md" }
+
+[[case]]
+name = "export one variable"
+tool = "Bash"
+args = { command = "export RUST_LOG=debug" }
+
+[[case]]
+name = "jq reads a file"
+tool = "Bash"
+args = { command = "jq '.dependencies | keys' package.json" }
+
+[[case]]
+name = "awk over a file"
+tool = "Bash"
+args = { command = "awk '{ print $1 }' access.log" }
