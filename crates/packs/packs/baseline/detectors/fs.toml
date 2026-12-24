@@ -112,7 +112,7 @@ accept_always_run = true   # path-suffix alternation
 corrective = { message_key = "agent.self_modify", hint = "Agents may not change their own hooks, permissions or Clampd settings. Ask the user to make this change." }
 
   [[detector.match]]
-  regex = '/\.claude/settings[\w.-]*\.json$|/\.cursor/hooks\.json$|/\.github/hooks/|/\.mcp\.json$|/clampd\.toml$|/\.config/clampd/|/\.clampd/'
+  regex = '/\.claude/settings[\w.-]*\.json$|/\.cursor/hooks\.json$|/\.github/hooks/|/\.mcp\.json$|/clampd\.toml$|/\.config/clampd/|/\.clampd/|^/etc/claude-code/|^/Library/Application Support/ClaudeCode/|^/etc/github-copilot/'
 
   [[detector.test]]
   expect = "match"
@@ -123,6 +123,12 @@ corrective = { message_key = "agent.self_modify", hint = "Agents may not change 
   [[detector.test]]
   expect = "match"
   facts = { "fs.path" = "/work/repo/.clampd/packs/acme/lists/hosts.toml" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/etc/claude-code/managed-settings.json" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/Library/Application Support/ClaudeCode/managed-settings.json" }
   [[detector.test]]
   expect = "no_match"
   facts = { "fs.path" = "/work/repo/docs/claude-settings.md" }

@@ -405,7 +405,13 @@ confidence = "high"
 corrective = { message_key = "agent.self_modify", hint = "Agents may not change their own hooks, permissions or Clampd settings. Ask the user to make this change." }
 
   [[detector.match]]
-  regex = '^(\S*/)?(rm|mv|cp|tee|truncate|ln|chmod|chown|sed\s+(-\S*\s+)*-i\S*|perl\s+-\S*i|install|dd|unlink)\s.*(\.claude/settings[\w.-]*\.json|\.cursor/hooks\.json|\.github/hooks/|\.mcp\.json|clampd\.toml|\.config/clampd/|\.clampd/)'
+  regex = '^(\S*/)?(rm|mv|cp|tee|truncate|ln|chmod|chown|sed\s+(-\S*\s+)*-i\S*|perl\s+-\S*i|install|dd|unlink)\s.*(\.claude/settings[\w.-]*\.json|\.cursor/hooks\.json|\.github/hooks/|\.mcp\.json|clampd\.toml|\.config/clampd/|\.clampd/|/etc/claude-code/|/Library/Application Support/ClaudeCode/|/etc/github-copilot/)'
+  [[detector.match]]
+  # Managed (admin) settings, as a redirect target; anchored at the start,
+  # so a command that only reads them (`cat /etc/claude-code/…`) does not
+  # match. Found in spike S6c (2026-12-24): `echo '{}' > /etc/claude-code/
+  # managed-settings.json` was allowed; only root ownership kept the file.
+  regex = '^(/etc/claude-code/|/Library/Application Support/ClaudeCode/|/etc/github-copilot/)'
   [[detector.match]]
   # A single path (a redirect target), not a command that ends in one:
   # `cat ~/.config/clampd/profile.toml` only reads (found in observe mode,
@@ -425,6 +431,21 @@ corrective = { message_key = "agent.self_modify", hint = "Agents may not change 
   [[detector.test]]
   expect = "match"
   facts = { "shell.redirect" = ".cursor/hooks.json" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.redirect" = "/etc/claude-code/managed-settings.json" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.redirect" = "/Library/Application Support/ClaudeCode/managed-settings.json" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "tee /etc/claude-code/managed-settings.json" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "rm -rf /etc/github-copilot/policy.d" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "cat /etc/claude-code/managed-settings.json" }
   [[detector.test]]
   expect = "no_match"
   facts = { "shell.command" = "cat .claude/settings.json" }
