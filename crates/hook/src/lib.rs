@@ -11,6 +11,7 @@
 
 pub mod approve;
 pub mod changes;
+pub mod ci;
 pub mod guard;
 pub mod ids;
 pub mod install;

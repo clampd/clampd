@@ -526,6 +526,7 @@ mod tests {
             tmp_roots: vec!["/tmp".into()],
             now: NOW,
             attended: None,
+            ci: None,
         }
     }
 

@@ -59,6 +59,25 @@ pub struct Env {
     /// seen in the live check of 2026-12-22). `None` when it says nothing:
     /// holds then use approval codes, which work everywhere.
     pub attended: Option<bool>,
+    /// The CI run marker (doc 11 §6), when `clampd ci init` wrote one:
+    /// nobody can approve, and the session starts with untrusted input.
+    pub ci: Option<crate::ci::CiRun>,
+}
+
+/// Whether nobody is there to approve (doc 11 §8.1, OI-74): a CI run, a
+/// permission mode that asks nobody, or a client that says nobody is at the
+/// keyboard. Claude Code under `claude-code-action` runs in `auto` with
+/// `CLAUDE_CODE_SESSION_ATTENDED=0` (spike S6).
+fn unattended(call: &HookCall, env: &Env) -> bool {
+    env.ci.is_some()
+        || matches!(
+            call.permission_mode.as_deref(),
+            Some("bypassPermissions" | "dontAsk")
+        )
+        || env.attended == Some(false)
+        || (call.client == Client::ClaudeCode
+            && call.permission_mode.as_deref() == Some("auto")
+            && env.attended != Some(true))
 }
 
 /// Permission modes in which Claude Code shows a hook's `ask` to the user
@@ -289,10 +308,7 @@ fn engine_for(
             }),
         }
     }
-    let unattended = matches!(
-        call.permission_mode.as_deref(),
-        Some("bypassPermissions" | "dontAsk")
-    );
+    let unattended = unattended(call, env);
     let candidates: Vec<Vec<&Layer>> = vec![
         layers.iter().collect(),
         layers.iter().take(user_layers).collect(),
@@ -385,6 +401,26 @@ fn surface(client: Client) -> Surface {
             tool: HookTool::Cursor,
         },
     }
+}
+
+/// A new session in a CI run starts with untrusted input: the run's first
+/// instructions come from a PR, issue or comment anyone can write (doc 11
+/// §8.2). The source is this first call.
+fn ci_session(
+    mut state: clampd_contracts::session::SessionState,
+    engine: &Engine,
+    call: &HookCall,
+    env: &Env,
+) -> clampd_contracts::session::SessionState {
+    use clampd_contracts::session::{TaintFlag, TaintSource};
+    state.taint.insert(TaintFlag::UntrustedInput);
+    state.taint_sources.push(TaintSource {
+        flag: TaintFlag::UntrustedInput,
+        action: engine.bundle().classify(call.client.name(), &call.tool),
+        at: Timestamp(env.now),
+        request_id: ids::request(env.now, ids::random(env.now)),
+    });
+    state
 }
 
 struct Built {
@@ -481,7 +517,13 @@ enum Approval {
     /// Held, and shown to the user in the client's own prompt. A code is
     /// opened only when the hold can be remembered (`--remember`).
     ClientPrompt { code: Option<String> },
+    /// Held in a CI run: nobody can approve, so the hold is final and no
+    /// approval is opened (doc 11 §8.3).
+    Ci,
 }
+
+/// Said to the agent after every stop in a CI run (doc 11 §8.3).
+const CI_FINAL: &str = "Nobody can approve calls in this run. Do not retry it another way; say in your reply what you needed and why.";
 
 fn findings(d: &Decision) -> Vec<String> {
     let set: BTreeSet<String> = d
@@ -515,6 +557,7 @@ fn reason_text(
     can_remember: bool,
     unmapped: bool,
     in_home: bool,
+    ci: bool,
 ) -> Option<String> {
     let hint = |d: &Decision| {
         if in_home && findings(d).iter().any(|f| f.contains("outside")) {
@@ -558,8 +601,18 @@ fn reason_text(
             because(d),
             hint(d)
         )),
+        Approval::Ci => Some(format!(
+            "Clampd denied this {tool} call in CI{}. {} {CI_FINAL}",
+            because(d),
+            hint(d)
+        )),
         Approval::NotHeld => match verdict {
             Verdict::Allow | Verdict::AllowWithObligations => None,
+            _ if ci => Some(format!(
+                "Clampd denied this {tool} call in CI{}. {} {CI_FINAL}",
+                because(d),
+                hint(d)
+            )),
             _ => Some(format!(
                 "Clampd blocked this {tool} call{}. {}",
                 because(d),
@@ -652,6 +705,11 @@ fn decide_call(
             || session::new_session(key, Timestamp(env.now), &SessionConfig::default()),
             |s| s.state,
         );
+        let state = if expected.is_none() && env.ci.is_some() {
+            ci_session(state, &engine, call, env)
+        } else {
+            state
+        };
         let Some(built) = build_input(&engine, call, env, agent, state.clone(), baseline.clone())
         else {
             return finish(
@@ -670,6 +728,8 @@ fn decide_call(
         let approval = if decided.decision.mode == EnforceMode::Observe && verdict != Verdict::Allow
         {
             Approval::Observed
+        } else if verdict == Verdict::Hold && env.ci.is_some() {
+            Approval::Ci
         } else if verdict == Verdict::Hold && client_prompt(client, call, env) {
             Approval::ClientPrompt { code: None }
         } else if verdict == Verdict::Hold {
@@ -828,6 +888,7 @@ fn decide_call(
         can_remember,
         unmapped,
         in_home,
+        env.ci.is_some(),
     );
     let answer = match (&approval, reason.clone()) {
         (_, None) => Answer::Allow,
@@ -855,7 +916,7 @@ fn decide_call(
         (Answer::Allow, Approval::Observed) => "observed",
         (Answer::Allow, _) => "allow",
         (Answer::Ask(_), _) => "held_client_prompt",
-        (Answer::Deny(_), Approval::Open { .. } | Approval::Unavailable) => "hold",
+        (Answer::Deny(_), Approval::Open { .. } | Approval::Unavailable | Approval::Ci) => "hold",
         (Answer::Deny(_), _) => "deny",
     };
     let mut meta = Map::new();
@@ -903,6 +964,26 @@ fn decide_call(
     if let Some(a) = env.attended {
         meta.insert("attended".into(), json!(a));
     }
+    if let Some(run) = &env.ci {
+        meta.insert("ci".into(), json!(run.run_ref()));
+        // What a maintainer could commit to allow it (doc 11 §8.3); not for
+        // a call whose facts contain a secret.
+        if matches!(approval, Approval::Ci) && can_remember && !mask {
+            meta.insert(
+                "remember".into(),
+                json!(
+                    req.remember
+                        .iter()
+                        .map(|d| json!({
+                            "guardrail": d.guardrail,
+                            "detector": d.detector,
+                            "matches": d.matches,
+                        }))
+                        .collect::<Vec<_>>()
+                ),
+            );
+        }
+    }
     meta.insert(
         "bdl".into(),
         serde_json::to_value(decision.bundle).unwrap_or(Value::Null),
@@ -943,6 +1024,7 @@ fn decide_call(
         Approval::NotHeld
         | Approval::Unavailable
         | Approval::Observed
+        | Approval::Ci
         | Approval::ClientPrompt { code: None } => {}
     }
     // The workspace is a local path (it names the user), so it goes in the

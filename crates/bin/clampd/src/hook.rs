@@ -34,6 +34,7 @@ pub(crate) fn env() -> Option<Env> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    let ci = clampd_hook::ci::CiRun::load(&clampd_hook::ci::CiRun::paths(&home.join(".clampd")));
     Some(Env {
         state_dir: home.join(".clampd"),
         config_dir: config,
@@ -45,6 +46,7 @@ pub(crate) fn env() -> Option<Env> {
             Ok("0") => Some(false),
             _ => None,
         },
+        ci,
     })
 }
 

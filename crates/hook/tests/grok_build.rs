@@ -34,6 +34,7 @@ fn h() -> H {
         tmp_roots: vec![dir.path().join("tmp").display().to_string()],
         now: NOW,
         attended: None,
+        ci: None,
     };
     H {
         _dir: dir,

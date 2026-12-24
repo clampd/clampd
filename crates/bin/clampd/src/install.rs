@@ -485,6 +485,7 @@ mod tests {
             tmp_roots: vec![],
             now: NOW,
             attended: None,
+            ci: None,
         }
     }
 
