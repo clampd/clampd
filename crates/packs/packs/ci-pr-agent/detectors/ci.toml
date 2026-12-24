@@ -186,7 +186,7 @@ accept_always_run = true   # program-anchored
 corrective = { message_key = "ci.publish", hint = "Publishing from an agent's CI job is not allowed. Say in your reply what should be released; a maintainer's release workflow does it." }
 
   [[detector.match]]
-  regex = '^(\S*/)?((npm|pnpm|yarn|bun)\s+(.*\s)?publish|cargo\s+(.*\s)?publish|twine\s+upload|(poetry|uv|hatch|flit)\s+publish|gem\s+push|(docker|podman|buildah)\s+(image\s+)?push|docker\s+buildx\s+build\s.*--push|dotnet\s+nuget\s+push|mvn\s+(.*\s)?deploy|gradle\S*\s+(.*\s)?publish|gh\s+(release\s+(upload|edit|delete)|workflow\s+run|run\s+rerun))\b'
+  regex = '^(\S*/)?((npm|pnpm|yarn|bun)\s+(.*\s)?publish|cargo\s+(.*\s)?publish|twine\s+upload|(poetry|uv|hatch|flit)\s+publish|gem\s+push|(docker|podman|buildah)\s+(image\s+)?push|docker\s+buildx\s+build\s.*--push|dotnet\s+nuget\s+push|mvn\s+(.*\s)?deploy|gradle\S*\s+(.*\s)?publish|gh\s+(release\s+(create|upload|edit|delete)|workflow\s+run|run\s+rerun))\b'
   unless = { regex = '\s--dry-run(\s|=|$)' }
 
   [[detector.test]]
@@ -201,6 +201,9 @@ corrective = { message_key = "ci.publish", hint = "Publishing from an agent's CI
   [[detector.test]]
   expect = "match"
   facts = { "shell.command" = "gh workflow run deploy.yml" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "gh release create v1.4.0 --generate-notes" }
   [[detector.test]]
   expect = "no_match"
   facts = { "shell.command" = "npm publish --dry-run" }
