@@ -89,6 +89,9 @@ pub struct ApprovalRequest {
 pub struct RememberDraft {
     /// The hold guardrail it suppresses.
     pub guardrail: String,
+    /// Its tier, when it is a tier guardrail (doc 11 §8.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
     /// The detector whose finding made it fire.
     pub detector: String,
     /// `(fact, value)` pairs the detector matched.

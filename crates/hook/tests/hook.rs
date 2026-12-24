@@ -921,3 +921,54 @@ fn observe_mode_records_but_lets_calls_run() {
         json!("allow")
     );
 }
+
+const AWS_FILE: &str = "/home/dev/.aws/credentials";
+
+fn aws_read(h: &H) -> Rendered {
+    send(h, &event(h, "Read", json!({ "file_path": AWS_FILE }), None))
+}
+
+#[test]
+fn a_ci_deny_by_the_guard_tier_records_a_tier_draft() {
+    let mut h = h();
+    h.env.ci = Some(ci_run());
+    let r = reason(&aws_read(&h)).expect("denied");
+    assert!(r.contains("in CI"), "{r}");
+    let d = decisions(&h).pop().unwrap();
+    assert_eq!(d.meta["verdict"], json!("deny"));
+    let drafts = d.meta["remember"].as_array().expect("drafts");
+    assert_eq!(drafts[0]["tier"], json!("guard"));
+    assert_eq!(drafts[0]["detector"], json!("clampd.fs.credential_file"));
+}
+
+#[test]
+fn a_trusted_tier_exception_allows_the_call_in_ci_and_a_changed_one_does_not() {
+    let mut h = h();
+    h.env.ci = Some(ci_run());
+    let dot = h.project.join(".clampd");
+    fs::create_dir_all(&dot).unwrap();
+    fs::write(
+        dot.join("exceptions.toml"),
+        format!(
+            "[[exception]]\nid = \"ex-ci-aws\"\ntier = \"guard\"\ndetector = \"clampd.fs.credential_file\"\n\
+             tool = \"Read\"\nmatch = {{ \"fs.path\" = \"{AWS_FILE}\" }}\ncreated = \"2026-12-20\"\n\
+             expires = \"2027-01-31\"\nreason = \"the deploy check reads it\"\ncreated_by = \"maintainer\"\n"
+        ),
+    )
+    .unwrap();
+    // Untrusted (as when a PR adds it): still denied.
+    assert!(reason(&aws_read(&h)).is_some());
+    // Trusted, as `ci init` does from the base commit.
+    let store = Store::open(&h.env.state_dir.join("state.db")).unwrap();
+    let hash = workspace::tree_hash(&dot).unwrap().unwrap();
+    store
+        .trust(&h.project.display().to_string(), &hash, NOW)
+        .unwrap();
+    h.env.now += 10_000;
+    let mut e = event(&h, "Read", json!({ "file_path": AWS_FILE }), None);
+    e["session_id"] = json!("00000000-0000-4000-8000-000000000002");
+    assert_eq!(reason(&send(&h, &e)), None, "allowed by the exception");
+    let d = decisions(&h).pop().unwrap();
+    assert_eq!(d.meta["exceptions"], json!(["ex-ci-aws"]));
+    assert_eq!(d.meta["mode"], json!("ci"));
+}

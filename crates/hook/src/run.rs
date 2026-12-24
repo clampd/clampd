@@ -839,6 +839,7 @@ fn decide_call(
             .into_iter()
             .map(|d| RememberDraft {
                 guardrail: d.guardrail,
+                tier: d.tier,
                 detector: d.detector,
                 matches: d.matches,
             })
@@ -966,9 +967,10 @@ fn decide_call(
     }
     if let Some(run) = &env.ci {
         meta.insert("ci".into(), json!(run.run_ref()));
-        // What a maintainer could commit to allow it (doc 11 §8.3); not for
-        // a call whose facts contain a secret.
-        if matches!(approval, Approval::Ci) && can_remember && !mask {
+        // What a maintainer could commit to allow it (doc 11 §8.3): a hold,
+        // or a deny only the guard or watch tier causes; not for a call
+        // whose facts contain a secret.
+        if matches!(approval, Approval::Ci | Approval::NotHeld) && can_remember && !mask {
             meta.insert(
                 "remember".into(),
                 json!(
@@ -976,6 +978,7 @@ fn decide_call(
                         .iter()
                         .map(|d| json!({
                             "guardrail": d.guardrail,
+                            "tier": d.tier,
                             "detector": d.detector,
                             "matches": d.matches,
                         }))

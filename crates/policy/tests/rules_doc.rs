@@ -60,7 +60,9 @@ fn render() -> String {
          such as reading a credential and then uploading: the combination can hold or block a \
          call that each rule alone would only record. `clampd enforce <rule>` raises a rule's \
          tier; exceptions (`clampd approve CODE --remember`) can lift a hold, never a block. \
-         Limits: [limits.md](limits.md).\n",
+         An exception that names a tier (`tier = \"guard\"` or `\"watch\"` instead of \
+         `guardrail`) covers that tier attended and unattended, so it also applies in CI; \
+         the block tier cannot be named. Limits: [limits.md](limits.md).\n",
     );
 
     let dir = root().join("packs/baseline/detectors");

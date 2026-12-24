@@ -52,8 +52,11 @@ pub struct Decided {
 /// An exception the user may write for a held call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExceptionDraft {
-    /// The hold guardrail it suppresses.
+    /// The guardrail it suppresses.
     pub guardrail: String,
+    /// Its tier (`guard`, `watch`), when it is a tier guardrail: a CI
+    /// exception names the tier (doc 11 §8.4).
+    pub tier: Option<String>,
     /// The detector whose finding made it fire.
     pub detector: String,
     /// `(fact name, value)` pairs the detector matched, exactly.
@@ -292,7 +295,11 @@ impl Engine {
             let fired = outcome
                 .fired
                 .iter()
-                .any(|f| f.rule.as_str() == e.guardrail && f.effect != Effect::Deny);
+                // A tier exception may name the unattended guard guardrail,
+                // which denies (doc 11 §8.4); the compiler allows no other.
+                .any(|f| {
+                    f.rule.as_str() == e.guardrail && (f.effect != Effect::Deny || e.tier.is_some())
+                });
             let found = detection
                 .findings
                 .iter()
@@ -317,10 +324,28 @@ impl Engine {
             }
         }
 
-        // Drafts for `--remember`: only for guardrails that hold this call.
+        // Drafts for `--remember`: for guardrails that hold this call, and
+        // for the guard and watch tiers' denies when nothing else denies it
+        // (a CI maintainer's `tier` exception, doc 11 §8.3).
+        let tier_of = |rule: &str| {
+            crate::bundle::Tiers::GUARDRAILS
+                .iter()
+                .find(|(t, ids)| *t != "block" && ids.contains(&rule))
+                .map(|(t, _)| (*t).to_owned())
+        };
+        let left = |f: &&crate::policy::Fired| !excepted.iter().any(|(g, _)| g == f.rule.as_str());
+        let only_tier_denies = outcome
+            .fired
+            .iter()
+            .filter(left)
+            .filter(|f| f.effect == Effect::Deny)
+            .all(|f| tier_of(f.rule.as_str()).is_some());
         let mut remember = Vec::new();
-        for f in outcome.fired.iter().filter(|f| {
-            f.effect == Effect::Hold && !excepted.iter().any(|(g, _)| g == f.rule.as_str())
+        for f in outcome.fired.iter().filter(left).filter(|f| {
+            f.effect == Effect::Hold
+                || (f.effect == Effect::Deny
+                    && only_tier_denies
+                    && tier_of(f.rule.as_str()).is_some())
         }) {
             for d in detection.findings.iter().filter(|d| d.exemptable) {
                 let mut without: BTreeSet<Label> = detection
@@ -353,6 +378,7 @@ impl Engine {
                 if !matches.is_empty() {
                     remember.push(ExceptionDraft {
                         guardrail: f.rule.as_str().to_owned(),
+                        tier: tier_of(f.rule.as_str()),
                         detector: d.detector.as_str().to_owned(),
                         matches,
                     });
@@ -509,7 +535,22 @@ impl Engine {
         let decision = out
             .finish(&action, obligations, findings)
             .with_approval(approval, input, &action, b);
-        if decision.verdict != Verdict::Hold {
+        // Drafts are kept for a hold, and for a deny only when nothing but a
+        // guard or watch tier guardrail denies it (doc 11 §8.3): any other
+        // reason (block, posture, taint, containment, errors) means no
+        // exception would release the call.
+        let tier_deny_only = decision.verdict == Verdict::Deny
+            && decision.reasons.iter().all(|r| match r.code {
+                ReasonCode::ApprovalRequired | ReasonCode::ExceptionApplied => true,
+                ReasonCode::PolicyDeny => r
+                    .message_key
+                    .as_str()
+                    .strip_prefix("policy.")
+                    .and_then(tier_of)
+                    .is_some(),
+                _ => false,
+            });
+        if decision.verdict != Verdict::Hold && !tier_deny_only {
             remember.clear();
         }
         Decided {

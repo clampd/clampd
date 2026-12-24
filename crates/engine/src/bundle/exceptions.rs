@@ -4,6 +4,12 @@
 //! call. At decision time it drops that guardrail only if the guardrail
 //! would not fire without the detector's labels; findings, labels, session
 //! state and every other guardrail are unchanged (`decide`).
+//!
+//! Instead of a guardrail, an exception can name a tier (`tier = "guard"`
+//! or `"watch"`, doc 11 §8.4, OI-76): it then covers that tier's attended
+//! and unattended guardrails, so one exception means the same on a laptop
+//! and in CI. The unattended guard guardrail denies; a tier exception is
+//! the only way to suppress it. The block tier cannot be named.
 
 use std::collections::BTreeSet;
 
@@ -21,8 +27,10 @@ const DAY_MS: i64 = 86_400_000;
 pub struct Exception {
     /// Its id (recorded as `exception.<id>` in the decision).
     pub id: String,
-    /// The guardrail it suppresses.
+    /// The guardrail it suppresses (one per tier guardrail when `tier`).
     pub guardrail: String,
+    /// The tier it was written for, if any (`guard`, `watch`).
+    pub tier: Option<String>,
     /// The detector whose finding it covers.
     pub detector: String,
     /// The tool name, as the client sends it.
@@ -90,7 +98,10 @@ struct File {
 #[serde(deny_unknown_fields)]
 struct Spec {
     id: String,
-    guardrail: String,
+    #[serde(default)]
+    guardrail: Option<String>,
+    #[serde(default)]
+    tier: Option<String>,
     detector: String,
     tool: String,
     #[serde(default, rename = "match")]
@@ -123,7 +134,7 @@ pub(crate) fn parse(
     let mut errors = Vec::new();
     for s in file.exception {
         match one(&s, known, out) {
-            Ok(e) => out.0.push(e),
+            Ok(es) => out.0.extend(es),
             Err(m) => errors.push((Some(s.id.clone()), m)),
         }
     }
@@ -134,7 +145,7 @@ pub(crate) fn parse(
     }
 }
 
-fn one(s: &Spec, known: &Known<'_>, out: &Exceptions) -> Result<Exception, String> {
+fn one(s: &Spec, known: &Known<'_>, out: &Exceptions) -> Result<Vec<Exception>, String> {
     if s.id.is_empty()
         || s.id.len() > 64
         || !s
@@ -147,15 +158,41 @@ fn one(s: &Spec, known: &Known<'_>, out: &Exceptions) -> Result<Exception, Strin
     if out.0.iter().any(|e| e.id == s.id) {
         return Err("duplicate exception id".into());
     }
-    if !known.guardrails.contains(&s.guardrail) {
-        return Err(format!("unknown guardrail {:?}", s.guardrail));
-    }
-    if !known.suppressible.contains(&s.guardrail) {
-        return Err(format!(
-            "{} denies; an exception can only suppress a hold or weaker effect",
-            s.guardrail
-        ));
-    }
+    let guardrails: Vec<String> = match (&s.guardrail, &s.tier) {
+        (Some(g), None) => {
+            if !known.guardrails.contains(g) {
+                return Err(format!("unknown guardrail {g:?}"));
+            }
+            if !known.suppressible.contains(g) {
+                return Err(format!(
+                    "{g} denies; an exception can only suppress a hold or weaker effect (name the tier, `tier = \"guard\"`, to cover the unattended guard tier)"
+                ));
+            }
+            vec![g.clone()]
+        }
+        (None, Some(t)) => {
+            if t == "block" {
+                return Err("the block tier cannot be suppressed".into());
+            }
+            let Some((_, ids)) = crate::bundle::profile::Tiers::GUARDRAILS
+                .iter()
+                .find(|(name, _)| name == t)
+            else {
+                return Err(format!("unknown tier {t:?}: use \"guard\" or \"watch\""));
+            };
+            let present: Vec<String> = ids
+                .iter()
+                .filter(|g| known.guardrails.contains(**g))
+                .map(|g| (*g).to_owned())
+                .collect();
+            if present.is_empty() {
+                return Err(format!("no guardrail of tier {t:?} in this bundle"));
+            }
+            present
+        }
+        (Some(_), Some(_)) => return Err("name a guardrail or a tier, not both".into()),
+        (None, None) => return Err("a guardrail or a tier is required".into()),
+    };
     match known.detectors.get(&s.detector) {
         None => return Err(format!("unknown detector {:?}", s.detector)),
         Some(false) => {
@@ -201,15 +238,19 @@ fn one(s: &Spec, known: &Known<'_>, out: &Exceptions) -> Result<Exception, Strin
     if exact.is_empty() && globs.is_empty() {
         return Err("an exception needs at least one match or glob".into());
     }
-    Ok(Exception {
-        id: s.id.clone(),
-        guardrail: s.guardrail.clone(),
-        detector: s.detector.clone(),
-        tool: s.tool.clone(),
-        exact,
-        globs,
-        expires_at: (expires + 1) * DAY_MS,
-    })
+    Ok(guardrails
+        .into_iter()
+        .map(|guardrail| Exception {
+            id: s.id.clone(),
+            guardrail,
+            tier: s.tier.clone(),
+            detector: s.detector.clone(),
+            tool: s.tool.clone(),
+            exact: exact.clone(),
+            globs: globs.clone(),
+            expires_at: (expires + 1) * DAY_MS,
+        })
+        .collect())
 }
 
 /// Days since 1970-01-01 for a `YYYY-MM-DD` date.

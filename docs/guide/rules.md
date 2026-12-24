@@ -10,7 +10,7 @@ Every tool call a coding agent makes is checked against these rules before it ru
 | watch | recorded | held |
 | note | recorded | recorded |
 
-In observe mode (`clampd install --observe`) nothing is blocked or held: what would have happened is recorded, and `clampd status` counts it. Some rules also feed combinations, such as reading a credential and then uploading: the combination can hold or block a call that each rule alone would only record. `clampd enforce <rule>` raises a rule's tier; exceptions (`clampd approve CODE --remember`) can lift a hold, never a block. Limits: [limits.md](limits.md).
+In observe mode (`clampd install --observe`) nothing is blocked or held: what would have happened is recorded, and `clampd status` counts it. Some rules also feed combinations, such as reading a credential and then uploading: the combination can hold or block a call that each rule alone would only record. `clampd enforce <rule>` raises a rule's tier; exceptions (`clampd approve CODE --remember`) can lift a hold, never a block. An exception that names a tier (`tier = "guard"` or `"watch"` instead of `guardrail`) covers that tier attended and unattended, so it also applies in CI; the block tier cannot be named. Limits: [limits.md](limits.md).
 
 ## Credentials and secrets
 
