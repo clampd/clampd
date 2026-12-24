@@ -60,6 +60,10 @@ id = "scm.merge"
 description = "Merge a change request"
 
 [[class]]
+id = "scm.comment"
+description = "Comment on the repository's own issue or change request, as a CI agent reports its work (doc 11 §10.1a); its text is still checked for secrets"
+
+[[class]]
 id = "browser.navigate"
 description = "Open a page in a browser"
 

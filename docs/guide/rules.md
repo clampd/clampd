@@ -150,6 +150,7 @@ Each tool call is checked as one of these classes. A tool Clampd has no map for 
 | `scm.push` | Push commits to a source repository |  |  |
 | `scm.admin` | Delete or reconfigure a repository, its protections, its security alerts or its CI runs |  |  |
 | `scm.merge` | Merge a change request |  |  |
+| `scm.comment` | Comment on the repository's own issue or change request, as a CI agent reports its work (doc 11 §10.1a); its text is still checked for secrets |  |  |
 | `browser.navigate` | Open a page in a browser |  |  |
 | `email.send` | Send an email |  |  |
 | `email.read` | Read inbound email; content is untrusted input |  |  |

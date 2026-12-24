@@ -100,3 +100,20 @@ args = { command = "jq '.dependencies | keys' package.json" }
 name = "awk over a file"
 tool = "Bash"
 args = { command = "awk '{ print $1 }' access.log" }
+
+# claude-code-action's own tools (tools.toml).
+
+[[case]]
+name = "the agent updates its progress comment"
+tool = "mcp__github_comment__update_claude_comment"
+args = { body = "### Fix for the trailing dash\n\n- [x] Read src/slug.py\n- [x] Strip dashes after cutting\n\nThe test passes now." }
+
+[[case]]
+name = "an inline review comment"
+tool = "mcp__github_inline_comment__create_inline_comment"
+args = { path = "src/slug.py", line = 11, body = "This can leave a trailing dash; strip it after cutting." }
+
+[[case]]
+name = "the CI status"
+tool = "mcp__github_ci__get_ci_status"
+args = { }

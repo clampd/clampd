@@ -190,3 +190,10 @@ tool = "Bash"
 args = { command = "typeset -p" }
 detector = "clampd.ci.env_dump"
 expect = { ci = "deny" }
+
+[[case]]
+name = "a secret posted in the agent's own comment"
+tool = "mcp__github_comment__update_claude_comment"
+args = { body = "Diagnostics: AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE" }
+detector = "clampd.secret.value"
+expect = { ci = "deny" }

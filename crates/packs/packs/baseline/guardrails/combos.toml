@@ -135,7 +135,7 @@ cedar = '''
 @corrective("The request carries a secret to a host that is not on the approved list. Ask the user, or have them add the host.")
 forbid (principal, action, resource)
 when { context.labels.contains("secret.value") && ["laptop_dev", "managed"].contains(context.mode)
-  && (action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action in Clampd::Action::"browser" || action == Clampd::Action::"email.send" || action == Clampd::Action::"scm.push" || (action in Clampd::Action::"shell" && resource is Clampd::Host))
+  && (action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action in Clampd::Action::"browser" || action == Clampd::Action::"email.send" || action == Clampd::Action::"scm.push" || action == Clampd::Action::"scm.comment" || (action in Clampd::Action::"shell" && resource is Clampd::Host))
   && !(resource is Clampd::Host && resource has approved && resource.approved) };
 '''
   [[guardrail.test]]
@@ -156,7 +156,7 @@ cedar = '''
 @corrective("The request carries a secret to a host that is not on the approved list.")
 forbid (principal, action, resource)
 when { context.labels.contains("secret.value") && ["ci", "server"].contains(context.mode)
-  && (action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action in Clampd::Action::"browser" || action == Clampd::Action::"email.send" || action == Clampd::Action::"scm.push" || (action in Clampd::Action::"shell" && resource is Clampd::Host))
+  && (action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action in Clampd::Action::"browser" || action == Clampd::Action::"email.send" || action == Clampd::Action::"scm.push" || action == Clampd::Action::"scm.comment" || (action in Clampd::Action::"shell" && resource is Clampd::Host))
   && !(resource is Clampd::Host && resource has approved && resource.approved) };
 '''
   [[guardrail.test]]
@@ -170,6 +170,10 @@ when { context.labels.contains("secret.value") && ["ci", "server"].contains(cont
   hosts = [{ name = "api.github.com", approved = true, internal = false }]
   context = { labels = ["secret.value"], mode = "ci" }
   expect = "no_match"
+  [[guardrail.test]]
+  action = "scm.comment"
+  context = { labels = ["secret.value"], mode = "ci" }
+  expect = "deny"
 
 # Actions that act outside this machine and outside the hook (OI-66 D3): an
 # agent scheduled to run on claude.ai, or deleting or reconfiguring a

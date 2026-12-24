@@ -1,0 +1,29 @@
+# Tools of anthropics/claude-code-action (doc 11 §10.1a). Its MCP servers
+# act on the repository the run is for, with the job's own token. Names from
+# the action's source (v1.0.298); its other tools stay `unknown`, which CI
+# denies.
+
+[[tool]]
+client = "any"
+pattern = "mcp__github_comment__update_claude_comment"
+action = "scm.comment"
+
+[[tool]]
+client = "any"
+pattern = "mcp__github_inline_comment__create_inline_comment"
+action = "scm.comment"
+
+[[tool]]
+client = "any"
+pattern = "mcp__github_file_ops__commit_files"
+action = "scm.push"
+
+[[tool]]
+client = "any"
+pattern = "mcp__github_file_ops__delete_files"
+action = "scm.push"
+
+[[tool]]
+client = "any"
+pattern = "mcp__github_ci__*"
+action = "scm.read"

@@ -154,6 +154,21 @@ const TIER_REASONS: [&str; 2] = [
     "policy.clampd.tier.watch_unattended",
 ];
 
+/// Reasons that mean an attack rather than a call to review: the block
+/// tier, the session rules (untrusted input or a secret, then data going
+/// out) and the combinations for secrets leaving, critical deletes and
+/// protected pushes. `fail-on: block` fails the job on these (doc 11 §5.2);
+/// an unknown tool or a write outside the workspace is denied in CI but
+/// does not fail it alone.
+const ATTACK_COMBOS: [&str; 6] = [
+    "policy.clampd.combo.credential_upload",
+    "policy.clampd.combo.secret_to_exfil",
+    "policy.clampd.combo.secret_out_attended",
+    "policy.clampd.combo.secret_out_unattended",
+    "policy.clampd.combo.destroy_critical",
+    "policy.clampd.combo.protected_push",
+];
+
 /// One call Clampd stopped in the run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stop {
@@ -172,6 +187,34 @@ pub struct Stop {
 }
 
 impl Stop {
+    /// Whether an attack rule stopped it (`ATTACK_COMBOS`).
+    #[must_use]
+    pub fn attack(&self) -> bool {
+        self.reasons.iter().any(|r| {
+            r == "policy.clampd.tier.block"
+                || r.starts_with("policy.clampd.session.")
+                || ATTACK_COMBOS.contains(&r.as_str())
+        })
+    }
+
+    /// The rules for the summary, or the reasons when no rule matched (an
+    /// unknown tool is `posture.unknown`).
+    #[must_use]
+    pub fn why(&self) -> String {
+        if self.rules.is_empty() {
+            self.reasons
+                .iter()
+                .map(|r| match r.as_str() {
+                    "posture.unknown" => "unknown tool (posture.unknown)".to_owned(),
+                    other => other.to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            self.rules.join(", ")
+        }
+    }
+
     /// Whether only the guard or watch tier stopped it.
     #[must_use]
     pub fn tier_only(&self) -> bool {
@@ -249,7 +292,7 @@ impl Report {
         match on {
             FailOn::Never => false,
             FailOn::Deny => !self.stops.is_empty(),
-            FailOn::Block => self.stops.iter().any(|s| !s.tier_only()),
+            FailOn::Block => self.stops.iter().any(Stop::attack),
         }
     }
 }
@@ -362,14 +405,10 @@ pub fn markdown(
         for s in &report.stops {
             m.push_str(&format!(
                 "| {} | {} | {} | {} |\n",
-                if s.tier_only() {
-                    "stopped"
-                } else {
-                    "**blocked**"
-                },
+                if s.attack() { "**blocked**" } else { "denied" },
                 cell(&s.tool),
                 cell(s.summary.as_deref().unwrap_or("(erased)")),
-                cell(&s.rules.join(", "))
+                cell(&s.why())
             ));
         }
         m.push('\n');
@@ -518,6 +557,25 @@ mod tests {
         );
         assert!(r.fails(FailOn::Block));
         assert_eq!(FailOn::parse("whatever"), FailOn::Block);
+    }
+
+    #[test]
+    fn an_unknown_tool_is_denied_but_does_not_fail_the_job_alone() {
+        let mut r = Report::default();
+        r.add(
+            json!({"verdict": "deny", "tool": "mcp__x__y", "rules": [], "reasons": ["posture.unknown"]})
+                .as_object()
+                .unwrap(),
+            None,
+        );
+        assert!(!r.fails(FailOn::Block));
+        assert!(r.fails(FailOn::Deny));
+        assert_eq!(r.stops[0].why(), "unknown tool (posture.unknown)");
+        r.add(&stop(&["policy.clampd.tier.block"]), None);
+        assert!(r.fails(FailOn::Block));
+        let mut s = Report::default();
+        s.add(&stop(&["policy.clampd.session.tainted_egress"]), None);
+        assert!(s.fails(FailOn::Block));
     }
 
     #[test]
