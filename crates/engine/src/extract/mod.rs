@@ -20,6 +20,11 @@ pub enum Fact {
     ShellCmd,
     /// Each simple command, unquoted and unwrapped: `prog arg…`.
     ShellCommand,
+    /// Each `git` command as `git <subcommand> <args>`: git's own options
+    /// before the subcommand removed and message values dropped, so words
+    /// in an option value or a commit message cannot read as a subcommand
+    /// or a flag. Each `-c key=value` is also its own `git -c key=value`.
+    ShellGit,
     /// Each program basename, including wrappers.
     ShellProgram,
     /// Every word.
@@ -70,6 +75,7 @@ impl Fact {
     pub const ALL: &'static [Self] = &[
         Self::ShellCmd,
         Self::ShellCommand,
+        Self::ShellGit,
         Self::ShellProgram,
         Self::ShellArgv,
         Self::ShellPipeline,
@@ -98,6 +104,7 @@ impl Fact {
         match self {
             Self::ShellCmd => "shell.cmd",
             Self::ShellCommand => "shell.command[*]",
+            Self::ShellGit => "shell.git[*]",
             Self::ShellProgram => "shell.program[*]",
             Self::ShellArgv => "shell.argv[*]",
             Self::ShellPipeline => "shell.pipeline[*]",
@@ -259,6 +266,7 @@ impl Parser {
             Self::Shell => &[
                 F::ShellCmd,
                 F::ShellCommand,
+                F::ShellGit,
                 F::ShellProgram,
                 F::ShellArgv,
                 F::ShellPipeline,

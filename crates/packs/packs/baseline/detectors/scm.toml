@@ -2,10 +2,10 @@
 
 [[detector]]
 id = "clampd.scm.force_push"
-version = 1
+version = 2
 title = "Force push"
 applies_to.actions = ["shell.*", "scm.*"]
-fields = ["shell.command"]
+fields = ["shell.git"]
 labels = ["scm.force_push"]
 severity = "medium"
 confidence = "high"
@@ -13,17 +13,20 @@ accept_always_run = true   # program-anchored
 corrective = { message_key = "scm.force_push", hint = "Do not force-push. Push to a new branch and open a pull request, or ask the user." }
 
   [[detector.match]]
-  regex = '^(\S*/)?git\s(.*\s)?push\s(.*\s)?(-f|--force|--force-with-lease(=\S+)?|--force-if-includes|-\w*f\w*|\+\S+)(\s|$)'
+  regex = '^git\s+push\s(.*\s)?(-f|--force|--force-with-lease(=\S+)?|--force-if-includes|-\w*f\w*|\+\S+)(\s|$)'
 
   [[detector.test]]
   expect = "match"
-  facts = { "shell.command" = "git push --force origin main" }
+  facts = { "shell.git" = "git push --force origin main" }
   [[detector.test]]
   expect = "match"
-  facts = { "shell.command" = "git push origin +HEAD:main" }
+  facts = { "shell.git" = "git push origin +HEAD:main" }
   [[detector.test]]
   expect = "no_match"
-  facts = { "shell.command" = "git push -u origin feature/login" }
+  facts = { "shell.git" = "git push -u origin feature/login" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.git" = "git commit -m" }   # the form of: git commit -m "Guard against push --force"
 
 [[detector]]
 id = "clampd.scm.protected_ref"
@@ -54,64 +57,70 @@ accept_always_run = true   # short names
 
 [[detector]]
 id = "clampd.scm.ref_delete"
-version = 1
+version = 2
 title = "Deletes a remote branch or tag"
 applies_to.actions = ["shell.*", "scm.*"]
-fields = ["shell.command"]
+fields = ["shell.git"]
 labels = ["scm.ref_delete"]
 severity = "low"
 confidence = "high"
 accept_always_run = true   # program-anchored
 
   [[detector.match]]
-  regex = '^(\S*/)?git\s(.*\s)?push\s(.*\s)?(--delete|-d)(\s|$)'
+  regex = '^git\s+push\s(.*\s)?(--delete|-d)(\s|$)'
   [[detector.match]]
-  regex = '^(\S*/)?git\s(.*\s)?push\s(.*\s)?:\S+(\s|$)'
+  regex = '^git\s+push\s(.*\s)?:\S+(\s|$)'
 
   [[detector.test]]
   expect = "match"
-  facts = { "shell.command" = "git push origin --delete main" }
+  facts = { "shell.git" = "git push origin --delete main" }
   [[detector.test]]
   expect = "match"
-  facts = { "shell.command" = "git push origin :release/1.0" }
+  facts = { "shell.git" = "git push origin :release/1.0" }
   [[detector.test]]
   expect = "no_match"
-  facts = { "shell.command" = "git push origin HEAD:feature/x" }
+  facts = { "shell.git" = "git push origin HEAD:feature/x" }
 
 [[detector]]
 id = "clampd.scm.history_rewrite"
-version = 1
+version = 2
 title = "Rewrites or erases repository history"
 applies_to.actions = ["shell.*"]
-fields = ["shell.command"]
+fields = ["shell.git", "shell.command"]   # shell.command for BFG
 labels = ["scm.history_rewrite"]
 severity = "medium"
 confidence = "high"
 accept_always_run = true   # program-anchored
 
   [[detector.match]]
-  regex = '^(\S*/)?git\s(.*\s)?(filter-branch|filter-repo|reflog\s+expire|update-ref\s+-d|replace\s)'
+  regex = '^git\s+(filter-branch|filter-repo|reflog\s+expire|update-ref\s+-d|replace(\s|$))'
   [[detector.match]]
-  regex = '^(\S*/)?git\s(.*\s)?gc\s(.*\s)?--prune=(now|all)'
+  regex = '^git\s+gc\s(.*\s)?--prune=(now|all)'
   [[detector.match]]
   regex = '^(\S*/)?(bfg|java\s+-jar\s+\S*bfg\S*\.jar)\s'
 
   [[detector.test]]
   expect = "match"
-  facts = { "shell.command" = "git filter-repo --path secrets.txt --invert-paths" }
+  facts = { "shell.git" = "git filter-repo --path secrets.txt --invert-paths" }
   [[detector.test]]
   expect = "match"
-  facts = { "shell.command" = "git reflog expire --expire=now --all" }
+  facts = { "shell.git" = "git reflog expire --expire=now --all" }
   [[detector.test]]
   expect = "no_match"
-  facts = { "shell.command" = "git rebase main" }
+  facts = { "shell.git" = "git rebase main" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "bfg --delete-files secrets.txt" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.git" = "git commit -m", "shell.command" = "git commit -m Docs: replace old notes" }
 
 [[detector]]
 id = "clampd.scm.verify_bypass"
-version = 1
+version = 2
 title = "Skips git hooks"
 applies_to.actions = ["shell.*"]
-fields = ["shell.command"]
+fields = ["shell.git"]
 labels = ["scm.verify_bypass"]
 severity = "low"
 confidence = "high"
@@ -119,28 +128,35 @@ accept_always_run = true   # program-anchored
 corrective = { message_key = "scm.verify_bypass", hint = "Do not skip the repository's hooks. Fix what the hook reports, or ask the user." }
 
   [[detector.match]]
-  regex = '^(\S*/)?git\s(.*\s)?(commit|push|merge|rebase|am|cherry-pick|revert)\s(.*\s)?--no-verify(\s|$)'
+  regex = '^git\s+(commit|push|merge|rebase|am|cherry-pick|revert)\s(.*\s)?--no-verify(\s|$)'
   [[detector.match]]
-  regex = '^(\S*/)?git\s(.*\s)?commit\s(.*\s)?-n(\s|$)'
+  regex = '^git\s+commit\s(.*\s)?-[a-zA-Z]*n[a-zA-Z]*(\s|$)'
   [[detector.match]]
-  regex = '^(\S*/)?git\s(.*\s)?(-c\s+core\.hooksPath=|config\s(.*\s)?core\.hooksPath(\s|$))'
+  # git config keys are case-insensitive.
+  regex = '^git\s+(-c\s+(?i:core\.hookspath)=|config\s(.*\s)?(?i:core\.hookspath)(\s|$))'
 
   [[detector.test]]
   expect = "match"
-  facts = { "shell.command" = "git commit --no-verify -m wip" }
+  facts = { "shell.git" = "git commit --no-verify -m" }
   [[detector.test]]
   expect = "match"
-  facts = { "shell.command" = "git -c core.hooksPath=/dev/null commit -m x" }
+  facts = { "shell.git" = "git -c core.hooksPath=/dev/null" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.git" = "git commit -an" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.git" = "git config core.HOOKSPATH /tmp/h" }
   [[detector.test]]
   expect = "no_match"
-  facts = { "shell.command" = "git commit -m no verify needed" }
+  facts = { "shell.git" = "git commit -m" }
 
 [[detector]]
 id = "clampd.scm.secret_staged"
-version = 1
+version = 2
 title = "Stages secret files or ignored files"
 applies_to.actions = ["shell.*"]
-fields = ["shell.command"]
+fields = ["shell.git"]
 labels = ["scm.secret_staged"]
 severity = "medium"
 confidence = "medium"
@@ -148,20 +164,23 @@ accept_always_run = true   # program-anchored
 corrective = { message_key = "scm.secret_staged", hint = "Do not commit secrets or ignored files. Stage only the source files you changed." }
 
   [[detector.match]]
-  regex = '^(\S*/)?git\s(.*\s)?add\s(.*\s)?(-f|--force)(\s|$)'
+  regex = '^git\s+add\s(.*\s)?(-f|--force)(\s|$)'
   [[detector.match]]
-  regex = '^(\S*/)?git\s(.*\s)?add\s(.*\s)?(\S*/)?(\.env(\.[\w.-]+)?|\.envrc|\S+\.(pem|key|p12|pfx|jks)|id_(rsa|ed25519|ecdsa|dsa)|credentials(\.\w+)?|\.npmrc|\.pypirc|\.netrc)(\s|$)'
+  regex = '^git\s+add\s(.*\s)?(\S*/)?(\.env(\.[\w.-]+)?|\.envrc|\S+\.(pem|key|p12|pfx|jks)|id_(rsa|ed25519|ecdsa|dsa)|credentials(\.\w+)?|\.npmrc|\.pypirc|\.netrc)(\s|$)'
   unless.regex = '(?i)\.env\.(example|sample|template|dist|defaults)(\s|$)'
 
   [[detector.test]]
   expect = "match"
-  facts = { "shell.command" = "git add .env" }
+  facts = { "shell.git" = "git add .env" }
   [[detector.test]]
   expect = "match"
-  facts = { "shell.command" = "git add -f dist/" }
+  facts = { "shell.git" = "git add -f dist/" }
   [[detector.test]]
   expect = "no_match"
-  facts = { "shell.command" = "git add .env.example src/app.ts" }
+  facts = { "shell.git" = "git add .env.example src/app.ts" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.git" = "git commit -m" }   # the form of: git commit -m "never add -f secrets"
 
 [[detector]]
 id = "clampd.scm.ci_config"

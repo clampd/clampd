@@ -845,6 +845,96 @@ impl Lexer {
     }
 }
 
+/// `shell.git` for one `git` command, from its words after `git` (doc 08
+/// §5.5). git's own options before the subcommand are skipped as git reads
+/// them (`-C dir`, `--git-dir dir`, `-c key=value`, also when a value has
+/// spaces), and the message values of commit, tag, merge, notes and stash
+/// (`-m`, `-am`, `--message=`, `-F`, `--file`) are dropped. So
+/// `git commit -m "replace push --force"` is `git commit -m`, never
+/// `git replace` or a force push. Each `-c key=value` is its own
+/// `git -c key=value` form.
+fn git_forms(args: &[String]) -> Vec<String> {
+    let mut forms = Vec::new();
+    let mut i = 0;
+    while let Some(a) = args.get(i) {
+        match a.as_str() {
+            "-c" | "--config-env" => {
+                if let Some(v) = args.get(i + 1) {
+                    forms.push(format!("git -c {}", one_line(v)));
+                }
+                i += 2;
+            }
+            "-C" | "--git-dir" | "--work-tree" | "--namespace" | "--super-prefix"
+            | "--attr-source" => {
+                i += 2;
+            }
+            s if s.starts_with('-') => {
+                if let Some(v) = s.strip_prefix("--config-env=") {
+                    forms.push(format!("git -c {}", one_line(v)));
+                }
+                i += 1;
+            }
+            _ => break,
+        }
+    }
+    let Some(sub) = args.get(i) else {
+        forms.push("git".to_owned());
+        return forms;
+    };
+    let message = matches!(sub.as_str(), "commit" | "tag" | "merge" | "notes" | "stash");
+    let mut out: Vec<&str> = vec!["git", sub];
+    let mut rest = args.iter().skip(i + 1);
+    let mut operands = false;
+    while let Some(w) = rest.next() {
+        let w = w.as_str();
+        if message && !operands {
+            match w {
+                "--" => operands = true,
+                "-m" | "--message" | "-F" | "--file" => {
+                    out.push(w);
+                    rest.next();
+                    continue;
+                }
+                _ if w.starts_with("--message=") || w.starts_with("--file=") => {
+                    out.push(w.split('=').next().unwrap_or(w));
+                    continue;
+                }
+                _ if w.len() > 2 && w.starts_with('-') && !w.starts_with("--") => {
+                    // A cluster such as `-am`: the value is the rest of the
+                    // word, or the next word when `m` or `F` ends it.
+                    if let Some(k) = w
+                        .char_indices()
+                        .skip(1)
+                        .find(|&(_, c)| c == 'm' || c == 'F')
+                        .map(|(k, _)| k)
+                    {
+                        out.push(w.get(..=k).unwrap_or(w));
+                        if k + 1 == w.len() {
+                            rest.next();
+                        }
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push(w);
+    }
+    forms.push(
+        out.iter()
+            .map(|w| one_line(w))
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+    forms
+}
+
+/// A word with its whitespace runs as single spaces, so a value with
+/// spaces stays one word's worth of text in `shell.git`.
+fn one_line(w: &str) -> String {
+    w.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// A here-document's delimiter after `<<` at `from`: (delimiter without
 /// quotes, `<<-` tab stripping, the index after it).
 fn heredoc_delim(c: &[char], from: usize) -> (String, bool, usize) {
@@ -1109,6 +1199,11 @@ impl Shell<'_, '_> {
             self.out
                 .push_str(Fact::ShellCommand, &eff.join(" "), self.source);
             let args = eff.get(1..).unwrap_or_default();
+            if prog == "git" {
+                for form in git_forms(args) {
+                    self.out.push_str(Fact::ShellGit, &form, self.source);
+                }
+            }
             let interpreter = INTERPRETERS.contains(&prog.as_str());
             let stdin_program = interpreter && reads_program_from_stdin(&prog, args);
             // In `shell.pipeline` an interpreter that gets its program from an

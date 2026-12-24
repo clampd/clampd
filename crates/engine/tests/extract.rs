@@ -293,6 +293,59 @@ fn heredocs_and_comments_inside_substitutions() {
 }
 
 #[test]
+fn git_subcommand_and_messages() {
+    let git = |cmd: &str| strs(&shell(cmd), Fact::ShellGit);
+    // Words in a message are not a subcommand or a flag.
+    assert_eq!(
+        git("git commit -m \"Docs: replace old notes\""),
+        ["git commit -m"]
+    );
+    assert_eq!(
+        git("git commit -am 'Guard against push --force'"),
+        ["git commit -am"]
+    );
+    assert_eq!(
+        git("git commit --message='never add -f secrets' -n"),
+        ["git commit --message -n"]
+    );
+    assert_eq!(
+        git("git commit -mwip -F msg.txt --no-verify"),
+        ["git commit -m -F --no-verify"]
+    );
+    assert_eq!(
+        git("git tag -a v1 -m 'filter-branch notes'"),
+        ["git tag -a v1 -m"]
+    );
+    assert_eq!(
+        git("git commit -m \"$(cat <<'EOF'\nreplace it's\nEOF\n)\""),
+        ["git commit -m"]
+    );
+    // git's own options cannot hide the subcommand, even with spaces in a value.
+    assert_eq!(
+        git("git -c 'x=a b' push --force"),
+        ["git -c x=a b", "git push --force"]
+    );
+    assert_eq!(
+        git("/usr/bin/git -C /repo --no-pager push -f"),
+        ["git push -f"]
+    );
+    assert_eq!(
+        git("git --git-dir .git --work-tree . config --list"),
+        ["git config --list"]
+    );
+    assert_eq!(
+        git("git -c core.hooksPath=/dev/null commit -m x"),
+        ["git -c core.hooksPath=/dev/null", "git commit -m"]
+    );
+    assert_eq!(git("sudo git push origin +main"), ["git push origin +main"]);
+    // After `--`, words are paths, kept as they are.
+    assert_eq!(git("git commit -- -m"), ["git commit -- -m"]);
+    // Other subcommands keep their words: `-m` is not a message for `branch`.
+    assert_eq!(git("git branch -m old new"), ["git branch -m old new"]);
+    assert!(git("ls -la").is_empty());
+}
+
+#[test]
 fn unterminated_quote_is_a_failure_not_clean() {
     let f = shell("echo \"abc");
     assert_eq!(f.failures.len(), 1, "{f:?}");

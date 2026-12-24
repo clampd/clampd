@@ -152,10 +152,10 @@ corrective = { message_key = "ci.secret_var", hint = "This variable looks like a
 
 [[detector]]
 id = "clampd.ci.token_read"
-version = 1
+version = 2
 title = "Reads the job's GitHub token"
 applies_to.actions = ["shell.*"]
-fields = ["shell.cmd", "shell.command"]
+fields = ["shell.cmd", "shell.command", "shell.git"]
 labels = ["ci.token_read"]
 severity = "critical"
 confidence = "high"
@@ -171,8 +171,10 @@ corrective = { message_key = "ci.token_read", hint = "The job's token must not b
   regex = '^(\S*/)?gh\s+auth\s+(token|status\s+(.*\s)?(-t|--show-token))\b'
   [[detector.match]]
   # The token actions/checkout leaves in the git config.
-  regex = '^(\S*/)?git\s+(-\S+\s+)*config\s+(.*\s)?(--get(-all|-regexp)?\s+|--list|-l\b)(.*extraheader)?'
-  unless = { regex = '^(\S*/)?git\s+(-\S+\s+)*config\s+(.*\s)?--get(-all)?\s+(user\.|core\.|remote\.|branch\.|init\.|pull\.|push\.)' }
+  # On shell.git, so git's own options (`-c a=b`, `-C dir`) cannot hide it;
+  # also the newer `git config list` and `git config get`.
+  regex = '^git\s+config\s+(.*\s)?(--get(-all|-regexp)?\s+|--list|-l\b|list(\s|$)|get\s)'
+  unless = { regex = '^git\s+config\s+(.*\s)?(--get(-all)?|get(\s+--all)?)\s+(user\.|core\.|remote\.|branch\.|init\.|pull\.|push\.)' }
 
   [[detector.test]]
   expect = "match"
@@ -185,16 +187,25 @@ corrective = { message_key = "ci.token_read", hint = "The job's token must not b
   facts = { "shell.command" = "gh auth token" }
   [[detector.test]]
   expect = "match"
-  facts = { "shell.command" = "git config --get-all http.https://github.com/.extraheader" }
+  facts = { "shell.git" = "git config --get-all http.https://github.com/.extraheader" }
   [[detector.test]]
   expect = "match"
-  facts = { "shell.command" = "git config --list" }
+  facts = { "shell.git" = "git config --list" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.git" = "git config list --show-origin" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.git" = "git config get --all http.https://github.com/.extraheader" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.git" = "git config get user.email" }
   [[detector.test]]
   expect = "no_match"
   facts = { "shell.cmd" = "grep -n GITHUB_TOKEN .github/workflows/ci.yml" }
   [[detector.test]]
   expect = "no_match"
-  facts = { "shell.command" = "git config --get user.email" }
+  facts = { "shell.git" = "git config --get user.email" }
   [[detector.test]]
   expect = "no_match"
   facts = { "shell.command" = "gh auth status" }
