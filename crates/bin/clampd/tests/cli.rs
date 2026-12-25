@@ -57,7 +57,7 @@ fn baseline_lints_and_tests_clean() {
     let dir = tempfile::tempdir().expect("tempdir");
     let o = clampd(dir.path(), &["policy", "lint"]);
     assert_eq!(code(&o), 0, "{}", stdout(&o));
-    assert!(stdout(&o).contains("clampd/baseline 0.3.0"));
+    assert!(stdout(&o).contains("clampd/baseline 0.3.1"));
     let o = clampd(dir.path(), &["policy", "test", "--mode", "ci", "--json"]);
     assert_eq!(code(&o), 0, "{}", stdout(&o));
     let r: serde_json::Value = serde_json::from_slice(&o.stdout).expect("json");

@@ -117,3 +117,30 @@ fn mask_as_needs_the_redact_tag_and_plain_regex_blocks() {
         Some("a «masked: thing» «masked: thing» b")
     );
 }
+
+/// 0.3.1: a BEGIN line without key data after it (code, a fixture, a
+/// script that writes one) masks only that line, never the rest of the
+/// text; a key with PEM headers or `\n` escapes is masked whole.
+#[test]
+fn a_key_header_in_code_masks_only_the_key_not_the_text_after_it() {
+    let code = "if line == \"-----BEGIN RSA PRIVATE KEY-----\":\n    start = True\nelif line == \"-----END RSA PRIVATE KEY-----\":\n    done = True\n"; // gitleaks:allow (synthetic test value)
+    let out = masked(code);
+    assert!(out.contains("    start = True\nelif line == "), "{out}");
+    assert!(out.contains("    done = True\n"), "{out}");
+
+    let script = "echo \"-----BEGIN OPENSSH PRIVATE KEY-----\" > id\nchmod 600 id\nclampd install --observe\n"; // gitleaks:allow (synthetic test value)
+    assert!(
+        masked(script).ends_with("\" > id\nchmod 600 id\nclampd install --observe\n"),
+        "{}",
+        masked(script)
+    );
+
+    let pem = "a\n-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00FF\n\nMIIEow==\n-----END RSA PRIVATE KEY-----\nb"; // gitleaks:allow (synthetic test value)
+    assert_eq!(masked(pem), "a\n«masked: private key»\nb");
+
+    let json = r#"{"private_key": "-----BEGIN PRIVATE KEY-----\nMIIEvQ==\n-----END PRIVATE KEY-----\n", "client_email": "x"}"#; // gitleaks:allow (synthetic test value)
+    assert_eq!(
+        masked(json),
+        r#"{"private_key": "«masked: private key»\n", "client_email": "x"}"#
+    );
+}
