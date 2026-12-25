@@ -303,8 +303,10 @@ pub struct PolicyOptions {
     pub strictness: Strictness,
     /// Most ungated guardrails one call may have to evaluate (p99 lever, S5).
     pub max_ungated: usize,
-    /// Skip inline tests (doc 10 §5.3, OI-46). The default runs them.
-    pub skip_inline_tests: bool,
+    /// The sources' digest already passed a full compile with this engine
+    /// (doc 10 §5.3, OI-46, OI-89): skip inline tests and strict schema
+    /// validation, which would give the same result. The default runs both.
+    pub verified: bool,
 }
 
 impl Default for PolicyOptions {
@@ -312,7 +314,7 @@ impl Default for PolicyOptions {
         Self {
             strictness: Strictness::Strict,
             max_ungated: 64,
-            skip_inline_tests: false,
+            verified: false,
         }
     }
 }
@@ -554,22 +556,26 @@ pub fn compile_with(
             ));
         }
     }
-    let result = Validator::new(schema.clone()).validate(&full, ValidationMode::Strict);
-    for e in result.validation_errors() {
-        let id = e.policy_id().to_string();
-        errors.push(err(
-            sources_of.get(&id).map_or("", String::as_str),
-            Some(&id),
-            format!("schema: {e}"),
-        ));
-    }
-    for w in result.validation_warnings() {
-        let id = w.policy_id().to_string();
-        warnings.push(CompileWarning {
-            source: sources_of.get(&id).cloned().unwrap_or_default(),
-            rule: id,
-            message: format!("schema: {w}"),
-        });
+    // A verified digest already passed this validation with this engine and
+    // the same schema; it is about a third of the hook's time (OI-89).
+    if !options.verified {
+        let result = Validator::new(schema.clone()).validate(&full, ValidationMode::Strict);
+        for e in result.validation_errors() {
+            let id = e.policy_id().to_string();
+            errors.push(err(
+                sources_of.get(&id).map_or("", String::as_str),
+                Some(&id),
+                format!("schema: {e}"),
+            ));
+        }
+        for w in result.validation_warnings() {
+            let id = w.policy_id().to_string();
+            warnings.push(CompileWarning {
+                source: sources_of.get(&id).cloned().unwrap_or_default(),
+                rule: id,
+                message: format!("schema: {w}"),
+            });
+        }
     }
     if !errors.is_empty() {
         return Err(errors);
@@ -663,7 +669,7 @@ pub fn compile_with(
         by_group,
         authorizer: Authorizer::new(),
     };
-    for (source, id, t) in tests.into_iter().filter(|_| !options.skip_inline_tests) {
+    for (source, id, t) in tests.into_iter().filter(|_| !options.verified) {
         if let Err(message) = set.run_inline_test(&id, &t) {
             errors.push(err(&source, Some(&id), format!("inline test: {message}")));
         }

@@ -342,9 +342,11 @@ pub struct CompileOptions {
     pub strictness: Strictness,
     /// Host lists `host_in_list` may name.
     pub host_lists: HostLists,
-    /// Skip inline tests: only for sources whose digest already passed them
-    /// (doc 10 §5.3, OI-46). The default runs them.
-    pub skip_inline_tests: bool,
+    /// The sources' digest already passed a full compile with this engine
+    /// (doc 10 §5.3, OI-46, OI-89): skip inline tests, and build regexes on
+    /// first use instead of validating them all up front. The default does
+    /// the full compile.
+    pub verified: bool,
 }
 
 /// Compile pack sources strictly (warnings are errors). Runs every inline
@@ -358,7 +360,7 @@ pub fn compile_with(
     sources: &[Source],
     options: CompileOptions,
 ) -> Result<Compiled, Vec<CompileError>> {
-    let result = compile_inner(sources, &options.host_lists, options.skip_inline_tests)?;
+    let result = compile_inner(sources, &options.host_lists, options.verified)?;
     let warnings = crate::pack::enforce(options.strictness, result.warnings)?;
     Ok(Compiled {
         set: result.set,
@@ -369,7 +371,7 @@ pub fn compile_with(
 fn compile_inner(
     sources: &[Source],
     lists: &HostLists,
-    skip_inline_tests: bool,
+    verified: bool,
 ) -> Result<Compiled, Vec<CompileError>> {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
@@ -390,7 +392,7 @@ fn compile_inner(
         };
         for d in file.detector {
             let id = d.id.clone();
-            match compile_detector(&src.name, d, lists, &mut warnings) {
+            match compile_detector(&src.name, d, lists, verified, &mut warnings) {
                 Ok((det, det_tests)) => {
                     if detectors.iter().any(|x| x.id == det.id) {
                         errors.push(CompileError {
@@ -421,7 +423,7 @@ fn compile_inner(
         detectors,
         prefilter,
     };
-    for (idx, source, test) in tests.into_iter().filter(|_| !skip_inline_tests) {
+    for (idx, source, test) in tests.into_iter().filter(|_| !verified) {
         if let Err(message) = set.run_inline_test(idx, &test) {
             let rule = set.detectors.get(idx).map(|d| d.id.to_string());
             errors.push(CompileError {
@@ -442,6 +444,7 @@ fn compile_detector(
     source: &str,
     d: DetectorSpec,
     lists: &HostLists,
+    verified: bool,
     warnings: &mut Vec<CompileWarning>,
 ) -> Result<(Detector, Vec<TestSpec>), String> {
     let id = RuleId::from_str(&d.id).map_err(|_| format!("bad detector id {:?}", d.id))?;
@@ -524,14 +527,14 @@ fn compile_detector(
                 let c: Conditions = u
                     .try_into()
                     .map_err(|e: toml::de::Error| format!("unless: {e}"))?;
-                Some(AllOf::compile(c, d.unicode, lists)?)
+                Some(AllOf::compile(c, d.unicode, lists, verified)?)
             }
             None => None,
         };
         let c: Conditions = toml::Value::Table(table)
             .try_into()
             .map_err(|e: toml::de::Error| e.to_string())?;
-        let all = AllOf::compile(c, d.unicode, lists)?;
+        let all = AllOf::compile(c, d.unicode, lists, verified)?;
         if all.is_empty() {
             return Err("a match block needs at least one positive condition".into());
         }

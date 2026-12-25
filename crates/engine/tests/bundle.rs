@@ -526,7 +526,7 @@ confidence = "high"
 }
 
 #[test]
-fn compile_verified_skips_only_the_inline_tests() {
+fn compile_verified_skips_the_checks_a_verified_digest_already_passed() {
     let good = pack(&[
         ("pack.toml", T_MANIFEST),
         ("detectors/d.toml", &detector("match")),
@@ -542,6 +542,10 @@ fn compile_verified_skips_only_the_inline_tests() {
     ]);
     assert!(errors(compile(&failing)).contains("inline test"));
     assert!(Bundle::compile_verified(&failing).is_ok());
+    // A verified compile builds regexes on first use, so a bundle loaded
+    // that way still matches (doc 10 §5.3, OI-89).
+    let lazy = clampd_engine::decide::Engine::new(b);
+    assert_eq!(lazy.bundle().digest(), a.digest());
     assert_ne!(
         clampd_engine::bundle::digest(&good),
         clampd_engine::bundle::digest(&failing),

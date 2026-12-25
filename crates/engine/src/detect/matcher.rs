@@ -28,7 +28,9 @@ pub(super) enum Val<'a> {
     Int(i64),
 }
 
-/// A regex compiled on first use; `compile` validates and pre-fills it.
+/// A regex compiled on first use. A full compile validates and pre-fills
+/// it; a verified bundle (doc 10 §5.3, OI-89) leaves it empty, so only the
+/// regexes the prefilter selects for a call are ever built.
 pub(super) struct LazyRegex {
     src: String,
     unicode: bool,
@@ -45,10 +47,12 @@ fn build_regex(src: &str, unicode: bool) -> Result<Regex, regex::Error> {
 }
 
 impl LazyRegex {
-    fn new(src: &str, unicode: bool) -> Result<Self, String> {
-        let re = build_regex(src, unicode).map_err(|e| format!("regex {src:?}: {e}"))?;
+    fn new(src: &str, unicode: bool, verified: bool) -> Result<Self, String> {
         let cell = OnceLock::new();
-        let _ = cell.set(Some(re));
+        if !verified {
+            let re = build_regex(src, unicode).map_err(|e| format!("regex {src:?}: {e}"))?;
+            let _ = cell.set(Some(re));
+        }
         Ok(Self {
             src: src.to_owned(),
             unicode,
@@ -319,16 +323,21 @@ pub(super) struct AllOf {
 }
 
 impl AllOf {
-    pub(super) fn compile(c: Conditions, unicode: bool, lists: &HostLists) -> Result<Self, String> {
+    pub(super) fn compile(
+        c: Conditions,
+        unicode: bool,
+        lists: &HostLists,
+        verified: bool,
+    ) -> Result<Self, String> {
         let case_sensitive = c.case_sensitive.unwrap_or(false);
         let mut conds = Vec::new();
         if let Some(r) = c.regex {
-            conds.push(Cond::Regex(LazyRegex::new(&r, unicode)?));
+            conds.push(Cond::Regex(LazyRegex::new(&r, unicode, verified)?));
         }
         if let Some(rs) = c.regex_set {
             conds.push(Cond::RegexSet(
                 rs.iter()
-                    .map(|r| LazyRegex::new(r, unicode))
+                    .map(|r| LazyRegex::new(r, unicode, verified))
                     .collect::<Result<_, _>>()?,
             ));
         }

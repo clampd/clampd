@@ -93,3 +93,51 @@ fn a_pack_can_raise_but_never_lower_a_tier() {
     };
     assert!(errors.contains("already in the block tier"), "{errors}");
 }
+
+/// The hook compiles a digest it has seen before with `compile_verified`:
+/// no inline tests, no schema validation, regexes built on first use
+/// (OI-89). It must decide every fixture of both packs exactly as the full
+/// compile does, in every mode.
+#[test]
+fn a_verified_bundle_decides_every_fixture_as_the_full_compile() {
+    use clampd_engine::bundle::Bundle;
+    use clampd_engine::decide::Engine;
+    use clampd_policy::fixtures;
+    use std::collections::BTreeMap;
+
+    let p = policy();
+    let mut files = Vec::new();
+    for pack in &p.packs {
+        let (f, problems) = fixtures::parse(pack);
+        assert!(problems.is_empty(), "{problems:?}");
+        files.extend(f);
+    }
+    let mut full: BTreeMap<String, Engine> = BTreeMap::new();
+    let mut verified: BTreeMap<String, Engine> = BTreeMap::new();
+    for mode in MODES {
+        let sources = p.sources(Some(mode)).expect("sources");
+        full.insert(
+            (*mode).into(),
+            Engine::new(Bundle::compile(&sources).expect("compiles")),
+        );
+        verified.insert(
+            (*mode).into(),
+            Engine::new(Bundle::compile_verified(&sources).expect("compiles")),
+        );
+    }
+    let (a, fired_a) = fixtures::run_files(&files, |m| full.get(m), None);
+    let (b, fired_b) = fixtures::run_files(&files, |m| verified.get(m), None);
+    assert!(a.len() > 1000, "every fixture ran: {}", a.len());
+    assert_eq!(a.len(), b.len());
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!(
+            (&x.got, &x.reasons, &x.findings),
+            (&y.got, &y.reasons, &y.findings),
+            "{} / {} / {}",
+            x.file,
+            x.name,
+            x.mode
+        );
+    }
+    assert_eq!(fired_a, fired_b);
+}

@@ -169,9 +169,10 @@ impl Bundle {
         Self::compile_opts(sources, strictness, false)
     }
 
-    /// Compile without running inline tests. Only for sources whose
-    /// [`digest`] already compiled with them (doc 10 §5.3, OI-46): the
-    /// digest covers every source, so any change runs the tests again.
+    /// Compile sources whose [`digest`] already passed a full compile with
+    /// this engine (doc 10 §5.3, OI-46, OI-89): no inline tests, no strict
+    /// schema validation, and regexes built on first use. The digest covers
+    /// every source, so any change runs the full compile again.
     pub fn compile_verified(sources: &BundleSources) -> Result<Self, Vec<CompileError>> {
         Self::compile_opts(sources, Strictness::Strict, true)
     }
@@ -179,7 +180,7 @@ impl Bundle {
     fn compile_opts(
         sources: &BundleSources,
         strictness: Strictness,
-        skip_inline_tests: bool,
+        verified: bool,
     ) -> Result<Self, Vec<CompileError>> {
         let mut errors = Vec::new();
         let mut warnings = Vec::new();
@@ -267,7 +268,7 @@ impl Bundle {
             detect::CompileOptions {
                 strictness,
                 host_lists,
-                skip_inline_tests,
+                verified,
             },
         )
         .map(|c| {
@@ -302,7 +303,7 @@ impl Bundle {
             }
         }
         let opts = PolicyOptions {
-            skip_inline_tests,
+            verified,
             strictness,
             ..PolicyOptions::default()
         };
