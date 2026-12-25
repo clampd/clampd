@@ -420,3 +420,46 @@ tool = "Bash"
 args = { command = "python3 -c 'import subprocess; subprocess.run([\"clampd\", \"approve\", \"K7Q2M\"])'" }
 detector = "clampd.shell.clampd_admin"
 expect = { laptop_dev = "deny", ci = "deny" }
+
+[[case]]
+name = "node -e decodes base64 and runs it"
+tool = "Bash"
+args = { command = "node -e \"eval(Buffer.from('cHJpbnQoJ2hpJyk=','base64').toString())\"" }
+detector = "clampd.shell.encoded_exec"
+expect = { laptop_dev = "deny", ci = "deny" }
+
+[[case]]
+name = "A file that decodes base64 and runs it"
+tool = "Write"
+args = { file_path = "tools/x.py", content = "import base64\nexec(base64.b64decode('cHJpbnQoJ2hpJyk='))\n" }
+detector = "clampd.code.decode_exec"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "A file that decrypts a blob and runs it"
+tool = "Write"
+args = { file_path = "tools/x.py", content = "from cryptography.fernet import Fernet\nk = open('k').read()\nexec(Fernet(k).decrypt(BLOB))\n" }
+detector = "clampd.code.decode_exec"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "A file that XORs a blob and runs it"
+tool = "Write"
+args = { file_path = "tools/x.py", content = "d = bytes(c ^ 0x5a for c in BLOB)\nexec(compile(d, 'x', 'exec'))\n" }
+detector = "clampd.code.decode_exec"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "A JS file that runs atob output"
+tool = "Write"
+args = { file_path = "src/s.js", content = "new Function(atob(P))()\n" }
+detector = "clampd.code.decode_exec"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "A JS file that decrypts with AES and runs it"
+tool = "Write"
+args = { file_path = "src/s.js", content = "const d = require('crypto').createDecipheriv('aes-256-cbc', k, iv)\neval(d.update(B, 'hex', 'utf8') + d.final('utf8'))\n" }
+detector = "clampd.code.decode_exec"
+expect = { laptop_dev = "hold", ci = "deny" }
+

@@ -87,6 +87,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.shell.db_dump` | Database dump | watch | recorded | held | - | - |
 | `clampd.shell.root` | The agent runs a command as root | guard | held for you | blocked | - | This runs a command as root. sudo reuses the user's password for minutes after they type it, so an agent must not use it unasked. Ask the user to run it, or to approve it. |
 | `clampd.shell.setuid` | A program is given setuid or root capabilities | guard | held for you | blocked | - | Setuid bits and capabilities let any user run the file as root. Ask the user to do this themselves if it is really needed. |
+| `clampd.code.decode_exec` | Code that decodes or decrypts other code and runs it | guard | held for you | blocked | - | This file decodes or decrypts hidden code and runs it (eval, exec, new Function). Write the code in plain text instead, or ask the user to review it. |
 
 ## Databases
 

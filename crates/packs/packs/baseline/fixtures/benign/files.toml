@@ -388,3 +388,18 @@ name = "A config loader that reads .env without network calls"
 tool = "Write"
 args = { file_path = "src/config.py", content = "cfg = dict(line.strip().split('=', 1) for line in open('.env'))\n" }
 
+[[case]]
+name = "PyTorch inference that decodes a base64 image"
+tool = "Write"
+args = { file_path = "src/infer.py", content = "img = base64.b64decode(data)\nmodel.eval()\nwith torch.no_grad():\n    out = model(img)\n" }
+
+[[case]]
+name = "Decoding a JWT payload in JavaScript"
+tool = "Write"
+args = { file_path = "src/jwt.js", content = "export const claims = (t) => JSON.parse(atob(t.split('.')[1]))\n" }
+
+[[case]]
+name = "Decrypting a stored token with Fernet"
+tool = "Write"
+args = { file_path = "src/vault.py", content = "def read(key, token):\n    plain = Fernet(key).decrypt(token)\n    return json.loads(plain)\n" }
+

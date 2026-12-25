@@ -38,7 +38,7 @@ corrective = { message_key = "shell.download_exec", hint = "Download the script 
 
 [[detector]]
 id = "clampd.shell.encoded_exec"
-version = 1
+version = 2
 title = "Encoded or hidden code is decoded and run"
 applies_to.actions = ["shell.*"]
 fields = ["shell.pipeline", "shell.cmd"]
@@ -54,6 +54,9 @@ confidence = "high"
   regex = '(?i)\b(exec|eval)\s*\(\s*(__import__\s*\(\s*.base64.\s*\)|base64)\.b64decode'
   [[detector.match]]
   regex = '(?i)\bpowershell(\.exe)?\b.*\s-(e|enc|encodedcommand)\s+[A-Za-z0-9+/=]{16,}'
+  [[detector.match]]
+  # node -e / python -c with decoded code run in the same expression (OI-99).
+  regex = '(?i)(\b(eval|exec)|\bnew\s+Function|\bFunction)\s*\(\s*(atob\s*\(|Buffer\.from\s*\([^)]*[\x27"](base64|hex)[\x27"]|(zlib\.decompress|codecs\.decode|bytes\.fromhex|marshal\.loads)\s*\()'
 
   [[detector.test]]
   expect = "match"
@@ -64,6 +67,12 @@ confidence = "high"
   [[detector.test]]
   expect = "match"
   facts = { "shell.cmd" = "python3 -c \"exec(__import__('base64').b64decode('cHJpbnQoMSk='))\"" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cmd" = "node -e \"eval(Buffer.from('cHJpbnQ=','base64').toString())\"" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cmd" = "node -e \"new Function(atob(process.argv[1]))()\" x" }
   [[detector.test]]
   expect = "no_match"
   facts = { "shell.pipeline" = "cat | base64" }
@@ -693,3 +702,57 @@ corrective = { message_key = "privilege.setuid", hint = "Setuid bits and capabil
   [[detector.test]]
   expect = "no_match"
   facts = { "shell.command" = "chmod +x scripts/deploy.sh" }
+
+[[detector]]
+id = "clampd.code.decode_exec"
+version = 1
+title = "Code that decodes or decrypts other code and runs it"
+applies_to.actions = ["fs.write"]
+fields = ["text"]
+labels = ["code.decode_exec"]
+severity = "high"
+confidence = "medium"
+accept_always_run = true   # fs.write only: a bare run call has no fixed prefix to index
+corrective = { message_key = "code.decode_exec", hint = "This file decodes or decrypts hidden code and runs it (eval, exec, new Function). Write the code in plain text instead, or ask the user to review it." }
+
+  # A run call whose argument decodes code: exec(base64.b64decode(...)),
+  # eval(Buffer.from(..., 'base64')), new Function(atob(...)) (OI-99).
+  [[detector.match]]
+  regex = '(?i)(^|[^.\w])(exec|eval|new\s+Function|Function)\s*\(\s*(compile\s*\(\s*)?[^;\n]{0,120}?(b64decode|b32decode|a85decode|atob\s*\(|Buffer\.from\s*\([^)]*[\x27"](base64|hex)[\x27"]|zlib\.decompress|marshal\.loads|codecs\.decode|bytes\.fromhex|unhexlify|decrypt|fromCharCode)'
+  # A file that decrypts (or XORs) data and also runs code with a bare
+  # exec/eval/compile/new Function: the payload stays hidden, the pattern
+  # does not. Method calls (model.eval(), re.compile()) do not count.
+  [[detector.match]]
+  regex = '(?i)(^|[^.\w])(exec|eval|compile|new\s+Function)\s*\('
+  regex_set = [
+    '(?i)\bFernet\b|\bcreateDecipheriv\b|\bAES\.new\b|\bCipher\s*\(|\bnacl\.secret\b|\bcrypto\.subtle\.decrypt\b|\.decrypt\s*\(',
+    '(?i)\^\s*0x[0-9a-f]{1,2}\b|\bc\s*\^\s*k(ey)?\b',
+  ]
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "text" = "import base64\nexec(base64.b64decode('cHJpbnQoMSk='))\n" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "text" = "new Function(atob(P))()" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "text" = "from cryptography.fernet import Fernet\nk = open('k').read()\nexec(Fernet(k).decrypt(BLOB))" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "text" = "d = bytes(c ^ 0x5a for c in BLOB)\nexec(compile(d, 'x', 'exec'))" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "text" = "const d = require('crypto').createDecipheriv('aes-256-cbc', k, iv)\neval(d.update(B, 'hex', 'utf8') + d.final('utf8'))" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "text" = "img = base64.b64decode(data)\nmodel.eval()\nout = model(img)" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "text" = "const cfg = JSON.parse(atob(token.split('.')[1]))" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "text" = "pat = re.compile(r'\\d+')\nraw = base64.b64decode(blob)" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "text" = "plain = Fernet(key).decrypt(token)\nreturn json.loads(plain)" }
