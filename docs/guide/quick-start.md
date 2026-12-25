@@ -17,7 +17,7 @@ There is no `curl | sh` installer. Clampd blocks that pattern for agents, and we
 clampd install --observe
 ```
 
-This adds one entry to `~/.claude/settings.json` (backed up first; nothing else in the file changes) and checks that the hook answers correctly. In observe mode every call is checked and recorded, and none is blocked. Restart open Claude Code sessions.
+This adds Clampd's hook to `~/.claude/settings.json` (backed up first; nothing else in the file changes) and checks that the hook answers correctly. The hook runs before each tool call, after it (to mask secrets in what the tool returned), and when you send a message (to stop one with a secret in it). Running `clampd install` again after an upgrade adds any hook entries a newer version needs. In observe mode every call is checked and recorded, and none is blocked. Restart open Claude Code sessions.
 
 `--project` writes the repository's `.claude/settings.json` instead; `--local` writes `.claude/settings.local.json`.
 

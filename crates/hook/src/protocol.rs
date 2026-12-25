@@ -64,9 +64,41 @@ pub struct HookCall {
 pub enum Parsed {
     /// A call to decide.
     Call(HookCall),
-    /// A valid event that is not a decision point (for example
-    /// `PostToolUse` when installed by hand): answered with no output.
+    /// A tool's output to mask before the model reads it (Claude Code
+    /// `PostToolUse`, doc 12 §6).
+    Output(ToolOutput),
+    /// A prompt to check before it reaches the model (Claude Code
+    /// `UserPromptSubmit`, doc 12 §6).
+    Prompt(PromptEvent),
+    /// A valid event that is not a decision point: answered with no output.
     NotADecision,
+}
+
+/// A tool's output (Claude Code `PostToolUse`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolOutput {
+    /// The client's session id ("" when absent).
+    pub session: String,
+    /// The client's call id.
+    pub tool_use_id: Option<String>,
+    /// Tool name.
+    pub tool: String,
+    /// The output exactly as the client sent it; a masked copy keeps its
+    /// shape, which Claude Code requires (S7).
+    pub response: Value,
+    /// Working directory.
+    pub cwd: Option<String>,
+}
+
+/// A prompt the user submitted (Claude Code `UserPromptSubmit`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptEvent {
+    /// The client's session id ("" when absent).
+    pub session: String,
+    /// The prompt text.
+    pub prompt: String,
+    /// Working directory.
+    pub cwd: Option<String>,
 }
 
 /// Why the input could not be read. The hook denies (doc 10 §16: the old
@@ -103,6 +135,29 @@ pub fn parse(client: Client, input: &[u8]) -> Result<Parsed, Unreadable> {
 fn parse_claude_code(v: &Value) -> Result<Parsed, Unreadable> {
     match v.get("hook_event_name").and_then(Value::as_str) {
         Some("PreToolUse") => {}
+        Some("PostToolUse") => {
+            return Ok(match (text(v, "tool_name"), v.get("tool_response")) {
+                (Some(tool), Some(response)) => Parsed::Output(ToolOutput {
+                    session: text(v, "session_id").unwrap_or_default(),
+                    tool_use_id: text(v, "tool_use_id").filter(|t| !t.is_empty()),
+                    tool,
+                    response: response.clone(),
+                    cwd: text(v, "cwd").filter(|c| c.starts_with('/')),
+                }),
+                // Nothing to mask: the output passes as it is.
+                _ => Parsed::NotADecision,
+            });
+        }
+        Some("UserPromptSubmit") => {
+            return Ok(match text(v, "prompt") {
+                Some(prompt) => Parsed::Prompt(PromptEvent {
+                    session: text(v, "session_id").unwrap_or_default(),
+                    prompt,
+                    cwd: text(v, "cwd").filter(|c| c.starts_with('/')),
+                }),
+                None => Parsed::NotADecision,
+            });
+        }
         Some(_) => return Ok(Parsed::NotADecision),
         None => return Err(Unreadable("hook input has no hook_event_name")),
     }
@@ -265,5 +320,42 @@ pub fn render(client: Client, answer: &Answer) -> Rendered {
                 + "\n",
             exit: 0,
         },
+    }
+}
+
+/// Claude Code's answer to a masked tool output: the same shape with the
+/// values replaced, and a note for the model (S7, doc 12 §6).
+#[must_use]
+pub fn render_masked_output(masked: &Value, note: &str) -> Rendered {
+    Rendered {
+        stdout: json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PostToolUse",
+                "updatedToolOutput": masked,
+                "additionalContext": note,
+            }
+        })
+        .to_string()
+            + "\n",
+        exit: 0,
+    }
+}
+
+/// Claude Code's answer to a prompt with a secret: blocked, the reason
+/// shown to the user, and the prompt left out of the block message.
+#[must_use]
+pub fn render_blocked_prompt(reason: &str) -> Rendered {
+    Rendered {
+        stdout: json!({
+            "decision": "block",
+            "reason": reason,
+            "hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "suppressOriginalPrompt": true,
+            }
+        })
+        .to_string()
+            + "\n",
+        exit: 0,
     }
 }

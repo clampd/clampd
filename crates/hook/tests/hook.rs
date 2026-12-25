@@ -1008,3 +1008,126 @@ fn the_ci_pack_applies_only_in_a_ci_run() {
     );
     assert!(d.meta["rules"].to_string().contains("clampd.ci.env_dump"));
 }
+
+fn post(h: &H, tool: &str, response: Value) -> Value {
+    let mut e = event(h, tool, json!({}), Some("toolu_post_1"));
+    e["hook_event_name"] = json!("PostToolUse");
+    e["tool_response"] = response;
+    e
+}
+
+/// Doc 12 §6, OI-83: a secret in a tool's output is masked in place, the
+/// output keeps its shape, and evidence has the kind but never the value.
+#[test]
+fn a_secret_in_tool_output_is_masked_and_the_shape_kept() {
+    let h = h();
+    let secret = "AKIAIOSFODNN7EXAMPLE";
+    let r = send(
+        &h,
+        &post(
+            &h,
+            "Read",
+            json!({"type": "text", "file": {"filePath": "/p/c.txt", "content": format!("key = {secret}\n"), "numLines": 2}}),
+        ),
+    );
+    assert_eq!(r.exit, 0);
+    assert!(!r.stdout.contains(secret), "{}", r.stdout);
+    let v: Value = serde_json::from_str(&r.stdout).unwrap();
+    let out = &v["hookSpecificOutput"];
+    assert_eq!(out["hookEventName"], "PostToolUse");
+    assert_eq!(
+        out["updatedToolOutput"],
+        json!({"type": "text", "file": {"filePath": "/p/c.txt", "content": "key = «masked: aws key»\n", "numLines": 2}})
+    );
+    assert!(
+        out["additionalContext"]
+            .as_str()
+            .unwrap()
+            .contains("masked")
+    );
+
+    let recs = records(&h);
+    let rec = recs.iter().find(|r| r.kind == "redacted").expect("record");
+    assert_eq!(rec.meta["action"], "mask_output");
+    assert_eq!(rec.meta["kinds"], json!(["aws key"]));
+    assert_eq!(rec.meta["tool_use_id"], "toolu_post_1");
+    assert!(!serde_json::to_string(&recs).unwrap().contains(secret));
+
+    // Output without a secret: no answer, the output passes as it is.
+    let clean = send(&h, &post(&h, "Bash", json!({"stdout": "ok", "stderr": ""})));
+    assert_eq!((clean.exit, clean.stdout.as_str()), (0, ""));
+}
+
+/// A prompt with a secret is blocked, with a masked copy to send again and
+/// the original kept off the block message.
+#[test]
+fn a_prompt_with_a_secret_is_blocked_with_a_masked_copy() {
+    let h = h();
+    let secret = "AKIAIOSFODNN7EXAMPLE";
+    let mut e = event(&h, "", json!({}), None);
+    e["hook_event_name"] = json!("UserPromptSubmit");
+    e["prompt"] = json!(format!("why does {secret} fail?"));
+    let r = send(&h, &e);
+    assert_eq!(r.exit, 0);
+    let v: Value = serde_json::from_str(&r.stdout).unwrap();
+    assert_eq!(v["decision"], "block");
+    assert_eq!(v["hookSpecificOutput"]["suppressOriginalPrompt"], true);
+    let reason = v["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("why does «masked: aws key» fail?"),
+        "{reason}"
+    );
+    assert!(!r.stdout.contains(secret));
+    let recs = records(&h);
+    assert!(
+        recs.iter()
+            .any(|r| r.kind == "redacted" && r.meta["action"] == "block_prompt")
+    );
+
+    e["prompt"] = json!("refactor the parser");
+    let ok = send(&h, &e);
+    assert_eq!((ok.exit, ok.stdout.as_str()), (0, ""));
+}
+
+/// A broken user pack is dropped and the built-in patterns still mask;
+/// the failure is in evidence.
+#[test]
+fn a_broken_user_pack_still_masks_with_the_baseline() {
+    let h = h();
+    let dir = h.env.config_dir.join("packs/broken/detectors");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.parent().unwrap().join("pack.toml"), "id = \"acme/broken\"\nversion = \"0.1.0\"\nmin_engine = \"0.0.0\"\nstatus = \"experimental\"\ndescription = \"x\"\n").unwrap();
+    fs::write(dir.join("bad.toml"), "[[detector]]\nid = \"acme.bad\"\n").unwrap();
+    let r = send(
+        &h,
+        &post(&h, "Bash", json!({"stdout": "AKIAIOSFODNN7EXAMPLE"})),
+    );
+    assert_eq!(r.exit, 0);
+    assert!(r.stdout.contains("«masked: aws key»"), "{}", r.stdout);
+    assert!(records(&h).iter().any(|r| r.kind == "fail_applied"
+        && r.meta["stage"] == "redact"
+        && r.meta["action"] == "use_builtin_packs"));
+}
+
+/// Observe mode changes nothing: an output passes and a prompt is sent, and
+/// evidence says what would have been masked.
+#[test]
+fn observe_mode_records_masking_without_doing_it() {
+    let h = h();
+    fs::create_dir_all(&h.env.config_dir).unwrap();
+    fs::write(
+        h.env.config_dir.join("profile.toml"),
+        "[profile]\nmode = \"laptop_dev\"\nenforce = \"observe\"\n",
+    )
+    .unwrap();
+    let r = send(
+        &h,
+        &post(&h, "Bash", json!({ "stdout": "AKIAIOSFODNN7EXAMPLE" })),
+    );
+    assert_eq!((r.exit, r.stdout.as_str()), (0, ""));
+    let rec = records(&h)
+        .into_iter()
+        .find(|r| r.kind == "redacted")
+        .expect("record");
+    assert_eq!(rec.meta["observed"], true);
+}

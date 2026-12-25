@@ -1,6 +1,6 @@
 //! Hook input parsing and rendering (doc 10 §16): any bytes parse or are
 //! refused without a panic; a decision point always has a tool; every
-//! answer renders as the documented JSON.
+//! answer renders as the documented JSON, an output or a prompt included.
 #![no_main]
 
 use clampd_hook::protocol::{self, Answer, Client, Parsed};
@@ -25,6 +25,24 @@ fuzz_target!(|data: &[u8]| {
             let r = protocol::render(client, &Answer::Ask(c.tool.clone()));
             let out: serde_json::Value = serde_json::from_str(&r.stdout).expect("ask is JSON");
             assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "ask");
+            assert_eq!(r.exit, 0);
+        }
+        Ok(Parsed::Output(o)) => {
+            let v: serde_json::Value = serde_json::from_slice(data).expect("parsed input is JSON");
+            assert_eq!(v["hook_event_name"], "PostToolUse");
+            assert_eq!(v["tool_response"], o.response);
+            let r = protocol::render_masked_output(&o.response, &o.tool);
+            let out: serde_json::Value = serde_json::from_str(&r.stdout).expect("output is JSON");
+            assert_eq!(out["hookSpecificOutput"]["updatedToolOutput"], o.response);
+            assert_eq!(r.exit, 0);
+        }
+        Ok(Parsed::Prompt(p)) => {
+            let v: serde_json::Value = serde_json::from_slice(data).expect("parsed input is JSON");
+            assert_eq!(v["hook_event_name"], "UserPromptSubmit");
+            let r = protocol::render_blocked_prompt(&p.prompt);
+            let out: serde_json::Value = serde_json::from_str(&r.stdout).expect("block is JSON");
+            assert_eq!(out["decision"], "block");
+            assert_eq!(out["reason"], p.prompt.as_str());
             assert_eq!(r.exit, 0);
         }
         Ok(Parsed::NotADecision) => {

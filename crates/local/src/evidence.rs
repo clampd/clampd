@@ -66,6 +66,9 @@ pub enum Kind {
     /// The user changed policy: trusted a repository, remembered an
     /// approval as an exception, or raised a tier.
     PolicyChanged,
+    /// Secrets were masked in a tool's output, or a prompt with a secret
+    /// was blocked (doc 12 §6). Kinds of secret only, never values.
+    Redacted,
 }
 
 impl Kind {
@@ -80,6 +83,7 @@ impl Kind {
             Self::Erasure => "erasure",
             Self::Recovered => "recovered",
             Self::PolicyChanged => "policy_changed",
+            Self::Redacted => "redacted",
         }
     }
 }

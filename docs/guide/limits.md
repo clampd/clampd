@@ -14,9 +14,16 @@ The hook is cooperative: the agent's client runs it. Clampd blocks the obvious w
 
 Every decision is appended to a hash chain in `~/.clampd/evidence`. Changing or deleting a record breaks the chain, and `clampd status` and `clampd audit verify` report it. Nothing stops a process with your permissions from deleting the whole folder.
 
-## Only before the call
+## Masking secrets covers known key formats, in Claude Code only
 
-Clampd decides before a tool runs. It does not inspect what a tool returns, so it cannot redact a secret from a command's output (PostToolUse support is planned after the alpha, OI-54 and OI-14).
+In Claude Code, Clampd masks secret values in what a tool returns before the model reads it, so `cat .env` shows `«masked: aws key»` instead of the key. It does the same check on your own messages: a message with a secret is not sent, and Clampd shows you a copy with the secret masked to send instead. Claude Code cannot rewrite a message, only stop it, and your typed text stays in Claude Code's local history files on your computer.
+
+Limits:
+
+- Only formats Clampd knows are masked: private keys, AWS keys, GitHub, GitLab and Slack tokens, AI provider keys, and `api_key = …` style assignments. A password in plain prose, or a secret in a format it does not know, passes.
+- The output has already been produced: masking hides it from the model, not from the tool, the terminal or the transcript of the command itself.
+- Grok Build and Copilot are not masked yet. Grok Build can only rewrite MCP tools' output, so a secret printed by a shell command there cannot be masked.
+- If masking cannot run (for example a broken policy file), the output passes unmasked and the failure is recorded; a broken pack of yours falls back to Clampd's own patterns first. In observe mode nothing is masked, and the evidence says what would have been.
 
 ## The workspace is where the session started
 

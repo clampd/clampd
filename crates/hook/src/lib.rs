@@ -16,6 +16,7 @@ pub mod guard;
 pub mod ids;
 pub mod install;
 pub mod protocol;
+pub mod redact;
 pub mod run;
 pub mod workspace;
 

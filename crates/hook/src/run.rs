@@ -101,9 +101,19 @@ fn client_prompt(_entry: Client, call: &HookCall, env: &Env) -> bool {
 /// and written to evidence as `fail_applied`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Fail {
-    failure: &'static str,
-    action: &'static str,
+    pub(crate) failure: &'static str,
+    pub(crate) action: &'static str,
     pub(crate) detail: String,
+}
+
+impl Fail {
+    pub(crate) fn new(failure: &'static str, action: &'static str, detail: String) -> Self {
+        Self {
+            failure,
+            action,
+            detail,
+        }
+    }
 }
 
 /// State and evidence for this call; either may be unavailable.
@@ -186,6 +196,9 @@ pub fn run(client: Client, input: &[u8], env: &Env) -> Rendered {
     let mut fails = Vec::new();
     let call = match protocol::parse(client, input) {
         Ok(Parsed::Call(c)) => c,
+        // Masking runs only the redact detectors (doc 12 §6, OI-83).
+        Ok(Parsed::Output(o)) => return crate::redact::output(&o, env, managed),
+        Ok(Parsed::Prompt(p)) => return crate::redact::prompt(&p, env, managed),
         Ok(Parsed::NotADecision) => return protocol::render(client, &Answer::Allow),
         Err(why) => {
             let local = Local::open(env, managed, &mut fails);

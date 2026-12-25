@@ -7,6 +7,7 @@
 //! identical results (the differential tests enforce it).
 
 mod matcher;
+pub mod redact;
 mod spec;
 mod validators;
 
@@ -520,8 +521,22 @@ fn compile_detector(
     if d.matches.is_empty() {
         return Err("no [[detector.match]] blocks".into());
     }
+    let redact = d.tags.iter().any(|t| t == redact::REDACT_TAG);
     let mut blocks = Vec::new();
     for mut table in d.matches {
+        // `mask_as` names what a redact detector's match is (doc 12 §6).
+        if let Some(m) = table.remove("mask_as") {
+            if !redact {
+                return Err("mask_as needs tags = [\"redact\"]".into());
+            }
+            if !m.as_str().is_some_and(|s| !s.trim().is_empty()) {
+                return Err("mask_as must be a non-empty string".into());
+            }
+        }
+        // Masking needs each match's position: only plain regexes.
+        if redact && table.keys().any(|k| k != "regex" && k != "regex_set") {
+            return Err("a redact detector's match blocks may only use regex or regex_set".into());
+        }
         let unless = match table.remove("unless") {
             Some(u) => {
                 let c: Conditions = u

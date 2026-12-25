@@ -37,7 +37,7 @@ pub(super) struct LazyRegex {
     cell: OnceLock<Option<Regex>>,
 }
 
-fn build_regex(src: &str, unicode: bool) -> Result<Regex, regex::Error> {
+pub(super) fn build_regex(src: &str, unicode: bool) -> Result<Regex, regex::Error> {
     RegexBuilder::new(src)
         .unicode(unicode)
         .size_limit(REGEX_SIZE_LIMIT)

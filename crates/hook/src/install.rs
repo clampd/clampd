@@ -229,14 +229,36 @@ pub fn command(link: &Path) -> String {
     }
 }
 
-fn entry(command: &str) -> Value {
-    json!({
+/// The Claude Code events Clampd installs, and whether a failed hook
+/// blocks (doc 10 §9, doc 12 §6). A call is blocked when Clampd cannot
+/// decide it; a tool's output and the user's prompt pass, because the
+/// tool has already run and a broken hook must not lock the user out.
+pub const CLAUDE_EVENTS: [(&str, bool); 3] = [
+    ("PreToolUse", true),
+    ("PostToolUse", false),
+    ("UserPromptSubmit", false),
+];
+
+fn entry(command: &str, fail_closed: bool) -> Value {
+    let mut e = json!({
         "type": "command",
         "command": command,
         "timeout": TIMEOUT_S,
-        "onFailure": "block",
         MARKER_KEY: MARKER,
-    })
+    });
+    if fail_closed && let Some(o) = e.as_object_mut() {
+        o.insert("onFailure".into(), json!("block"));
+    }
+    e
+}
+
+/// A settings group for an event: prompt events take no matcher.
+fn group(event: &str, command: &str, fail_closed: bool) -> Value {
+    if event == "UserPromptSubmit" {
+        json!({ "hooks": [entry(command, fail_closed)] })
+    } else {
+        json!({ "matcher": "*", "hooks": [entry(command, fail_closed)] })
+    }
 }
 
 fn is_ours(hook: &Value, command: &str) -> bool {
@@ -270,8 +292,8 @@ fn render(m: &Map<String, Value>) -> String {
     s
 }
 
-/// `text` with Clampd's PreToolUse entry. Unchanged text (byte for byte)
-/// when the entry is already there.
+/// `text` with Clampd's entries for every event in [`CLAUDE_EVENTS`].
+/// Unchanged text (byte for byte) when they are all already there.
 ///
 /// # Errors
 /// The text cannot be read as settings, or `hooks` has an unexpected shape.
@@ -281,26 +303,31 @@ pub fn merge(text: &str, command: &str) -> Result<String, String> {
     let Value::Object(hooks) = hooks else {
         return Err("`hooks` is not an object; fix the settings file first".into());
     };
-    let pre = hooks.entry("PreToolUse").or_insert_with(|| json!([]));
-    let Value::Array(groups) = pre else {
-        return Err("`hooks.PreToolUse` is not a list; fix the settings file first".into());
-    };
-    let present = groups.iter().any(|g| {
-        g.get("hooks").and_then(Value::as_array).is_some_and(|hs| {
-            hs.iter()
-                .any(|h| is_ours(h, command) && h == &entry(command))
-        })
-    });
-    if present {
-        return Ok(text.to_owned());
+    let mut changed = false;
+    for (event, fail_closed) in CLAUDE_EVENTS {
+        let list = hooks.entry(event).or_insert_with(|| json!([]));
+        let Value::Array(groups) = list else {
+            return Err(format!(
+                "`hooks.{event}` is not a list; fix the settings file first"
+            ));
+        };
+        let want = group(event, command, fail_closed);
+        if groups.iter().any(|g| g == &want) {
+            continue;
+        }
+        // An outdated entry of ours (another path, timeout or version) is replaced.
+        strip(groups, command);
+        groups.push(want);
+        changed = true;
     }
-    // An outdated entry of ours (another path, timeout or version) is replaced.
-    strip(groups, command);
-    groups.push(json!({ "matcher": "*", "hooks": [entry(command)] }));
-    Ok(render(&m))
+    if changed {
+        Ok(render(&m))
+    } else {
+        Ok(text.to_owned())
+    }
 }
 
-/// Remove our hooks from PreToolUse groups; drop groups we emptied.
+/// Remove our hooks from an event's groups; drop groups we emptied.
 fn strip(groups: &mut Vec<Value>, command: &str) -> bool {
     let mut changed = false;
     groups.retain_mut(|g| {
@@ -328,14 +355,20 @@ pub fn remove(text: &str, command: &str) -> Result<String, String> {
     let Some(Value::Object(hooks)) = m.get_mut("hooks") else {
         return Ok(text.to_owned());
     };
-    let Some(Value::Array(groups)) = hooks.get_mut("PreToolUse") else {
-        return Ok(text.to_owned());
-    };
-    if !strip(groups, command) {
-        return Ok(text.to_owned());
+    let mut changed = false;
+    for (event, _) in CLAUDE_EVENTS {
+        let Some(Value::Array(groups)) = hooks.get_mut(event) else {
+            continue;
+        };
+        if strip(groups, command) {
+            changed = true;
+            if groups.is_empty() {
+                hooks.remove(event);
+            }
+        }
     }
-    if groups.is_empty() {
-        hooks.remove("PreToolUse");
+    if !changed {
+        return Ok(text.to_owned());
     }
     if hooks.is_empty() {
         m.remove("hooks");
@@ -517,7 +550,31 @@ mod tests {
         assert_eq!(h["timeout"], 10);
         assert_eq!(h["onFailure"], "block");
         assert_eq!(h[MARKER_KEY], MARKER);
-        assert!(s["hooks"].get("PostToolUse").is_none());
+        // Output and prompt hooks mask secrets (doc 12 §6); a failure there
+        // passes, so they have no onFailure.
+        let post = &s["hooks"]["PostToolUse"][0];
+        assert_eq!(post["matcher"], "*");
+        assert_eq!(post["hooks"][0]["command"], CMD);
+        assert!(post["hooks"][0].get("onFailure").is_none());
+        let prompt = &s["hooks"]["UserPromptSubmit"][0];
+        assert!(prompt.get("matcher").is_none());
+        assert_eq!(prompt["hooks"][0]["command"], CMD);
+        assert!(prompt["hooks"][0].get("onFailure").is_none());
+        // Installing again changes nothing, byte for byte.
+        assert_eq!(merge(&out, CMD).unwrap(), out);
+    }
+
+    #[test]
+    fn an_install_without_the_output_hooks_is_upgraded() {
+        // A 0.2 install: PreToolUse only.
+        let old = r#"{"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/home/dev/.clampd/bin/clampd hook claude-code", "timeout": 10, "onFailure": "block", "clampd": "managed-entry-v1"}]}]}}"#;
+        assert!(!installed(old, CMD));
+        let new = merge(old, CMD).unwrap();
+        let s = v(&new);
+        assert_eq!(s["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
+        assert_eq!(s["hooks"]["PostToolUse"].as_array().unwrap().len(), 1);
+        assert_eq!(s["hooks"]["UserPromptSubmit"].as_array().unwrap().len(), 1);
+        assert!(installed(&new, CMD));
     }
 
     /// Old `hook_install_is_idempotent` (I12.2): byte for byte.
@@ -569,6 +626,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove(MARKER_KEY);
+        for event in ["PostToolUse", "UserPromptSubmit"] {
+            u["hooks"][event][0]["hooks"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove(MARKER_KEY);
+        }
         let unmarked = serde_json::to_string_pretty(&u).unwrap();
         assert!(!unmarked.contains(MARKER), "{unmarked}");
         assert_eq!(v(&remove(&unmarked, CMD).unwrap()), v(other));

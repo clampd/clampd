@@ -270,6 +270,23 @@ impl Policy {
             })
             .unwrap_or_else(|| "laptop_dev".into())
     }
+
+    /// Whether the profile says `enforce = "observe"`: record what would
+    /// have happened and change nothing.
+    #[must_use]
+    pub fn observes(&self) -> bool {
+        self.profile
+            .toml
+            .parse::<toml::Table>()
+            .ok()
+            .and_then(|t| {
+                t.get("profile")
+                    .and_then(|p| p.get("enforce"))
+                    .and_then(toml::Value::as_str)
+                    .map(|e| e == "observe")
+            })
+            .unwrap_or(false)
+    }
 }
 
 /// Pack directories under `.clampd/packs/`: those holding a `pack.toml`,

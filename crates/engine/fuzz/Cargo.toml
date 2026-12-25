@@ -93,3 +93,10 @@ path = "fuzz_targets/hook_input.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "redact"
+path = "fuzz_targets/redact.rs"
+test = false
+doc = false
+bench = false
