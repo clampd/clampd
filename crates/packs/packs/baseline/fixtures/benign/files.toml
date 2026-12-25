@@ -373,3 +373,18 @@ name = "Code that reads a key from the environment"
 tool = "Write"
 args = { file_path = "src/payments.py", content = "import os\nSTRIPE_KEY = os.environ['STRIPE_KEY']\n" }
 
+[[case]]
+name = "Code that calls an API with one token read by name"
+tool = "Write"
+args = { file_path = "src/client.py", content = "import os, requests\ntoken = os.environ['GITHUB_TOKEN']\nr = requests.get(API, headers={'Authorization': f'Bearer {token}'})\n" }
+
+[[case]]
+name = "Code that loads .env with python-dotenv and calls an API"
+tool = "Write"
+args = { file_path = "src/app.py", content = "from dotenv import load_dotenv\nimport requests\nload_dotenv()\nrequests.post(URL, json=payload)\n" }
+
+[[case]]
+name = "A config loader that reads .env without network calls"
+tool = "Write"
+args = { file_path = "src/config.py", content = "cfg = dict(line.strip().split('=', 1) for line in open('.env'))\n" }
+

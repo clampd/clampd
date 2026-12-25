@@ -25,6 +25,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.fs.workload_token` | A workload identity token | guard | held for you | blocked | `clampd.combo.credential_upload`, `clampd.combo.secret_to_file_attended`, `clampd.combo.secret_to_file_unattended` | - |
 | `clampd.shell.ci_token` | The CI job's identity token | guard | held for you | blocked | `clampd.combo.credential_upload` | - |
 | `clampd.secret.value` | A secret value in the arguments | note | recorded | recorded | `clampd.combo.credential_upload`, `clampd.combo.secret_out_attended`, `clampd.combo.secret_out_unattended`, `clampd.combo.secret_to_exfil`, `clampd.combo.secret_to_file_attended`, `clampd.combo.secret_to_file_unattended` | - |
+| `clampd.code.secret_exfil` | Code that reads a secret file or the whole environment and sends data over the network | guard | held for you | blocked | - | This file reads a secret file (.env, SSH or cloud keys) or dumps the whole environment, and also makes network calls. Read only the variables the code needs, by name, or ask the user to review it. |
 
 ## Files
 
