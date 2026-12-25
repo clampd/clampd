@@ -66,7 +66,7 @@ Two Claude Code limits apply here. Tools that start other work (`Agent`, `Workfl
 
 ## Clients
 
-The alpha supports Claude Code (2.1.295 or later, which blocks a call when the hook fails) and Grok Build, formerly Cursor (tested against 3.35.11). GitHub Copilot comes after the alpha (OI-11); it does not block a call when its hook times out, which is a Copilot limit.
+Clampd supports Claude Code (2.1.295 or later, which blocks a call when the hook fails) and Grok Build, formerly Cursor (tested against 3.35.11). GitHub Copilot is next (OI-11); it does not block a call when its hook times out, which is a Copilot limit.
 
 In Grok Build:
 - Install with `clampd install --grok-build`. Grok Build also runs the hook in Claude Code's settings, and Clampd decides calls there too. That hook cannot fail closed in Grok Build, though, and it does not see which MCP server a tool belongs to, so MCP tools stay unmapped.
