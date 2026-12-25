@@ -23,6 +23,8 @@ This adds Clampd's hook to `~/.claude/settings.json` (backed up first; nothing e
 
 For Grok Build (formerly Cursor), run `clampd install --grok-build --observe` as well. It writes `~/.cursor/hooks.json`, and Grok Build picks it up without a restart. Grok Build ignores a hook's "ask" answer, so there every hold is blocked with an approval code. Starting a subagent is held too, because a subagent's own calls do not reliably reach the hook.
 
+Agents you build on the Claude Agent SDK run the same hook. By default the SDK loads your user and project settings, so `clampd install` covers them. In isolation mode (`settingSources: []`) no settings files load; pass Clampd's hooks yourself with the `settings` option, as a path to a settings file with the same three entries `clampd install` writes. A prompt Clampd stops ends the query with no turns, and the result text says why, so check `num_turns` if your app needs to know.
+
 ## 3. Work as usual, then look
 
 ```sh
