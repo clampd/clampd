@@ -75,11 +75,12 @@ In Grok Build:
 
 In GitHub Copilot:
 - Install with `clampd install --copilot`. It writes your user hooks, `~/.copilot/hooks/clampd.json` (under `$COPILOT_HOME` if you set it), which Copilot loads in every folder. Copilot loads a repository's own hooks only in folders you have trusted, so those cannot protect you.
+- Copilot reads its hooks when a session starts. A session that was already open when you installed Clampd is not checked: quit it and start a new one (seen 2026-12-26: an open session deleted the hook file unchecked). `clampd status` reports the hook file as missing if it is removed.
 - Copilot lets a call run when its hook times out (a crash or an error blocks it). Clampd answers in about 20 ms and gives up after 5 s, well within Copilot's 30 s limit, but a machine stalled past that runs the call unchecked. A masking hook that fails or times out leaves the output as it was.
 - Every hold is blocked with an approval code; Copilot's own approval prompt is not used yet. With `CI` or `GITHUB_ACTIONS` set (as in Copilot's cloud agent), nobody can approve, so held calls are blocked.
 - Starting a subagent (`task`) is held, as in Grok Build, until it is checked that a subagent's own calls reach the hook.
 - Edits arrive as patches: each file in a patch is checked, and only the lines a patch adds count as written content.
-- Copilot's tools `bash`, `view`, `glob`, `apply_patch` and `web_fetch` are mapped. MCP tools stay unmapped until you map them (see [rules.md](rules.md)). If you changed where Copilot keeps its settings with `COPILOT_HOME`, Clampd's rule against an agent editing its own hooks does not know that folder.
+- Copilot's tools `bash`, `view`, `glob`, `apply_patch`, `web_fetch` and `ask_user` are mapped. MCP tools stay unmapped until you map them (see [rules.md](rules.md)). If you changed where Copilot keeps its settings with `COPILOT_HOME`, Clampd's rule against an agent editing its own hooks does not know that folder.
 - Copilot also runs a repository's Claude Code hooks (`.claude/settings.json`) in a trusted folder; Clampd's entry there decides Copilot's calls too, and steps aside when the Copilot entry is installed.
 - Copilot in VS Code is not checked yet. JetBrains IDEs and Visual Studio have no hooks, so Clampd cannot protect Copilot there.
 
