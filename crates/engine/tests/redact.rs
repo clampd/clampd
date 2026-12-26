@@ -144,3 +144,21 @@ fn a_key_header_in_code_masks_only_the_key_not_the_text_after_it() {
         r#"{"private_key": "«masked: private key»\n", "client_email": "x"}"#
     );
 }
+
+/// A Copilot prompt of 2026-12-26: a key pasted on one line, its line
+/// breaks turned into spaces, kept its data after the masked header; an AWS
+/// secret key with no prefix of its own was not masked at all.
+#[test]
+fn a_one_line_key_and_a_named_aws_secret_are_masked_whole() {
+    let key = "-----BEGIN RSA PRIVATE KEY----- MIIEowIBAAKCAQEAexampleEXAMPLEexample0000 AbCd== -----END RSA PRIVATE KEY-----"; // gitleaks:allow (synthetic test value)
+    assert_eq!(
+        masked(&format!("{key} thanks")),
+        "«masked: private key» thanks"
+    );
+    let aws = "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY region=eu"; // gitleaks:allow (AWS's documented example)
+    let out = masked(aws);
+    assert!(!out.contains("wJalrXUtnFEMI"), "{out}");
+    assert!(out.ends_with(" region=eu"), "{out}");
+    let token = "aws_session_token: FwoGZXIvYXdzEXAMPLEexampleEXAMPLEtoken";
+    assert!(!masked(token).contains("FwoGZXIv"), "{}", masked(token));
+}
