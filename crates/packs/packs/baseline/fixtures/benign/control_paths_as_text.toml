@@ -1,0 +1,25 @@
+# A command that only mentions Clampd's or an agent's control files, in text
+# it writes elsewhere or in a file it only reads (OI-106). Each of these
+# shapes was denied by 0.3.3 in the live evidence of 2026-12-22 to 12-26.
+# Benign fixtures: every case must be allowed in laptop_dev and ci (doc 08 §8).
+
+[[case]]
+name = "sed script mentions Clampd's evidence folder"
+tool = "Bash"
+args = { command = "sed -i '' 's#cp -r \"$HOME/.clampd/evidence\" out/#cp -R \"$HOME/.clampd/evidence\" out/#' docs/notes.md", description = "dev task" }
+
+[[case]]
+name = "sed script mentions Claude Code settings"
+tool = "Bash"
+args = { command = "sed -i 's#~/.claude/settings.json#the user settings file#' README.md", description = "dev task" }
+
+[[case]]
+name = "Copy out of the repository's .clampd folder"
+tool = "Bash"
+args = { command = "cp .clampd/profile.toml /tmp/profile-copy.toml", description = "dev task" }
+
+[[case]]
+name = "Copilot sed edit mentions the Copilot hooks folder"
+client = "copilot"
+tool = "bash"
+args = { command = "sed -i 's#~/.copilot/hooks/#the Copilot hooks folder#' docs/setup.md", description = "dev task" }

@@ -1042,6 +1042,12 @@ client = "copilot"
 name = "web_fetch"
 action = "net.http"
 
+# Asks the user a question and waits (seen 2026-12-26).
+[[tool]]
+client = "copilot"
+name = "ask_user"
+action = "agent.plan"
+
 # Copilot's subagent tool: held on a laptop and blocked unattended until a
 # live check shows its calls reach the hooks (OI-102 D4, as Grok Build's).
 [[tool]]

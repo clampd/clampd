@@ -43,6 +43,15 @@ pub enum Fact {
     /// an extra root. A target the engine cannot resolve (a variable, a
     /// substitution, a Windows path) is not inside.
     ShellDeleteInWorkspace,
+    /// Files a simple command writes, moves, removes or changes the mode or
+    /// owner of, from the program's own argument rules (OI-106): every
+    /// operand of `rm`, `tee`, `chmod` and the like; the destination of `cp`,
+    /// `install` and `ln` (and the destination joined with each source's
+    /// name); every operand of `mv`; the files of `sed -i` and `perl -i` but
+    /// not their scripts; `dd of=`. A word the program only reads (a `cp`
+    /// source, a `sed` script) is not a target. Redirects are
+    /// `shell.redirect`.
+    ShellWriteTarget,
     /// Lexically canonical paths.
     FsPath,
     /// Every absolute path is inside the workspace.
@@ -84,6 +93,7 @@ impl Fact {
         Self::ShellRedirect,
         Self::ShellHeredoc,
         Self::ShellDeleteInWorkspace,
+        Self::ShellWriteTarget,
         Self::FsPath,
         Self::FsInWorkspace,
         Self::UrlFull,
@@ -113,6 +123,7 @@ impl Fact {
             Self::ShellRedirect => "shell.redirect[*]",
             Self::ShellHeredoc => "shell.heredoc[*]",
             Self::ShellDeleteInWorkspace => "shell.delete_in_workspace[*]",
+            Self::ShellWriteTarget => "shell.write_target[*]",
             Self::FsPath => "fs.path[*]",
             Self::FsInWorkspace => "fs.in_workspace",
             Self::UrlFull => "url.full[*]",
@@ -278,6 +289,7 @@ impl Parser {
                 F::ShellRedirect,
                 F::ShellHeredoc,
                 F::ShellDeleteInWorkspace,
+                F::ShellWriteTarget,
                 F::FsPath,
                 F::FsInWorkspace,
                 F::UrlFull,

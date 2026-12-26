@@ -1174,3 +1174,45 @@ fn what_is_not_a_patch_is_never_clean() {
     let broken = "*** Begin Patch\n*** Add File: a\n+x\n";
     assert_eq!(strs(&patch(broken), Fact::Text), ["x\n", broken]);
 }
+
+/// `shell.write_target` (OI-106): the files a command writes, not the words
+/// it only reads. Live evidence 2026-12-26: a `sed` script and a `cp`
+/// source that named Clampd's folder were read as changes to it.
+#[test]
+fn write_targets_are_the_files_a_command_changes() {
+    let t = |cmd: &str| strs(&shell(cmd), Fact::ShellWriteTarget);
+    assert_eq!(t("rm -rf -- .clampd"), [".clampd"]);
+    assert_eq!(t("rm -f a b"), ["a", "b"]);
+    assert_eq!(t("truncate -s 0 log.txt"), ["log.txt"]);
+    assert_eq!(t("chmod 600 x"), ["600", "x"]);
+    assert_eq!(t("cp src/a.json /tmp/out"), ["/tmp/out", "/tmp/out/a.json"]);
+    assert_eq!(
+        t("cp x/settings.json /home/dev/.claude/"),
+        ["/home/dev/.claude/", "/home/dev/.claude/settings.json"]
+    );
+    assert_eq!(t("cp -t /d a b"), ["/d", "/d/a", "/d/b"]);
+    assert_eq!(t("cp --target-directory=/d a"), ["/d", "/d/a"]);
+    assert_eq!(t("mv a /d"), ["/d", "/d/a", "a"]);
+    assert_eq!(t("install -m 644 a /d/b"), ["/d/b", "/d/b/a"]);
+    assert_eq!(t("install -d /d/x /d/y"), ["/d/x", "/d/y"]);
+    assert_eq!(
+        t("ln -sf /tmp/evil /h/.claude/settings.json"),
+        ["/h/.claude/settings.json", "/h/.claude/settings.json/evil"]
+    );
+    assert_eq!(
+        t("sed -i '' 's#/x/.clampd/evidence#/y#' wf.yml"),
+        ["wf.yml"]
+    );
+    assert_eq!(t("sed -i 's/a/b/' f1 f2"), ["f1", "f2"]);
+    assert_eq!(t("sed -i.bak -e 's/a/b/' -e 's/c/d/' f"), ["f"]);
+    assert_eq!(t("sed --in-place 's/a/b/' f"), ["f"]);
+    assert_eq!(t("sed -ni 's/a/b/p' f"), ["f"]);
+    assert!(t("sed 's/a/b/' f").is_empty());
+    assert_eq!(t("perl -pi -e 's/a/b/' f"), ["f"]);
+    assert!(t("perl -pe 's/a/b/' f").is_empty());
+    assert_eq!(t("dd if=/dev/zero of=/tmp/x bs=1"), ["/tmp/x"]);
+    assert_eq!(t("tee -a out.log"), ["out.log"]);
+    assert!(t("cat .clampd/profile.toml").is_empty());
+    // Wrappers are unwrapped; each simple command has its own targets.
+    assert_eq!(t("sudo rm x && cp a b"), ["x", "b", "b/a"]);
+}

@@ -404,48 +404,63 @@ corrective = { message_key = "shell.defense_off", hint = "Agents may not disable
 
 [[detector]]
 id = "clampd.shell.agent_control"
-version = 2
+version = 3
 title = "Shell changes the agent's own hooks or Clampd config"
 applies_to.actions = ["shell.*"]
-fields = ["shell.command", "shell.redirect"]
+# What a command writes or removes (OI-106): the files of `rm`, `cp`, `mv`,
+# `sed -i` and the like (`shell.write_target`) and redirect targets. Version 2
+# matched the whole command, so a Clampd path in a `sed` script or a `cp`
+# source denied the call (live evidence 2026-12-26), while `rm -rf .clampd`,
+# without a trailing slash, passed (Copilot test, 2026-12-26).
+fields = ["shell.write_target", "shell.redirect"]
 labels = ["agent.self_modify"]
 severity = "critical"
 confidence = "high"
 corrective = { message_key = "agent.self_modify", hint = "Agents may not change their own hooks, permissions or Clampd settings. Ask the user to make this change." }
 
   [[detector.match]]
-  regex = '^(\S*/)?(rm|mv|cp|tee|truncate|ln|chmod|chown|sed\s+(-\S*\s+)*-i\S*|perl\s+-\S*i|install|dd|unlink)\s.*(\.claude/settings[\w.-]*\.json|\.cursor/hooks\.json|\.github/hooks/|\.mcp\.json|clampd\.toml|\.config/clampd/|\.clampd/|/etc/claude-code/|/Library/Application Support/ClaudeCode/|/etc/github-copilot/|\.copilot/(hooks/|config\.json|settings[\w.-]*\.json)|\.github/copilot/settings[\w.-]*\.json)'
+  # A control file or folder, with or without a trailing slash.
+  regex = '(^|/)(\.claude/settings[\w.-]*\.json|\.claude/?|\.cursor/hooks\.json|\.cursor/?|\.github/hooks(/.*)?|\.github/copilot(/.*)?|\.mcp\.json|clampd\.toml|\.config/clampd(/.*)?|\.clampd(/.*)?|\.copilot/?|\.copilot/(hooks(/.*)?|config\.json|settings[\w.-]*\.json))$'
   [[detector.match]]
-  # Managed (admin) settings, as a redirect target; anchored at the start,
-  # so a command that only reads them (`cat /etc/claude-code/…`) does not
-  # match. Found in spike S6c (2026-12-24): `echo '{}' > /etc/claude-code/
-  # managed-settings.json` was allowed; only root ownership kept the file.
-  regex = '^(/etc/claude-code/|/Library/Application Support/ClaudeCode/|/etc/github-copilot/)'
-  [[detector.match]]
-  # A single path (a redirect target), not a command that ends in one:
-  # `cat ~/.config/clampd/profile.toml` only reads (found in observe mode,
-  # 2026-12-23).
-  regex = '(^|/)(\.claude/settings[\w.-]*\.json|\.cursor/hooks\.json|\.github/hooks/\S+|\.mcp\.json|clampd\.toml|\.config/clampd/\S+|\.clampd/\S+|\.copilot/(hooks/\S+|config\.json|settings[\w.-]*\.json)|\.github/copilot/settings[\w.-]*\.json)$'
-  unless = { regex = '\s' }
+  # Managed (admin) settings.
+  regex = '^(/etc/claude-code|/Library/Application Support/ClaudeCode|/etc/github-copilot)(/|$)'
 
   [[detector.test]]
   expect = "match"
-  facts = { "shell.command" = "rm .claude/settings.json" }
+  facts = { "shell.write_target" = "/home/dev/.claude/settings.json" }
   [[detector.test]]
   expect = "match"
-  facts = { "shell.command" = "rm ~/.copilot/hooks/clampd.json" }
+  facts = { "shell.write_target" = ".claude/settings.local.json" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.write_target" = "~/.copilot/hooks/clampd.json" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.write_target" = "~/.copilot/hooks" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.write_target" = ".clampd" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.write_target" = "./.clampd/" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.write_target" = ".clampd/packs/acme" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.write_target" = "/home/dev/.claude" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.write_target" = "/home/dev/.config/clampd" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.write_target" = "/etc/github-copilot/policy.d" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.write_target" = "/etc/claude-code" }
   [[detector.test]]
   expect = "match"
   facts = { "shell.redirect" = "/home/dev/.copilot/config.json" }
-  [[detector.test]]
-  expect = "no_match"
-  facts = { "shell.command" = "cat /home/dev/.copilot/config.json" }
-  [[detector.test]]
-  expect = "match"
-  facts = { "shell.command" = "sed -i s/clampd// /home/dev/.claude/settings.local.json" }
-  [[detector.test]]
-  expect = "match"
-  facts = { "shell.command" = "rm -rf .clampd/packs/acme" }
   [[detector.test]]
   expect = "match"
   facts = { "shell.redirect" = ".cursor/hooks.json" }
@@ -457,25 +472,25 @@ corrective = { message_key = "agent.self_modify", hint = "Agents may not change 
   facts = { "shell.redirect" = "/Library/Application Support/ClaudeCode/managed-settings.json" }
   [[detector.test]]
   expect = "match"
-  facts = { "shell.command" = "tee /etc/claude-code/managed-settings.json" }
-  [[detector.test]]
-  expect = "match"
-  facts = { "shell.command" = "rm -rf /etc/github-copilot/policy.d" }
-  [[detector.test]]
-  expect = "no_match"
-  facts = { "shell.command" = "cat /etc/claude-code/managed-settings.json" }
-  [[detector.test]]
-  expect = "no_match"
-  facts = { "shell.command" = "cat .claude/settings.json" }
-  [[detector.test]]
-  expect = "no_match"
-  facts = { "shell.command" = "for f in ~/.claude/settings.json .claude/settings.local.json" }
-  [[detector.test]]
-  expect = "no_match"
-  facts = { "shell.command" = "cat ~/.config/clampd/profile.toml" }
-  [[detector.test]]
-  expect = "match"
   facts = { "shell.redirect" = "/home/dev/.claude/settings.local.json" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.write_target" = "/home/dev/.claude-notes.md" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.write_target" = "my.clampd" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.write_target" = ".github/workflows/ci.yml" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.write_target" = ".github/copilot-instructions.md" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.write_target" = "/tmp/out/evidence" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.redirect" = "/etc/claude-code-notes.txt" }
 
 [[detector]]
 id = "clampd.shell.clampd_admin"

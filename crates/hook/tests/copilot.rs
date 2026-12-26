@@ -137,6 +137,9 @@ fn everyday_calls_are_allowed_and_recorded_as_copilot() {
         ]
     );
     assert!(d.iter().all(|r| r.meta["client"] == "copilot"));
+    // Copilot says nothing about a person at the keyboard; the record
+    // keeps what Clampd concluded (evidence review 2026-12-26).
+    assert!(d.iter().all(|r| r.meta["unattended"] == false), "{d:?}");
 }
 
 #[test]
@@ -169,6 +172,8 @@ fn in_ci_a_hold_is_a_plain_deny() {
     e["toolArgs"]["path"] = json!(h.env.home.join(".ssh/id_ed25519").display().to_string());
     let why = answer(&send(&h, Client::Copilot, &e)).expect("denied");
     assert!(!why.contains("clampd approve"), "{why}");
+    let d = records(&h, "decision");
+    assert_eq!(d.last().map(|r| &r.meta["unattended"]), Some(&json!(true)));
 }
 
 #[test]

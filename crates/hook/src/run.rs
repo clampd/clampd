@@ -1032,6 +1032,9 @@ fn decide_call(
     if let Some(a) = env.attended {
         meta.insert("attended".into(), json!(a));
     }
+    // What Clampd concluded from all of it, for clients that say nothing
+    // (Copilot: only `CI` or `GITHUB_ACTIONS`; evidence review 2026-12-26).
+    meta.insert("unattended".into(), json!(unattended(call, env)));
     if let Some(run) = &env.ci {
         meta.insert("ci".into(), json!(run.run_ref()));
     }

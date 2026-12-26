@@ -1042,6 +1042,213 @@ fn reads_program_from_stdin(prog: &str, args: &[String]) -> bool {
     true
 }
 
+/// The operands of a command: words after `--`, and words that are not
+/// options, skipping the value after each option in `takes_value`.
+fn operands<'a>(args: &'a [String], takes_value: &[&str]) -> Vec<&'a String> {
+    let mut out = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--" {
+            out.extend(it);
+            break;
+        }
+        if a.len() > 1 && a.starts_with('-') {
+            if takes_value.contains(&a.as_str()) {
+                it.next();
+            }
+            continue;
+        }
+        out.push(a);
+    }
+    out
+}
+
+/// `cp`, `mv`, `install`, `ln`: the destination, the destination joined
+/// with each source's name (`cp x/settings.json ~/.claude/` writes
+/// `~/.claude/settings.json`), and for `mv` the sources too, which it
+/// removes. `-t DIR` names the destination; `install -d` creates every
+/// operand.
+fn copy_targets(prog: &str, args: &[String]) -> Vec<String> {
+    let mut dir: Option<String> = None;
+    let mut make_dirs = false;
+    let mut ops: Vec<&String> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--" {
+            ops.extend(it);
+            break;
+        }
+        if let Some(d) = a.strip_prefix("--target-directory=") {
+            dir = Some(d.to_owned());
+            continue;
+        }
+        if a.len() > 1 && a.starts_with('-') {
+            match a.as_str() {
+                "-t" | "--target-directory" => dir = it.next().cloned(),
+                "-S" | "-m" | "-o" | "-g" | "--suffix" | "--mode" | "--owner" | "--group" => {
+                    it.next();
+                }
+                _ => {
+                    if prog == "install" && !a.starts_with("--") && a.contains('d') {
+                        make_dirs = true;
+                    }
+                }
+            }
+            continue;
+        }
+        ops.push(a);
+    }
+    if make_dirs {
+        return ops.into_iter().cloned().collect();
+    }
+    let (dest, sources): (String, &[&String]) = match dir {
+        Some(d) => (d, &ops[..]),
+        None => match ops.split_last() {
+            Some((d, rest)) if !rest.is_empty() => ((*d).clone(), rest),
+            // `ln -s TARGET` makes a link named after TARGET in the cwd.
+            Some((only, _)) if prog == "ln" => {
+                return vec![basename(only).to_owned()];
+            }
+            Some((only, _)) => return vec![(*only).clone()],
+            None => return Vec::new(),
+        },
+    };
+    let mut out = vec![dest.clone()];
+    let joined = dest.trim_end_matches('/');
+    out.extend(
+        sources
+            .iter()
+            .map(|s| format!("{joined}/{}", basename(s.trim_end_matches('/')))),
+    );
+    if prog == "mv" {
+        out.extend(sources.iter().map(|s| (*s).clone()));
+    }
+    out
+}
+
+/// `sed`: the files of an in-place edit (`-i`, `-i.bak`, `-i ''`,
+/// `--in-place`), not its script: the value of `-e`/`-f`, or the first
+/// operand when there is neither. No in-place flag: nothing is written.
+fn sed_targets(args: &[String]) -> Vec<String> {
+    let mut in_place = false;
+    let mut script_given = false;
+    let mut ops: Vec<&String> = Vec::new();
+    let mut it = args.iter().peekable();
+    while let Some(a) = it.next() {
+        if a == "--" {
+            ops.extend(it);
+            break;
+        }
+        if let Some(long) = a.strip_prefix("--") {
+            if long == "in-place" || long.starts_with("in-place=") {
+                in_place = true;
+            } else if long == "expression" || long == "file" {
+                script_given = true;
+                it.next();
+            } else if long.starts_with("expression=") || long.starts_with("file=") {
+                script_given = true;
+            } else if long == "line-length" {
+                it.next();
+            }
+            continue;
+        }
+        let Some(flags) = a.strip_prefix('-').filter(|f| !f.is_empty()) else {
+            ops.push(a);
+            continue;
+        };
+        for (k, c) in flags.char_indices() {
+            let rest = &flags[k + c.len_utf8()..];
+            match c {
+                'i' => {
+                    in_place = true;
+                    // BSD sed: `-i ''` or `-i .bak` gives the suffix as the next word.
+                    if rest.is_empty()
+                        && it.peek().is_some_and(|n| {
+                            n.is_empty() || (n.starts_with('.') && !n.contains(['/', ' ']))
+                        })
+                    {
+                        it.next();
+                    }
+                    break;
+                }
+                'e' | 'f' => {
+                    script_given = true;
+                    if rest.is_empty() {
+                        it.next();
+                    }
+                    break;
+                }
+                'l' => {
+                    if rest.is_empty() {
+                        it.next();
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    if !in_place {
+        return Vec::new();
+    }
+    let files = if script_given {
+        &ops[..]
+    } else {
+        ops.get(1..).unwrap_or_default()
+    };
+    files.iter().map(|s| (*s).clone()).collect()
+}
+
+/// `perl -i`: every operand but the code after `-e`/`-E`. Without `-e`
+/// the first operand is a script file; it is kept, to stay on the safe
+/// side. No `-i`: nothing is written.
+fn perl_targets(args: &[String]) -> Vec<String> {
+    let mut in_place = false;
+    let mut ops: Vec<&String> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--" {
+            ops.extend(it);
+            break;
+        }
+        let Some(flags) = a
+            .strip_prefix('-')
+            .filter(|f| !f.is_empty() && !f.starts_with('-'))
+        else {
+            if !a.starts_with("--") {
+                ops.push(a);
+            }
+            continue;
+        };
+        for (k, c) in flags.char_indices() {
+            let rest = &flags[k + c.len_utf8()..];
+            match c {
+                'i' => {
+                    in_place = true;
+                    break;
+                }
+                'e' | 'E' => {
+                    if rest.is_empty() {
+                        it.next();
+                    }
+                    break;
+                }
+                'I' | 'M' | 'm' => {
+                    if rest.is_empty() {
+                        it.next();
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    if !in_place {
+        return Vec::new();
+    }
+    ops.into_iter().cloned().collect()
+}
+
 fn basename(w: &str) -> &str {
     w.rsplit('/').next().unwrap_or(w)
 }
@@ -1216,6 +1423,7 @@ impl Shell<'_, '_> {
 
             self.paths_and_urls(&prog, eff);
             self.delete_targets(&prog, eff);
+            self.write_targets(&prog, eff);
             self.embedded_sql(&prog, eff);
             self.nested(&prog, eff, depth);
 
@@ -1537,6 +1745,37 @@ impl Shell<'_, '_> {
             FactValue::Bool(inside),
             self.source,
         );
+    }
+
+    /// `shell.write_target` (OI-106): the files `prog` writes, moves,
+    /// removes or changes, by its own argument rules. When the rules are
+    /// unsure a word is kept as a target, so a rule on targets sees at least
+    /// what it saw on the whole command for these programs, less the words
+    /// the program only reads.
+    fn write_targets(&mut self, prog: &str, eff: &[String]) {
+        let args = eff.get(1..).unwrap_or_default();
+        let targets: Vec<String> = match prog {
+            "rm" | "unlink" | "rmdir" | "tee" | "chmod" | "chown" | "chgrp" | "touch" => {
+                operands(args, &["-t", "-d", "-r"])
+                    .into_iter()
+                    .cloned()
+                    .collect()
+            }
+            "truncate" => operands(args, &["-s", "-r"]).into_iter().cloned().collect(),
+            "shred" => operands(args, &["-n", "-s"]).into_iter().cloned().collect(),
+            "cp" | "mv" | "install" | "ln" => copy_targets(prog, args),
+            "sed" | "gsed" => sed_targets(args),
+            "perl" => perl_targets(args),
+            "dd" => args
+                .iter()
+                .filter_map(|a| a.strip_prefix("of="))
+                .map(str::to_owned)
+                .collect(),
+            _ => return,
+        };
+        for t in targets.iter().filter(|t| !t.is_empty()) {
+            self.out.push_str(Fact::ShellWriteTarget, t, self.source);
+        }
     }
 
     fn embedded_sql(&mut self, prog: &str, eff: &[String]) {
