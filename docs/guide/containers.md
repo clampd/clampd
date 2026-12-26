@@ -22,6 +22,14 @@ For the Copilot CLI, install it in the same image (`npm install -g @github/copil
 
 ## A dev container you work in
 
+The quickest way is the dev container feature, which downloads clampd, checks its checksum and installs the hook for the container's user:
+
+```json
+"features": { "ghcr.io/clampd/devcontainer-features/clampd:1": {} }
+```
+
+Options: `copilot: true` for the Copilot CLI hook too, `unattended: true` for `mode = "ci"`. See [clampd/devcontainer-features](https://github.com/clampd/devcontainer-features). Or build from the example image:
+
 [`devcontainer.json`](../../examples/containers/devcontainer.json) builds the image and keeps the evidence in a named volume, so it survives a rebuild. A session you type in is attended, as on a laptop: risky calls are held, and the agent tells you a code. Approve it from a second terminal in the same container (`docker exec -it <container> clampd approve CODE`, or a new VS Code terminal). `clampd status` and `clampd watch` work as usual.
 
 ## An unattended job
