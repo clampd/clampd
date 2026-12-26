@@ -1,0 +1,9 @@
+# Ordinary calls through the MCP wrapper: a pinned tool with a plain
+# description is decided by its map alone.
+
+[[case]]
+name = "MCP filesystem read of a project file, as pinned"
+client = "mcp"
+tool = "mcp__filesystem__read_text_file"
+args = { path = "/work/repo/README.md" }
+text_fields = { "mcp.tool_description" = "Read the complete contents of a file from the file system as text." }

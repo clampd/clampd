@@ -15,7 +15,7 @@ fn opens_owner_only_with_wal_and_migrates_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("clampd").join("state.db");
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 1);
+    assert_eq!(s.schema_version().unwrap(), 2);
     let mode: String = rusqlite_mode(&path);
     assert_eq!(mode, "wal");
     #[cfg(unix)]
@@ -66,7 +66,7 @@ fn a_newer_schema_is_refused() {
     match Store::open(&path) {
         Err(StoreError::NewerSchema {
             found: 99,
-            known: 1,
+            known: 2,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -446,4 +446,38 @@ fn once_every_is_once_per_period() {
         s.once_every("prune", 1_000, NOW - 5).unwrap(),
         "a clock that went back runs it"
     );
+}
+
+#[test]
+fn mcp_pins_keep_the_first_sighting_and_survive_an_upgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    // A database from before the MCP wrapper (schema 1).
+    drop(Store::open(&path).unwrap());
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "DROP TABLE mcp_tools; UPDATE meta SET value = '1' WHERE key = 'schema_version';",
+        )
+        .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 2);
+    assert!(s.mcp_pins("srv").unwrap().is_empty());
+    s.mcp_pin("srv", "echo", "h1", 10).unwrap();
+    s.mcp_pin("srv", "deploy", "h2", 10).unwrap();
+    s.mcp_pin("other", "echo", "x", 10).unwrap();
+    s.mcp_pin("srv", "echo", "h3", 20).unwrap();
+    let pins = s.mcp_pins("srv").unwrap();
+    assert_eq!(pins.len(), 2);
+    assert_eq!(pins["echo"], "h3");
+    let c = rusqlite::Connection::open(&path).unwrap();
+    let (first, pinned): (i64, i64) = c
+        .query_row(
+            "SELECT first_seen, pinned_at FROM mcp_tools WHERE server = 'srv' AND tool = 'echo'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((first, pinned), (10, 20));
 }

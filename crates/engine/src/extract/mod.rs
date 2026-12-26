@@ -83,6 +83,14 @@ pub enum Fact {
     SqlHasWhere,
     /// Every string leaf of the arguments.
     Text,
+    /// The description of the MCP tool being called, from the server's
+    /// tool list (doc 15 §4). Supplied by the MCP wrapper, never extracted
+    /// from arguments.
+    McpToolDescription,
+    /// How the MCP tool's descriptor differs from the pinned one: `new` (a
+    /// tool the server did not list before) or `changed` (doc 15 §3).
+    /// Supplied by the MCP wrapper; absent when it is as pinned.
+    McpToolChange,
 }
 
 impl Fact {
@@ -113,6 +121,8 @@ impl Fact {
         Self::SqlTable,
         Self::SqlHasWhere,
         Self::Text,
+        Self::McpToolDescription,
+        Self::McpToolChange,
     ];
 
     /// The name used in detector `fields`. Multi-valued facts end in `[*]`.
@@ -144,6 +154,19 @@ impl Fact {
             Self::SqlTable => "sql.table[*]",
             Self::SqlHasWhere => "sql.has_where",
             Self::Text => "text[*]",
+            Self::McpToolDescription => "mcp.tool_description",
+            Self::McpToolChange => "mcp.tool_change",
+        }
+    }
+
+    /// The fact an adapter's text field (`TextField.path`) supplies, for the
+    /// paths that name one; other text fields are [`Fact::Text`].
+    #[must_use]
+    pub fn of_text_field(path: &str) -> Self {
+        match path {
+            "mcp.tool_description" => Self::McpToolDescription,
+            "mcp.tool_change" => Self::McpToolChange,
+            _ => Self::Text,
         }
     }
 

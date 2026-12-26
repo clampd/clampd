@@ -7,11 +7,11 @@ use clampd_engine::contracts::containment::{ContainmentRecord, PrincipalKey};
 use clampd_engine::contracts::decision::{Decision, Verdict};
 use clampd_engine::contracts::input::{AgentProfile, Counters, DecisionInput, Workspace};
 use clampd_engine::contracts::primitives::{
-    AgentId, BoundedString, Nonce16, Sha256Digest, TenantId, Timestamp, WireVersion,
+    AgentId, BoundedString, FieldPath, Nonce16, Sha256Digest, TenantId, Timestamp, WireVersion,
 };
 use clampd_engine::contracts::request::{
-    CanonicalRequest, DelegationChain, HookTool, PrincipalContext, PrincipalKind, Surface, ToolRef,
-    TrustLevel,
+    CanonicalRequest, DelegationChain, HookTool, PrincipalContext, PrincipalKind, Surface,
+    TextField, ToolRef, TrustLevel,
 };
 use clampd_engine::contracts::session::{Baseline, SessionKey, SessionState, TaintFlag};
 use clampd_engine::decide::Engine;
@@ -85,6 +85,10 @@ pub struct Case {
     /// A detector that must fire.
     #[serde(default)]
     pub detector: Option<String>,
+    /// Text an adapter supplies with the call, by path: the MCP wrapper's
+    /// `mcp.tool_description` and `mcp.tool_change` (doc 15).
+    #[serde(default)]
+    pub text_fields: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -270,6 +274,8 @@ pub struct CallIn<'a> {
     pub tool: &'a str,
     /// Arguments.
     pub args: Value,
+    /// Adapter-supplied text, as `(path, text)`.
+    pub text_fields: Vec<(String, String)>,
 }
 
 /// Build a decision input. `None` when the arguments cannot be bound.
@@ -283,7 +289,12 @@ pub fn input(
     at: i64,
 ) -> Option<DecisionInput> {
     let (tenant, agent) = ids();
-    let CallIn { client, tool, args } = call;
+    let CallIn {
+        client,
+        tool,
+        args,
+        text_fields,
+    } = call;
     let binding = CallBinding::compute(tool, &args).ok()?;
     let surface = match client {
         "cursor" => Surface::Hook {
@@ -292,6 +303,7 @@ pub fn input(
         "copilot" => Surface::Hook {
             tool: HookTool::Copilot,
         },
+        "mcp" => Surface::Mcp,
         _ => Surface::Hook {
             tool: HookTool::ClaudeCode,
         },
@@ -311,7 +323,13 @@ pub fn input(
             target: None,
             binding,
             args,
-            text_fields: Vec::new(),
+            text_fields: text_fields
+                .into_iter()
+                .map(|(path, text)| TextField {
+                    path: FieldPath::truncated(&path),
+                    text,
+                })
+                .collect(),
             received_at: Timestamp(at),
         },
         principal: PrincipalContext {
@@ -390,6 +408,7 @@ pub fn run(engine: &Engine, case: &Case) -> Result<Decision, String> {
             client: &h.client,
             tool: &h.tool,
             args: json(&h.args),
+            text_fields: Vec::new(),
         };
         let i = input(engine, call, &place, &state, baseline.as_ref(), at)
             .ok_or_else(|| format!("history call {} cannot be bound", h.tool))?;
@@ -409,6 +428,11 @@ pub fn run(engine: &Engine, case: &Case) -> Result<Decision, String> {
             Some(t) => Value::String(t.clone()),
             None => json(&case.args),
         },
+        text_fields: case
+            .text_fields
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
     };
     let i = input(engine, call, &place, &state, baseline.as_ref(), at + 1_000)
         .ok_or_else(|| format!("call {} cannot be bound", case.tool))?;

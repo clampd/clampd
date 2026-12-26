@@ -38,13 +38,35 @@ fn cwd() -> Option<String> {
         .map(|d| d.display().to_string())
 }
 
+/// The key a server's pins are kept under (doc 15 §3): its name and command
+/// line, so two servers with the same name do not share pins.
+fn server_id(name: &str, command: &[OsString]) -> String {
+    let parts: Vec<String> = std::iter::once(name.to_owned())
+        .chain(command.iter().map(|c| c.to_string_lossy().into_owned()))
+        .collect();
+    let digest = clampd_contracts::CallBinding::compute("mcp.server", &serde_json::json!(parts))
+        .map(|b| clampd_contracts::primitives::Sha256Digest(*b.digest()).to_string())
+        .unwrap_or_default();
+    format!(
+        "{}:{}",
+        clampd_mcp::relay::server_name(name),
+        &digest[..digest.len().min(16)]
+    )
+}
+
 pub(crate) fn run(name: &str, command: &[OsString]) -> u8 {
     let Some((program, args)) = command.split_first() else {
         eprintln!("clampd mcp: give the server's command after --");
         return 2;
     };
     let checks = HookChecks::new(Box::new(crate::hook::env));
-    let relay = Arc::new(Relay::new(name, session(), cwd(), checks));
+    let relay = Arc::new(Relay::new(
+        name,
+        server_id(name, command),
+        session(),
+        cwd(),
+        checks,
+    ));
     let server = Server {
         command: program.clone(),
         args: args.to_vec(),

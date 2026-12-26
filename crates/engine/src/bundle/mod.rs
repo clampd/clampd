@@ -469,6 +469,37 @@ impl Bundle {
             .unwrap_or_else(|| self.unknown.clone())
     }
 
+    /// The detectors that match one text as `fact`, for a call of class
+    /// `action`: the MCP wrapper scans a tool's description when the server
+    /// lists it, before any call (doc 15 §4). Pure, like a decision.
+    #[must_use]
+    pub fn scan(
+        &self,
+        action: &ActionClass,
+        fact: crate::extract::Fact,
+        text: &str,
+    ) -> Vec<detect::Finding> {
+        let facts = crate::extract::Facts {
+            entries: vec![crate::extract::FactEntry {
+                fact,
+                value: crate::extract::FactValue::Str(text.to_owned()),
+                source: fact.name().to_owned(),
+            }],
+            failures: Vec::new(),
+            skipped: Vec::new(),
+        };
+        self.detectors
+            .detect(
+                &detect::DetectInput {
+                    action,
+                    phase: detect::Phase::Request,
+                    limits: self.profile.normalize,
+                },
+                &facts,
+            )
+            .findings
+    }
+
     /// The taxonomy.
     #[must_use]
     pub fn taxonomy(&self) -> &Taxonomy {

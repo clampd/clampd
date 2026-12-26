@@ -67,7 +67,8 @@ fn reachable(desc: &Description, scopes: &[String]) -> BTreeSet<Fact> {
                 .push(class.as_str());
         }
     }
-    let mut facts = BTreeSet::from([Fact::Text]);
+    // Text, and the facts the MCP wrapper supplies for any tool (doc 15).
+    let mut facts = BTreeSet::from([Fact::Text, Fact::McpToolDescription, Fact::McpToolChange]);
     for (tool, action, parsers) in &desc.extractors {
         let applies = match (tool, action) {
             (Some(t), _) => tool_classes

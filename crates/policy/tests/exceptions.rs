@@ -47,6 +47,7 @@ fn case(tool: &str, args: Value) -> Case {
         taint: Vec::new(),
         expect: BTreeMap::new(),
         detector: None,
+        text_fields: BTreeMap::new(),
     }
 }
 
@@ -275,6 +276,7 @@ fn drafts(e: &Engine, tool: &str, args: Value) -> Vec<Draft> {
         client: "claude-code",
         tool,
         args,
+        text_fields: Vec::new(),
     };
     let input = fixtures::input(e, call, &place, &state, None, fixtures::NOW).expect("input");
     e.decide(&input)
@@ -376,6 +378,7 @@ fn a_tier_deny_in_ci_offers_a_tier_draft_and_a_block_deny_none() {
             client: "claude-code",
             tool,
             args,
+            text_fields: Vec::new(),
         };
         let input = fixtures::input(&e, call, &place, &state, None, fixtures::NOW).expect("input");
         e.decide(&input)

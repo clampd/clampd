@@ -287,6 +287,63 @@ pub fn decide(call: &HookCall, env: &Env) -> Answer {
     serde_json::from_str(&rendered.stdout).unwrap_or_else(|_| internal_error(&call.tool))
 }
 
+/// The detectors that match each MCP tool description, by tool, for the
+/// tools the wrapper just listed (doc 15 §4): `call` gives the client,
+/// session and working directory the engine is chosen for (as for a call),
+/// and `tools` are `(mcp__<name>__<tool>, description)`. Tools that match
+/// nothing are left out. When no engine can be built, nothing is flagged
+/// here; calls are then denied by [`decide`] anyway.
+#[must_use]
+pub fn scan_descriptions(
+    call: &HookCall,
+    env: &Env,
+    tools: &[(String, String)],
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    let managed = user_mode_is_managed(&env.config_dir);
+    let mut fails = Vec::new();
+    let local = Local::open(env, managed, &mut fails);
+    let (engine, _) = engine_for(call, env, managed, local.store.as_ref(), &mut fails);
+    let Some((engine, _)) = engine else {
+        return std::collections::BTreeMap::new();
+    };
+    tools
+        .iter()
+        .filter_map(|(tool, description)| {
+            let action = engine.bundle().classify(call.client.name(), tool);
+            let mut ids: Vec<String> = engine
+                .bundle()
+                .scan(
+                    &action,
+                    clampd_engine::extract::Fact::McpToolDescription,
+                    description,
+                )
+                .iter()
+                .map(|f| f.detector.as_str().to_owned())
+                .collect();
+            ids.dedup();
+            (!ids.is_empty()).then(|| (tool.clone(), ids))
+        })
+        .collect()
+}
+
+/// The pinned descriptor hashes of an MCP server's tools (doc 15 §3);
+/// `None` when the state database cannot be opened.
+#[must_use]
+pub fn mcp_pins(env: &Env, server: &str) -> Option<std::collections::BTreeMap<String, String>> {
+    Store::open(&env.state_dir.join("state.db"))
+        .ok()?
+        .mcp_pins(server)
+        .ok()
+}
+
+/// Pin an MCP tool's descriptor hash. A failure leaves the old pin, so the
+/// tool is held again on its next call.
+pub fn mcp_pin(env: &Env, server: &str, tool: &str, hash: &str) {
+    if let Ok(s) = Store::open(&env.state_dir.join("state.db")) {
+        let _ = s.mcp_pin(server, tool, hash, env.now);
+    }
+}
+
 /// Evidence retention, at most once a day.
 fn prune(local: &mut Local, env: &Env) {
     if let Some(store) = local.store.as_mut()
@@ -620,7 +677,14 @@ fn build_input(
             target: None,
             binding,
             args: call.args.clone(),
-            text_fields: Vec::new(),
+            text_fields: call
+                .facts
+                .iter()
+                .map(|(path, text)| clampd_contracts::request::TextField {
+                    path: bs(path),
+                    text: text.clone(),
+                })
+                .collect(),
             received_at: Timestamp(env.now),
         },
         principal: PrincipalContext {

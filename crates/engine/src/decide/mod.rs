@@ -718,7 +718,7 @@ fn facts(spec: Option<&ExtractSpec>, input: &DecisionInput, profile: &Profile) -
     );
     for t in &input.request.text_fields {
         facts.entries.push(FactEntry {
-            fact: Fact::Text,
+            fact: Fact::of_text_field(t.path.as_str()),
             value: FactValue::Str(t.text.clone()),
             source: t.path.as_str().to_owned(),
         });

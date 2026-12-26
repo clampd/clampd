@@ -494,6 +494,7 @@ dependencies = [
 name = "clampd-mcp"
 version = "0.3.5"
 dependencies = [
+ "clampd-contracts",
  "clampd-hook",
  "serde_json",
 ]

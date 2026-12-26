@@ -20,7 +20,8 @@ const PRUNE_EVERY_MS: Millis = 3_600_000;
 const BUSY_TIMEOUT: Duration = Duration::from_millis(2000);
 
 /// Forward-only migrations; index + 1 is the schema version.
-const MIGRATIONS: &[&str] = &[r"
+const MIGRATIONS: &[&str] = &[
+    r"
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 CREATE TABLE sessions (
@@ -64,7 +65,15 @@ CREATE TABLE trusted_repos (
 CREATE TABLE verified_bundles (
   digest TEXT PRIMARY KEY, verified_at INTEGER NOT NULL
 ) WITHOUT ROWID;
-"];
+",
+    r"
+CREATE TABLE mcp_tools (
+  server TEXT NOT NULL, tool TEXT NOT NULL, hash TEXT NOT NULL,
+  first_seen INTEGER NOT NULL, pinned_at INTEGER NOT NULL,
+  PRIMARY KEY (server, tool)
+) WITHOUT ROWID;
+",
+];
 
 /// Why a store call failed. The hook maps every variant to its fail matrix
 /// (doc 01b §4); none of them is an allow.
@@ -580,6 +589,32 @@ impl Store {
     /// SQLite failure.
     pub fn is_trusted(&self, root: &str, tree_hash: &Sha256Digest) -> Result<bool> {
         Ok(self.trusted_hash(root)?.as_ref() == Some(tree_hash))
+    }
+
+    /// The pinned descriptor hash of each tool of an MCP server (doc 15 §3),
+    /// by tool name. Empty for a server never listed.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub fn mcp_pins(&self, server: &str) -> Result<std::collections::BTreeMap<String, String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT tool, hash FROM mcp_tools WHERE server = ?1")?;
+        let rows = stmt.query_map(params![server], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Pin a tool's descriptor hash; the first time it was seen is kept.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub fn mcp_pin(&self, server: &str, tool: &str, hash: &str, now: Millis) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO mcp_tools (server, tool, hash, first_seen, pinned_at) VALUES (?1, ?2, ?3, ?4, ?4)
+             ON CONFLICT (server, tool) DO UPDATE SET hash = excluded.hash, pinned_at = excluded.pinned_at",
+            params![server, tool, hash, now],
+        )?;
+        Ok(())
     }
 
     /// Record that a bundle with this digest compiled and passed its inline

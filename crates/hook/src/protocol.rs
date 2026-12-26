@@ -66,6 +66,10 @@ pub struct HookCall {
     /// Grok Build or Copilot input that arrived through Claude Code's
     /// settings (both run those hooks too).
     pub via_claude_settings: bool,
+    /// Text an adapter supplies with the call, as `(path, text)`: the MCP
+    /// wrapper's `mcp.tool_description` and `mcp.tool_change` (doc 15).
+    /// Empty for hook input.
+    pub facts: Vec<(String, String)>,
 }
 
 /// What the parser made of the input.
@@ -203,6 +207,7 @@ fn parse_claude_code(v: &Value) -> Result<Parsed, Unreadable> {
         cwd: text(v, "cwd").filter(|c| c.starts_with('/')),
         permission_mode: text(v, "permission_mode"),
         via_claude_settings: false,
+        facts: Vec::new(),
     }))
 }
 
@@ -284,6 +289,7 @@ fn parse_grok_build(v: &Value, via_claude_settings: bool) -> Result<Parsed, Unre
         cwd,
         permission_mode: None,
         via_claude_settings,
+        facts: Vec::new(),
     }))
 }
 
@@ -340,6 +346,7 @@ fn parse_copilot(v: &Value) -> Result<Parsed, Unreadable> {
         cwd,
         permission_mode: None,
         via_claude_settings: false,
+        facts: Vec::new(),
     }))
 }
 
@@ -382,6 +389,7 @@ fn parse_copilot_claude_style(v: &Value) -> Result<Parsed, Unreadable> {
                 cwd,
                 permission_mode: None,
                 via_claude_settings: true,
+                facts: Vec::new(),
             }))
         }
         Some("PostToolUse") => Ok(match (text(v, "tool_name"), v.get("tool_result")) {

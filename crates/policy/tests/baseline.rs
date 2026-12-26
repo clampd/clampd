@@ -47,6 +47,7 @@ fn case(tool: &str, args: Value) -> Case {
         taint: Vec::new(),
         expect: BTreeMap::new(),
         detector: None,
+        text_fields: BTreeMap::new(),
     }
 }
 

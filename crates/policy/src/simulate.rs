@@ -96,6 +96,7 @@ fn replay(engine: &Engine, sessions: &[Vec<&LoggedCall>], opts: &Options) -> Pas
                 client: &c.client,
                 tool: &c.tool,
                 args: c.args.clone(),
+                text_fields: Vec::new(),
             };
             let Some(input) =
                 fixtures::input(engine, call, &place, &state, baseline.as_ref(), c.at)
