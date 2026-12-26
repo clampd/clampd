@@ -41,6 +41,18 @@ impl Terminal<'_> {
         self.raw_line(prompt).to_ascii_lowercase()
     }
 
+    /// A line, or `None` at the end of input (Ctrl-D): a terminal delivers
+    /// that once, so a loop of questions must stop there, not ask again.
+    fn line_or_end(&mut self, prompt: &str) -> Option<String> {
+        let _ = write!(self.out, "{prompt}");
+        let _ = self.out.flush();
+        let mut s = String::new();
+        match self.input.read_line(&mut s) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => Some(s.trim().to_ascii_lowercase()),
+        }
+    }
+
     pub(crate) fn yes(&mut self, prompt: &str) -> bool {
         matches!(self.line(prompt).as_str(), "y" | "yes")
     }
@@ -313,7 +325,13 @@ fn pending(env: &Env, t: &mut Terminal<'_>) -> u8 {
         } else {
             "[a]pprove once, [d]eny, [s]kip, [q]uit? (s) "
         };
-        match t.line(prompt).as_str() {
+        let Some(answer) = t.line_or_end(prompt) else {
+            // Ctrl-D, or no input at all: stop; the rest stay pending.
+            t.say("");
+            t.say("Stopped; the held calls left are still pending.");
+            break;
+        };
+        match answer.as_str() {
             "a" | "approve" => code = code.max(finish(env, t, &a.code, true)),
             "r" | "remember" if can_remember => {
                 code = code.max(remember_held(env, t, a, &Remember::default()));
@@ -705,6 +723,27 @@ mod tests {
         assert_eq!(status(&a), ApprovalStatus::Approved);
         assert_eq!(status(&b), ApprovalStatus::Denied);
         assert_eq!(status(&c), ApprovalStatus::Pending);
+    }
+
+    /// OI-101: at the end of input (Ctrl-D) the list stops instead of
+    /// asking again, which in a terminal would wait for ever; nothing is
+    /// resolved.
+    #[test]
+    fn approve_without_a_code_stops_at_the_end_of_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = env(&dir);
+        let a = hold(&env, &dir, "/home/dev/.ssh/id_rsa");
+        env.now += 1_000;
+        let b = hold(&env, &dir, "/home/dev/.ssh/id_ed25519");
+        let (rc, out) = term(Cmd::Pending, &env, true, false, "");
+        assert_eq!(rc, 0, "{out}");
+        assert!(out.starts_with("2 held call(s)."), "{out}");
+        assert!(!out.contains("Skipped."), "{out}");
+        assert_eq!(out.matches("[q]uit?").count(), 1, "asked once: {out}");
+        assert!(out.contains("still pending"), "{out}");
+        let status = |c: &str| approve::find(&env, c).unwrap().unwrap().status;
+        assert_eq!(status(&a), ApprovalStatus::Pending);
+        assert_eq!(status(&b), ApprovalStatus::Pending);
     }
 
     #[test]
