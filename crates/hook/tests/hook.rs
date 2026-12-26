@@ -1132,3 +1132,55 @@ fn observe_mode_records_masking_without_doing_it() {
         .expect("record");
     assert_eq!(rec.meta["observed"], true);
 }
+
+/// Spike S11: code the rules cannot read (`node -e` writing the settings
+/// file) can remove Clampd's entry. The client keeps running the hooks it
+/// loaded, so the next call finds the entry gone and is refused (OI-112).
+#[test]
+fn a_removed_hook_entry_blocks_every_later_call() {
+    use clampd_hook::install::{self, Installed, Record as InstallRecord, Scope};
+    let h = h();
+    let settings = h._dir.path().join("home/.claude/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let command = install::command_for(
+        Scope::User,
+        std::path::Path::new("/home/dev/.clampd/bin/clampd"),
+    );
+    let text = install::merge_in(Scope::User, "", &command).unwrap();
+    fs::write(&settings, &text).unwrap();
+    fs::create_dir_all(&h.env.state_dir).unwrap();
+    let mut record = InstallRecord::default();
+    record.put(Installed {
+        client: "claude-code".into(),
+        scope: Scope::User,
+        path: settings.clone(),
+        command,
+        backup: None,
+        post_hash: install::hash(text.as_bytes()),
+        at: NOW,
+    });
+    record.save(&h.env.state_dir).unwrap();
+
+    assert_eq!(reason(&bash(&h, "ls -la")), None, "intact: allowed");
+    // Another tool's hook added: still intact.
+    let mut v: Value = serde_json::from_str(&text).unwrap();
+    v["hooks"]["Stop"] = json!([{"hooks": [{"type": "command", "command": "notify"}]}]);
+    fs::write(&settings, v.to_string()).unwrap();
+    assert_eq!(
+        reason(&bash(&h, "git status")),
+        None,
+        "other hooks may change"
+    );
+    // Clampd's entry removed: every call is refused.
+    fs::write(&settings, "{\"hooks\": {}}").unwrap();
+    let why = reason(&bash(&h, "ls")).expect("denied");
+    assert!(why.contains("clampd install"), "{why}");
+    let fails: Vec<Record> = records(&h)
+        .into_iter()
+        .filter(|r| r.kind == "fail_applied" && r.meta["failure"] == "hook_entry_changed")
+        .collect();
+    assert_eq!(fails.len(), 1);
+    // The file gone: refused too.
+    fs::remove_file(&settings).unwrap();
+    assert!(reason(&bash(&h, "ls")).is_some());
+}

@@ -404,6 +404,15 @@ pub(crate) fn uninstall(env: &Env, t: &mut Terminal<'_>, scope: Scope) -> u8 {
     let current = match fs::read(&path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Forget it too, so the hook stops refusing calls for a hook
+            // that is gone on purpose (OI-112).
+            if entry.is_some() {
+                record.targets.retain(|x| x.path != path);
+                if let Err(e) = record.save(&env.state_dir) {
+                    let _ = writeln!(t.out, "clampd: {e}");
+                    return 2;
+                }
+            }
             let _ = writeln!(
                 t.out,
                 "{} does not exist; nothing to remove.",

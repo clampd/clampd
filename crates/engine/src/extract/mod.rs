@@ -52,6 +52,11 @@ pub enum Fact {
     /// source, a `sed` script) is not a target. Redirects are
     /// `shell.redirect`.
     ShellWriteTarget,
+    /// Code a non-shell interpreter runs: the value of `python -c`,
+    /// `node -e`, `perl -e` and the like, and a here-document fed to one.
+    /// Shell scripts are parsed as commands instead; data here-documents are
+    /// not code.
+    ShellCode,
     /// Lexically canonical paths.
     FsPath,
     /// Every absolute path is inside the workspace.
@@ -94,6 +99,7 @@ impl Fact {
         Self::ShellHeredoc,
         Self::ShellDeleteInWorkspace,
         Self::ShellWriteTarget,
+        Self::ShellCode,
         Self::FsPath,
         Self::FsInWorkspace,
         Self::UrlFull,
@@ -124,6 +130,7 @@ impl Fact {
             Self::ShellHeredoc => "shell.heredoc[*]",
             Self::ShellDeleteInWorkspace => "shell.delete_in_workspace[*]",
             Self::ShellWriteTarget => "shell.write_target[*]",
+            Self::ShellCode => "shell.code[*]",
             Self::FsPath => "fs.path[*]",
             Self::FsInWorkspace => "fs.in_workspace",
             Self::UrlFull => "url.full[*]",
@@ -290,6 +297,7 @@ impl Parser {
                 F::ShellHeredoc,
                 F::ShellDeleteInWorkspace,
                 F::ShellWriteTarget,
+                F::ShellCode,
                 F::FsPath,
                 F::FsInWorkspace,
                 F::UrlFull,

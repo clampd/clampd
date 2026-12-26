@@ -89,6 +89,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.shell.setuid` | A program is given setuid or root capabilities | guard | held for you | blocked | - | Setuid bits and capabilities let any user run the file as root. Ask the user to do this themselves if it is really needed. |
 | `clampd.code.decode_exec` | Code that decodes or decrypts other code and runs it | guard | held for you | blocked | - | This file decodes or decrypts hidden code and runs it (eval, exec, new Function). Write the code in plain text instead, or ask the user to review it. |
 | `clampd.shell.writes_file` | Shell writes a file | note | recorded | recorded | `clampd.combo.secret_to_file_attended`, `clampd.combo.secret_to_file_unattended` | - |
+| `clampd.shell.code_changes_control` | Interpreter code that may change the agent's hooks or Clampd's settings | guard | held for you | blocked | - | Agents may not change their own hooks, permissions or Clampd settings. Ask the user to make this change. |
 
 ## Databases
 

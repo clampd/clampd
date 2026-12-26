@@ -1249,6 +1249,43 @@ fn perl_targets(args: &[String]) -> Vec<String> {
     ops.into_iter().cloned().collect()
 }
 
+/// The code given on the command line to a non-shell interpreter:
+/// `python3 -c CODE`, `node -e CODE`, `perl -ne CODE` (a short-option
+/// bundle ending in the flag), `php -r CODE`, `osascript -e CODE`.
+fn inline_code<'a>(prog: &str, args: &'a [String]) -> Option<&'a String> {
+    let (flags, bundle): (&[&str], Option<char>) = match prog {
+        "python" | "python2" | "python3" => (&["-c"], Some('c')),
+        "perl" => (&["-e", "-E"], Some('e')),
+        "ruby" => (&["-e"], Some('e')),
+        "node" | "deno" | "bun" => (&["-e", "--eval", "-p", "--print"], None),
+        "php" => (&["-r"], None),
+        "osascript" => (&["-e"], None),
+        _ => return None,
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--" {
+            return None;
+        }
+        if flags.contains(&a.as_str()) {
+            return it.next();
+        }
+        if let (Some(c), Some(f)) = (bundle, a.strip_prefix('-'))
+            && !f.starts_with('-')
+            && f.len() > 1
+            && f.ends_with(c)
+            && f.chars().all(|x| x.is_ascii_alphabetic())
+        {
+            return it.next();
+        }
+        if !a.starts_with('-') {
+            // The first operand is a script file: no inline code.
+            return None;
+        }
+    }
+    None
+}
+
 fn basename(w: &str) -> &str {
     w.rsplit('/').next().unwrap_or(w)
 }
@@ -1424,6 +1461,9 @@ impl Shell<'_, '_> {
             self.paths_and_urls(&prog, eff);
             self.delete_targets(&prog, eff);
             self.write_targets(&prog, eff);
+            if let Some(code) = inline_code(&prog, args) {
+                self.out.push_str(Fact::ShellCode, code, self.source);
+            }
             self.embedded_sql(&prog, eff);
             self.nested(&prog, eff, depth);
 
@@ -1902,7 +1942,7 @@ impl Shell<'_, '_> {
                 });
                 match runner {
                     Some(p) if SHELLS.contains(&p) => self.script(body, depth + 1),
-                    Some(_) => {}
+                    Some(_) => self.out.push_str(Fact::ShellCode, body, self.source),
                     None => self
                         .data_heredocs
                         .push((body.clone(), stage.redirects.clone())),

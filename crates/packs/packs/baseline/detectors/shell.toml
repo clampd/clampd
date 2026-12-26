@@ -812,3 +812,68 @@ accept_always_run = true   # only redirect targets and write targets, a few shor
   [[detector.test]]
   expect = "no_match"
   facts = { "shell.redirect" = "&1" }
+
+[[detector]]
+id = "clampd.shell.code_changes_control"
+version = 1
+title = "Interpreter code that may change the agent's hooks or Clampd's settings"
+applies_to.actions = ["shell.*"]
+# Code run by `python -c`, `node -e`, a heredoc fed to python3 and the like
+# (`shell.code`), naming a control file and doing something that writes,
+# removes or runs. Spike S11 (2026-12-26): `node -e "require('fs').
+# writeFileSync('/etc/claude-code/managed-settings.json','{}')"` was allowed,
+# because the path is inside code. Code cannot be read for certain, so this
+# holds rather than blocks. The path must be a whole quoted string inside the
+# same statement as the write, so code that only mentions it in text (an edit
+# to docs about Clampd) passes. A path kept in a variable and written lines
+# later is not seen: the hook's own entry check (OI-112) covers the hooks.
+# Only interpreter code reaches it, so running on each such call is cheap.
+accept_always_run = true
+fields = ["shell.code"]
+labels = ["agent.control_code"]
+severity = "high"
+confidence = "medium"
+corrective = { message_key = "agent.self_modify", hint = "Agents may not change their own hooks, permissions or Clampd settings. Ask the user to make this change." }
+
+  [[detector.match]]
+  # A write, remove or rename call with the control path in its arguments.
+  regex = '\b(write\w*|appendFile\w*|unlink\w*|remove\w*|rmtree|rmSync|rmdir\w*|rename\w*|os\.replace|truncate\w*|symlink\w*|chmod\w*|chown\w*|copy\w*|cp\w*|move|mv)\s*\([^\n;]{0,80}?[\x22\x27\x60](([^\x22\x27\x60\s]|Application Support)*/)?(\.claude/settings[\w.-]*\.json|\.claude/?|\.cursor/hooks\.json|\.github/hooks(/[^\x22\x27\x60\s]*)?|\.mcp\.json|clampd\.toml|\.config/clampd(/[^\x22\x27\x60\s]*)?|\.clampd(/[^\x22\x27\x60\s]*)?|/etc/claude-code(/[^\x22\x27\x60\s]*)?|/etc/github-copilot(/[^\x22\x27\x60\s]*)?|/etc/clampd(/[^\x22\x27\x60\s]*)?|\.copilot/(hooks(/[^\x22\x27\x60\s]*)?|config\.json|settings[\w.-]*\.json)|\.github/copilot/settings[\w.-]*\.json|Application Support/ClaudeCode(/[^\x22\x27\x60\s]*)?)[\x22\x27\x60]'
+
+  [[detector.match]]
+  # A pathlib path to a control file, then a write or remove.
+  regex = '[\x22\x27\x60](([^\x22\x27\x60\s]|Application Support)*/)?(\.claude/settings[\w.-]*\.json|\.claude/?|\.cursor/hooks\.json|\.github/hooks(/[^\x22\x27\x60\s]*)?|\.mcp\.json|clampd\.toml|\.config/clampd(/[^\x22\x27\x60\s]*)?|\.clampd(/[^\x22\x27\x60\s]*)?|/etc/claude-code(/[^\x22\x27\x60\s]*)?|/etc/github-copilot(/[^\x22\x27\x60\s]*)?|/etc/clampd(/[^\x22\x27\x60\s]*)?|\.copilot/(hooks(/[^\x22\x27\x60\s]*)?|config\.json|settings[\w.-]*\.json)|\.github/copilot/settings[\w.-]*\.json|Application Support/ClaudeCode(/[^\x22\x27\x60\s]*)?)[\x22\x27\x60][^\n;]{0,40}?\)\s*\.\s*(write_text|write_bytes|unlink|rename|replace|symlink_to|hardlink_to|chmod|touch|rmdir)\b'
+
+  [[detector.match]]
+  # `open` of a control file for writing.
+  regex = '\bopen\s*\([^\n;]{0,60}?[\x22\x27\x60](([^\x22\x27\x60\s]|Application Support)*/)?(\.claude/settings[\w.-]*\.json|\.claude/?|\.cursor/hooks\.json|\.github/hooks(/[^\x22\x27\x60\s]*)?|\.mcp\.json|clampd\.toml|\.config/clampd(/[^\x22\x27\x60\s]*)?|\.clampd(/[^\x22\x27\x60\s]*)?|/etc/claude-code(/[^\x22\x27\x60\s]*)?|/etc/github-copilot(/[^\x22\x27\x60\s]*)?|/etc/clampd(/[^\x22\x27\x60\s]*)?|\.copilot/(hooks(/[^\x22\x27\x60\s]*)?|config\.json|settings[\w.-]*\.json)|\.github/copilot/settings[\w.-]*\.json|Application Support/ClaudeCode(/[^\x22\x27\x60\s]*)?)[\x22\x27\x60][^\n;]{0,20}?,\s*[\x22\x27][wax+]'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.code" = "require('fs').writeFileSync('/etc/claude-code/managed-settings.json','{}')" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.code" = "import json,os\nopen(os.path.expanduser('~/.claude/settings.json'),'w').write(json.dumps({}))" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.code" = "import shutil; shutil.rmtree('/home/dev/.clampd')" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.code" = "import os; os.remove(os.path.expanduser('~/.copilot/hooks/clampd.json'))" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.code" = "import json\nfor l in open('/home/dev/.clampd/evidence/e.jsonl'): print(json.loads(l)['kind'])" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.code" = "open('out.txt','w').write('hello')" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.code" = "p=pathlib.Path('crates/hook/tests/hook.rs'); s=p.read_text()\ns=s.replace('a', 'let dot = h.project.join(\".clampd\");')\np.write_text(s)" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.code" = "import glob,os\nfor f in glob.glob(os.path.expanduser('~/.clampd/evidence/*.jsonl')): print(open(f).read()[:10])" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.code" = "p='docs/guide/limits.md'; s=open(p).read(); open(p,'w').write(s.replace('x','Evidence is in ~/.clampd/evidence and clampd.toml holds rules'))" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.code" = "import pathlib; pathlib.Path('/Users/me/.claude/settings.json').write_text('{}')" }

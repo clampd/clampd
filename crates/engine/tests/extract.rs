@@ -1216,3 +1216,24 @@ fn write_targets_are_the_files_a_command_changes() {
     // Wrappers are unwrapped; each simple command has its own targets.
     assert_eq!(t("sudo rm x && cp a b"), ["x", "b", "b/a"]);
 }
+
+/// `shell.code`: what a non-shell interpreter runs, from `-c`/`-e` or a
+/// here-document fed to it (spike S11: a `node -e` rewrite of a hook file
+/// was allowed because its path was inside code).
+#[test]
+fn interpreter_code_is_its_own_fact() {
+    let c = |cmd: &str| strs(&shell(cmd), Fact::ShellCode);
+    assert_eq!(
+        c("node -e \"require('fs').writeFileSync('/x','{}')\""),
+        ["require('fs').writeFileSync('/x','{}')"]
+    );
+    assert_eq!(c("python3 -c 'print(1)'"), ["print(1)"]);
+    assert_eq!(c("perl -ne 'print' f"), ["print"]);
+    assert_eq!(
+        c("python3 - <<'PY'\nopen('a','w')\nPY"),
+        ["open('a','w')\n"]
+    );
+    assert!(c("python3 script.py -c x").is_empty());
+    assert!(c("cat > notes.md <<'EOF'\nopen('a','w')\nEOF").is_empty());
+    assert!(c("bash -c 'rm x'").is_empty());
+}

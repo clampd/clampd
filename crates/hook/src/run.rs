@@ -247,6 +247,24 @@ pub fn run(client: Client, input: &[u8], env: &Env) -> Rendered {
     if call.via_claude_settings && call.client == Client::Copilot && copilot_entry_installed(env) {
         return protocol::render(Client::ClaudeCode, &Answer::Allow);
     }
+    // Clampd's own entry was removed or changed since `clampd install`
+    // (spike S11): a client keeps running the hooks it loaded at start, so
+    // every call this session makes is refused until the user reinstalls.
+    if let Some(why) = entry_changed(call.client, env) {
+        let local = Local::open(env, managed, &mut fails);
+        let mut meta = Map::new();
+        meta.insert("client".into(), json!(call.client.name()));
+        meta.insert("tool".into(), json!(call.tool));
+        meta.insert("failure".into(), json!("hook_entry_changed"));
+        meta.insert("action".into(), json!("deny"));
+        local.append(Kind::FailApplied, env.now, meta, why.as_bytes());
+        return protocol::render(
+            answer_client(&call),
+            &Answer::Deny(format!(
+                "Clampd's hook was changed ({why}), so every call is blocked. Tell the user: run `clampd install` (or `clampd uninstall`) in their own terminal."
+            )),
+        );
+    }
     let mut local = Local::open(env, managed, &mut fails);
     let rendered = decide_call(&call, env, managed, &mut local, &mut fails);
     if let Some(store) = local.store.as_mut()
@@ -256,6 +274,34 @@ pub fn run(client: Client, input: &[u8], env: &Env) -> Rendered {
         let _ = log.prune(KEEP_DAYS, env.now, Some(store));
     }
     rendered
+}
+
+/// Why Clampd's own user-scope entry for `client` is no longer what
+/// `clampd install` wrote (spike S11, OI-112): its settings file is gone or
+/// the entry was removed or changed. `None` when it is intact, or when
+/// nothing was installed for this client (project installs, tests), or the
+/// record cannot be read.
+/// Repository-scope entries are not checked: a project the user deleted
+/// must not block every other session.
+fn entry_changed(client: Client, env: &Env) -> Option<String> {
+    use crate::install::{Record, Scope};
+    let scope = match client {
+        Client::ClaudeCode => Scope::User,
+        Client::GrokBuild => Scope::GrokBuild,
+        Client::Copilot => Scope::Copilot,
+    };
+    // An unreadable state folder is not a reason to stop work on a laptop
+    // (as for the state database): nothing to compare, so no check.
+    let record = Record::load(&env.state_dir).ok()?;
+    record
+        .targets
+        .iter()
+        .filter(|t| t.scope == scope)
+        .find_map(|t| {
+            let intact = std::fs::read_to_string(&t.path)
+                .is_ok_and(|text| crate::install::installed_in(t.scope, &text, Some(&t.command)));
+            (!intact).then(|| format!("its entry in {} was removed or changed", t.path.display()))
+        })
 }
 
 /// Whether `~/.cursor/hooks.json` has Clampd's Grok Build entry.
