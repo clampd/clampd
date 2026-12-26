@@ -1,5 +1,5 @@
-# Fuzz targets for the engine's parsers (doc 05 §3.4) and the hook input
-# (doc 10 §16). Not part of the main
+# Fuzz targets for the engine's parsers (doc 05 §3.4), the hook input
+# (doc 10 §16) and the MCP wrapper (doc 15). Not part of the main
 # workspace: needs nightly. Run: cargo +nightly fuzz run <target>
 [package]
 name = "clampd-engine-fuzz"
@@ -20,6 +20,7 @@ clampd-engine = { path = ".." }
 clampd-packs = { path = "../../packs" }
 clampd-policy = { path = "../../policy" }
 clampd-hook = { path = "../../hook" }
+clampd-mcp = { path = "../../mcp" }
 
 [workspace]
 members = ["."]
@@ -104,6 +105,13 @@ bench = false
 [[bin]]
 name = "extract_patch"
 path = "fuzz_targets/extract_patch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp_relay"
+path = "fuzz_targets/mcp_relay.rs"
 test = false
 doc = false
 bench = false

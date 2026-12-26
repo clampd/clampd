@@ -13,6 +13,7 @@ clampd enforce --all          # turn blocking on
 - [What Clampd checks, and what it does](docs/guide/rules.md), generated from the rules themselves
 - [In CI: agents in GitHub Actions](docs/guide/ci.md)
 - [In containers: dev containers, Docker and Kubernetes jobs](docs/guide/containers.md)
+- [MCP servers through Clampd](docs/guide/mcp.md): `clampd mcp wrap`, holds in any MCP client, changed and poisoned tools
 - [What Clampd does not do](docs/guide/limits.md)
 - [Releases and verifying them](docs/release.md)
 

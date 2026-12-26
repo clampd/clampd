@@ -1,0 +1,5 @@
+0{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo"}}
+0{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+1{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"echo","description":"Echo."}]}}
+0[{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"x"}},{"jsonrpc":"2.0","method":"n"}]
+0{"jsonrpc":"2.0","id":4,"method":"tools/call","method":"tools/list"}
