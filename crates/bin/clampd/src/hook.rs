@@ -60,7 +60,22 @@ pub(crate) fn env() -> Option<Env> {
             _ => None,
         },
         ci,
+        client_env: client_env(),
     })
+}
+
+/// What the environment says about the client (doc 10 §4.5).
+fn client_env() -> clampd_hook::run::ClientEnv {
+    let set = |k: &str| {
+        std::env::var(k).is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true"))
+    };
+    clampd_hook::run::ClientEnv {
+        copilot: std::env::var("COPILOT_CLI").as_deref() == Ok("1"),
+        ci_variable: set("CI") || set("GITHUB_ACTIONS"),
+        copilot_home: std::env::var_os("COPILOT_HOME")
+            .filter(|h| !h.is_empty())
+            .map(PathBuf::from),
+    }
 }
 
 /// The deadline; debug builds read `CLAMPD_HOOK_DEADLINE_MS` so tests of
@@ -78,7 +93,7 @@ fn deadline() -> std::time::Duration {
 
 pub(crate) fn run(client: &str, out: &mut impl Write) -> u8 {
     let Some(client) = Client::from_name(client) else {
-        eprintln!("clampd: unknown client {client:?}; supported: claude-code, grok-build");
+        eprintln!("clampd: unknown client {client:?}; supported: claude-code, grok-build, copilot");
         return 2;
     };
     // One byte more than the limit, so an oversized input is seen as such.

@@ -145,6 +145,7 @@ impl Layout {
             now: i.now,
             attended: Some(false),
             ci: run,
+            client_env: Default::default(),
         }
     }
 }

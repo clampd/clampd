@@ -1,5 +1,5 @@
 id = "clampd/ci-pr-agent"
-version = "0.3.1"
+version = "0.3.3"
 min_engine = "0.2.2"   # shell.git
 status = "stable"
 description = "An agent in a CI job, driven by PR, issue or comment text anyone can write: environment dumps, token reads, repository administration, publishing (doc 11 §10). Loaded only in a CI run."

@@ -1,5 +1,6 @@
-//! Client protocols (doc 10 §4.1, §4.2, §4.4; spike S2): Claude Code, and
-//! Grok Build (formerly Cursor) from a live capture. Copilot comes later.
+//! Client protocols (doc 10 §4.1, §4.2, §4.4, §4.5; spikes S2, S8): Claude
+//! Code, and Grok Build (formerly Cursor) and GitHub Copilot from live
+//! captures.
 
 use serde_json::{Value, json};
 
@@ -13,6 +14,8 @@ pub enum Client {
     ClaudeCode,
     /// Grok Build (formerly Cursor), Agents Window hooks (doc 10 §4.4).
     GrokBuild,
+    /// GitHub Copilot CLI hooks (doc 10 §4.5).
+    Copilot,
 }
 
 impl Client {
@@ -23,6 +26,7 @@ impl Client {
             Self::ClaudeCode => "claude-code",
             // The name tool maps use (`client = "cursor"`), which users know.
             Self::GrokBuild => "cursor",
+            Self::Copilot => "copilot",
         }
     }
 
@@ -32,6 +36,7 @@ impl Client {
         match s {
             "claude-code" => Some(Self::ClaudeCode),
             "grok-build" | "cursor" => Some(Self::GrokBuild),
+            "copilot" => Some(Self::Copilot),
             _ => None,
         }
     }
@@ -54,8 +59,8 @@ pub struct HookCall {
     pub cwd: Option<String>,
     /// Claude Code `permission_mode`.
     pub permission_mode: Option<String>,
-    /// Grok Build input that arrived through Claude Code's settings (Grok
-    /// Build runs those hooks too, with its own input).
+    /// Grok Build or Copilot input that arrived through Claude Code's
+    /// settings (both run those hooks too).
     pub via_claude_settings: bool,
 }
 
@@ -74,9 +79,13 @@ pub enum Parsed {
     NotADecision,
 }
 
-/// A tool's output (Claude Code `PostToolUse`).
+/// A tool's output (Claude Code `PostToolUse`, Copilot `postToolUse`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolOutput {
+    /// The client that ran the tool.
+    pub client: Client,
+    /// Copilot input through Claude Code's settings.
+    pub via_claude_settings: bool,
     /// The client's session id ("" when absent).
     pub session: String,
     /// The client's call id.
@@ -90,9 +99,12 @@ pub struct ToolOutput {
     pub cwd: Option<String>,
 }
 
-/// A prompt the user submitted (Claude Code `UserPromptSubmit`).
+/// A prompt the user submitted (Claude Code `UserPromptSubmit`), or the
+/// model's copy of it (Copilot `userPromptTransformed`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptEvent {
+    /// The client.
+    pub client: Client,
     /// The client's session id ("" when absent).
     pub session: String,
     /// The prompt text.
@@ -110,12 +122,13 @@ fn text(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
-/// Parse a Claude Code hook event.
+/// Parse a hook event for the entry `client`. `under_copilot` is true when
+/// Copilot ran the hook (`COPILOT_CLI=1`, spike S8 §7.6).
 ///
 /// # Errors
-/// Input that is not a JSON object, or a `PreToolUse` without a tool name
-/// or arguments.
-pub fn parse(client: Client, input: &[u8]) -> Result<Parsed, Unreadable> {
+/// Input that is not a JSON object, or a call without a tool name or
+/// arguments.
+pub fn parse(client: Client, input: &[u8], under_copilot: bool) -> Result<Parsed, Unreadable> {
     if input.len() > MAX_INPUT {
         return Err(Unreadable("hook input is larger than 4 MiB"));
     }
@@ -127,8 +140,13 @@ pub fn parse(client: Client, input: &[u8]) -> Result<Parsed, Unreadable> {
     match client {
         // Grok Build runs Claude Code's hooks with its own input.
         Client::ClaudeCode if v.get("cursor_version").is_some() => parse_grok_build(&v, true),
+        // Copilot runs Claude Code's hooks with Claude-style input of its own.
+        Client::ClaudeCode if under_copilot || v.get("tool_result").is_some() => {
+            parse_copilot_claude_style(&v)
+        }
         Client::ClaudeCode => parse_claude_code(&v),
         Client::GrokBuild => parse_grok_build(&v, false),
+        Client::Copilot => parse_copilot(&v),
     }
 }
 
@@ -138,6 +156,8 @@ fn parse_claude_code(v: &Value) -> Result<Parsed, Unreadable> {
         Some("PostToolUse") => {
             return Ok(match (text(v, "tool_name"), v.get("tool_response")) {
                 (Some(tool), Some(response)) => Parsed::Output(ToolOutput {
+                    client: Client::ClaudeCode,
+                    via_claude_settings: false,
                     session: text(v, "session_id").unwrap_or_default(),
                     tool_use_id: text(v, "tool_use_id").filter(|t| !t.is_empty()),
                     tool,
@@ -151,6 +171,7 @@ fn parse_claude_code(v: &Value) -> Result<Parsed, Unreadable> {
         Some("UserPromptSubmit") => {
             return Ok(match text(v, "prompt") {
                 Some(prompt) => Parsed::Prompt(PromptEvent {
+                    client: Client::ClaudeCode,
                     session: text(v, "session_id").unwrap_or_default(),
                     prompt,
                     cwd: text(v, "cwd").filter(|c| c.starts_with('/')),
@@ -261,6 +282,121 @@ fn parse_grok_build(v: &Value, via_claude_settings: bool) -> Result<Parsed, Unre
     }))
 }
 
+/// Copilot's native input (spike S8 §7, §7a). It names no event, so the
+/// event is told by its fields: `toolResult` after a tool, `toolArgs`
+/// before one, `transformedPrompt` for the model's copy of a prompt.
+/// Anything else (`userPromptSubmitted`, a failed tool's `error`, session
+/// events, `permissionRequest`) is not a decision point.
+fn parse_copilot(v: &Value) -> Result<Parsed, Unreadable> {
+    let session = text(v, "sessionId").unwrap_or_default();
+    let cwd = text(v, "cwd").filter(|c| c.starts_with('/'));
+    let tool_use_id = text(v, "toolCallId").filter(|t| !t.is_empty());
+    if let Some(prompt) = text(v, "transformedPrompt") {
+        return Ok(Parsed::Prompt(PromptEvent {
+            client: Client::Copilot,
+            session,
+            prompt,
+            cwd,
+        }));
+    }
+    // `permissionRequest` (`toolInput`, `permissionSuggestions`) is not
+    // installed and not a decision point; a call without `toolArgs` is.
+    if v.get("error").is_some()
+        || v.get("toolName").is_none()
+        || v.get("permissionSuggestions").is_some()
+        || (v.get("toolInput").is_some() && v.get("toolArgs").is_none())
+    {
+        return Ok(Parsed::NotADecision);
+    }
+    let tool = text(v, "toolName")
+        .filter(|t| !t.is_empty())
+        .ok_or(Unreadable("hook input has no toolName"))?;
+    if let Some(result) = v.get("toolResult") {
+        return Ok(Parsed::Output(ToolOutput {
+            client: Client::Copilot,
+            via_claude_settings: false,
+            session,
+            tool_use_id,
+            tool,
+            response: result.clone(),
+            cwd,
+        }));
+    }
+    let args = v
+        .get("toolArgs")
+        .cloned()
+        .ok_or(Unreadable("hook input has no toolArgs"))?;
+    Ok(Parsed::Call(HookCall {
+        client: Client::Copilot,
+        session,
+        tool_use_id,
+        tool,
+        args,
+        cwd,
+        permission_mode: None,
+        via_claude_settings: false,
+    }))
+}
+
+/// Copilot's tool names, from the Claude-style names it sends to Claude
+/// Code's hooks (spike S8 §7a.1).
+fn copilot_tool(claude_style: &str) -> String {
+    match claude_style {
+        "Bash" => "bash",
+        "Read" => "view",
+        "Glob" => "glob",
+        "Edit" => "apply_patch",
+        "WebFetch" => "web_fetch",
+        other => other,
+    }
+    .to_owned()
+}
+
+/// Copilot input through Claude Code's settings: `hook_event_name`,
+/// `tool_name`, `tool_input`, and `tool_result` (not `tool_response`).
+/// Decided as Copilot, with Copilot's tool names.
+fn parse_copilot_claude_style(v: &Value) -> Result<Parsed, Unreadable> {
+    let session = text(v, "session_id").unwrap_or_default();
+    let cwd = text(v, "cwd").filter(|c| c.starts_with('/'));
+    let tool_use_id = text(v, "tool_use_id").filter(|t| !t.is_empty());
+    match v.get("hook_event_name").and_then(Value::as_str) {
+        Some("PreToolUse") => {
+            let tool = text(v, "tool_name")
+                .filter(|t| !t.is_empty())
+                .ok_or(Unreadable("hook input has no tool_name"))?;
+            let args = v
+                .get("tool_input")
+                .cloned()
+                .ok_or(Unreadable("hook input has no tool_input"))?;
+            Ok(Parsed::Call(HookCall {
+                client: Client::Copilot,
+                session,
+                tool_use_id,
+                tool: copilot_tool(&tool),
+                args,
+                cwd,
+                permission_mode: None,
+                via_claude_settings: true,
+            }))
+        }
+        Some("PostToolUse") => Ok(match (text(v, "tool_name"), v.get("tool_result")) {
+            (Some(tool), Some(result)) => Parsed::Output(ToolOutput {
+                client: Client::Copilot,
+                via_claude_settings: true,
+                session,
+                tool_use_id,
+                tool: copilot_tool(&tool),
+                response: result.clone(),
+                cwd,
+            }),
+            _ => Parsed::NotADecision,
+        }),
+        // A prompt is checked as Claude Code's: Copilot's own entry masks it.
+        Some(_) => parse_claude_code(v),
+        None => Err(Unreadable("hook input has no hook_event_name")),
+    }
+}
+
 /// The answer to give the client.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Answer {
@@ -304,6 +440,21 @@ pub fn render(client: Client, answer: &Answer) -> Rendered {
                 + "\n",
             exit: 0,
         },
+        // Copilot: allow is no output; `ask` is not used (OI-102 D1), so a
+        // hold is a deny with its code.
+        (Client::Copilot, Answer::Allow) => Rendered {
+            stdout: String::new(),
+            exit: 0,
+        },
+        (Client::Copilot, Answer::Deny(reason) | Answer::Ask(reason)) => Rendered {
+            stdout: json!({
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            })
+            .to_string()
+                + "\n",
+            exit: 0,
+        },
         (Client::ClaudeCode, Answer::Allow) => Rendered {
             stdout: String::new(),
             exit: 0,
@@ -337,6 +488,38 @@ pub fn render_masked_output(masked: &Value, note: &str) -> Rendered {
         })
         .to_string()
             + "\n",
+        exit: 0,
+    }
+}
+
+/// Copilot's answer to a masked tool output: `modifiedResult` in Copilot's
+/// own format, also for its input through Claude Code's settings, where
+/// Claude Code's `updatedToolOutput` is ignored (spike S8 §7a.3). `masked`
+/// is `toolResult` (or `tool_result`) with its strings masked.
+#[must_use]
+pub fn render_copilot_masked_output(masked: &Value, note: &str) -> Rendered {
+    let field = |a: &str, b: &str| masked.get(a).or_else(|| masked.get(b)).cloned();
+    let text = field("textResultForLlm", "text_result_for_llm")
+        .unwrap_or_else(|| Value::String(masked.to_string()));
+    let kind = field("resultType", "result_type").unwrap_or_else(|| json!("success"));
+    Rendered {
+        stdout: json!({
+            "modifiedResult": { "resultType": kind, "textResultForLlm": text },
+            "additionalContext": note,
+        })
+        .to_string()
+            + "\n",
+        exit: 0,
+    }
+}
+
+/// Copilot's answer to a prompt with a secret: the model's copy, masked
+/// (`userPromptTransformed`, spike S8 §7.4). The prompt is not blocked:
+/// Copilot drops a config hook's answer to `userPromptSubmitted`.
+#[must_use]
+pub fn render_copilot_masked_prompt(masked: &str) -> Rendered {
+    Rendered {
+        stdout: json!({ "modifiedTransformedPrompt": masked }).to_string() + "\n",
         exit: 0,
     }
 }

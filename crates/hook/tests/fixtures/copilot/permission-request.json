@@ -1,0 +1,11 @@
+{
+ "hookName": "permissionRequest",
+ "sessionId": "2ab60ecb-752f-46ab-8bb7-c0499dd531e6",
+ "timestamp": 1798258820715,
+ "cwd": "/work/repo",
+ "toolName": "bash",
+ "toolInput": {
+  "command": "cat config.txt"
+ },
+ "permissionSuggestions": []
+}

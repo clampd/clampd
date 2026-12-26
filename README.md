@@ -15,7 +15,7 @@ clampd enforce --all          # turn blocking on
 - [What Clampd does not do](docs/guide/limits.md)
 - [Releases and verifying them](docs/release.md)
 
-Supported: Claude Code and Grok Build (formerly Cursor) on your machine, agents built on the Claude Agent SDK, and Claude Code in GitHub Actions through [`clampd/action`](https://github.com/clampd/action). In Claude Code, Clampd also masks secrets in tool output (since 0.3). GitHub Copilot is next.
+Supported: Claude Code, the GitHub Copilot CLI and Grok Build (formerly Cursor) on your machine, agents built on the Claude Agent SDK, and Claude Code in GitHub Actions through [`clampd/action`](https://github.com/clampd/action). In Claude Code and Copilot, Clampd also masks secrets in tool output and in your messages.
 
 ## See it work
 

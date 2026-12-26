@@ -64,7 +64,12 @@ pub struct Case {
     #[serde(default = "claude_code")]
     pub client: String,
     /// Arguments.
+    #[serde(default)]
     pub args: toml::Table,
+    /// Arguments that are one string instead of a table (Copilot's
+    /// `apply_patch` sends the patch as its whole argument).
+    #[serde(default)]
+    pub args_text: Option<String>,
     /// Working directory, default [`CWD`].
     #[serde(default)]
     pub cwd: Option<String>,
@@ -400,7 +405,10 @@ pub fn run(engine: &Engine, case: &Case) -> Result<Decision, String> {
     let call = CallIn {
         client: &case.client,
         tool: &case.tool,
-        args: json(&case.args),
+        args: match &case.args_text {
+            Some(t) => Value::String(t.clone()),
+            None => json(&case.args),
+        },
     };
     let i = input(engine, call, &place, &state, baseline.as_ref(), at + 1_000)
         .ok_or_else(|| format!("call {} cannot be bound", case.tool))?;

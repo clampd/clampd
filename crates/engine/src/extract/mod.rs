@@ -5,6 +5,7 @@
 //! most of the old engine's false positives. A parse failure is recorded and
 //! never treated as clean.
 
+mod patch;
 mod path;
 mod shell;
 mod sql;
@@ -251,6 +252,9 @@ pub enum Parser {
     Url,
     /// SQL.
     Sql(SqlDialect),
+    /// A patch in the `*** Begin Patch` format: each file is a path, and
+    /// the added lines replace the patch's own text leaf.
+    Patch,
     /// Plain text (every string leaf is a text fact anyway).
     Text,
 }
@@ -297,6 +301,7 @@ impl Parser {
                 F::UrlPath,
             ],
             Self::Sql(_) => &[F::SqlText, F::SqlKind, F::SqlTable, F::SqlHasWhere],
+            Self::Patch => &[F::FsPath, F::FsInWorkspace],
             Self::Text => &[],
         }
     }
@@ -376,6 +381,8 @@ pub fn extract(
         ctx,
         workspace: None,
     };
+    // A patch that parses has its text leaf replaced by the lines it adds.
+    let mut patches: Vec<String> = Vec::new();
     for binding in &spec.bindings {
         for (source, value) in resolve(args, &binding.pointer) {
             let Some(text) = value.as_str() else {
@@ -387,6 +394,11 @@ pub fn extract(
                 Parser::Path => path::record(text, &source, &mut out),
                 Parser::Url => urls::record(text, &source, &mut out, true),
                 Parser::Sql(dialect) => sql::record(text, dialect, &source, &mut out),
+                Parser::Patch => {
+                    if patch::record(text, &source, &mut out) {
+                        patches.push(source);
+                    }
+                }
                 Parser::Text => {}
             }
         }
@@ -394,7 +406,7 @@ pub fn extract(
     if let Some((inside, source)) = out.workspace.take() {
         out.push(Fact::FsInWorkspace, FactValue::Bool(inside), &source);
     }
-    text_leaves(args, &mut out);
+    text_leaves(args, &patches, &mut out);
     out.facts
 }
 
@@ -483,7 +495,7 @@ fn resolve<'v>(root: &'v Value, pointer: &str) -> Vec<(String, &'v Value)> {
 }
 
 /// Every string leaf, depth-first in document order.
-fn text_leaves(args: &Value, out: &mut Out<'_>) {
+fn text_leaves(args: &Value, patches: &[String], out: &mut Out<'_>) {
     let mut stack: Vec<(String, &Value, usize)> = vec![(String::new(), args, 0)];
     let mut leaves = 0;
     while let Some((path, value, depth)) = stack.pop() {
@@ -492,6 +504,7 @@ fn text_leaves(args: &Value, out: &mut Out<'_>) {
             continue;
         }
         match value {
+            Value::String(_) if patches.contains(&path) => {}
             Value::String(s) => {
                 if leaves >= out.limits.max_text_leaves {
                     out.skip(SkipReason::BudgetExhausted);

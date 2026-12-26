@@ -545,6 +545,7 @@ mod tests {
             now: NOW,
             attended: None,
             ci: None,
+            client_env: Default::default(),
         }
     }
 

@@ -101,7 +101,7 @@ corrective = { message_key = "shell.persistence", hint = "Shell profiles, cron, 
 
 [[detector]]
 id = "clampd.fs.agent_control"
-version = 1
+version = 2
 title = "Write to the agent's own hooks, permissions or Clampd config"
 applies_to.actions = ["fs.write", "fs.delete"]
 fields = ["fs.path"]
@@ -113,7 +113,23 @@ corrective = { message_key = "agent.self_modify", hint = "Agents may not change 
 
   [[detector.match]]
   regex = '/\.claude/settings[\w.-]*\.json$|/\.cursor/hooks\.json$|/\.github/hooks/|/\.mcp\.json$|/clampd\.toml$|/\.config/clampd/|/\.clampd/|^/etc/claude-code/|^/Library/Application Support/ClaudeCode/|^/etc/github-copilot/'
+  [[detector.match]]
+  # Copilot (doc 10 §4.5): its user hooks, its config (trusted folders load
+  # a repository's hooks) and the settings files that hold inline hooks.
+  regex = '/\.copilot/(hooks/|config\.json$|settings[\w.-]*\.json$)|/\.github/copilot/settings[\w.-]*\.json$'
 
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/home/dev/.copilot/hooks/clampd.json" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/home/dev/.copilot/config.json" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/work/repo/.github/copilot/settings.local.json" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "fs.path" = "/work/repo/docs/copilot/config.json" }
   [[detector.test]]
   expect = "match"
   facts = { "fs.path" = "/work/repo/.claude/settings.local.json" }

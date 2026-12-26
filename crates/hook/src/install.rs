@@ -39,6 +39,9 @@ pub enum Scope {
     /// `~/.cursor/hooks.json`: Grok Build (formerly Cursor), every
     /// workspace (doc 10 §4.4).
     GrokBuild,
+    /// `~/.copilot/hooks/clampd.json` (or under `$COPILOT_HOME`): GitHub
+    /// Copilot's user hooks, every folder (doc 10 §4.5).
+    Copilot,
 }
 
 impl Scope {
@@ -49,7 +52,7 @@ impl Scope {
             Self::User => "user",
             Self::Project => "project",
             Self::Local => "local",
-            Self::GrokBuild => "user",
+            Self::GrokBuild | Self::Copilot => "user",
         }
     }
 }
@@ -62,7 +65,17 @@ pub fn settings_path(scope: Scope, home: &Path, root: &Path) -> PathBuf {
         Scope::Project => root.join(".claude/settings.json"),
         Scope::Local => root.join(".claude/settings.local.json"),
         Scope::GrokBuild => home.join(".cursor/hooks.json"),
+        Scope::Copilot => copilot_hooks_path(home, None),
     }
+}
+
+/// Copilot's user hook file for Clampd: `$COPILOT_HOME/hooks/clampd.json`,
+/// else `~/.copilot/hooks/clampd.json`.
+#[must_use]
+pub fn copilot_hooks_path(home: &Path, copilot_home: Option<&Path>) -> PathBuf {
+    copilot_home
+        .map_or_else(|| home.join(".copilot"), Path::to_path_buf)
+        .join("hooks/clampd.json")
 }
 
 /// The hook command for a scope's client.
@@ -71,6 +84,7 @@ pub fn command_for(scope: Scope, link: &Path) -> String {
     let c = command(link);
     match scope {
         Scope::GrokBuild => format!("{} grok-build", c.trim_end_matches(" claude-code")),
+        Scope::Copilot => format!("{} copilot", c.trim_end_matches(" claude-code")),
         _ => c,
     }
 }
@@ -82,6 +96,7 @@ pub fn command_for(scope: Scope, link: &Path) -> String {
 pub fn merge_in(scope: Scope, text: &str, command: &str) -> Result<String, String> {
     match scope {
         Scope::GrokBuild => grok::merge(text, command),
+        Scope::Copilot => copilot::merge(text, command),
         _ => merge(text, command),
     }
 }
@@ -93,6 +108,7 @@ pub fn merge_in(scope: Scope, text: &str, command: &str) -> Result<String, Strin
 pub fn remove_in(scope: Scope, text: &str, command: &str) -> Result<String, String> {
     match scope {
         Scope::GrokBuild => grok::remove(text, command),
+        Scope::Copilot => copilot::remove(text, command),
         _ => remove(text, command),
     }
 }
@@ -106,6 +122,10 @@ pub fn installed_in(scope: Scope, text: &str, command: Option<&str>) -> bool {
             grok::merge(text, c).is_ok_and(|t| t == text) && !text.trim().is_empty()
         }
         (Scope::GrokBuild, None) => grok::has_ours(text),
+        (Scope::Copilot, Some(c)) => {
+            copilot::merge(text, c).is_ok_and(|t| t == text) && !text.trim().is_empty()
+        }
+        (Scope::Copilot, None) => copilot::has_ours(text),
         (_, Some(c)) => installed(text, c),
         (_, None) => false,
     }
@@ -178,6 +198,109 @@ mod grok {
                 continue;
             }
             // An outdated entry of ours (another path or timeout) is replaced.
+            list.retain(|h| !is_ours(h, command));
+            list.push(entry(command));
+            changed = true;
+        }
+        if changed {
+            Ok(render(&m))
+        } else {
+            Ok(text.to_owned())
+        }
+    }
+
+    pub(super) fn remove(text: &str, command: &str) -> Result<String, String> {
+        let mut m = load_strict(text)?;
+        let Some(Value::Object(hooks)) = m.get_mut("hooks") else {
+            return Ok(text.to_owned());
+        };
+        let mut changed = false;
+        for e in EVENTS {
+            if let Some(Value::Array(list)) = hooks.get_mut(e) {
+                let before = list.len();
+                list.retain(|h| !is_ours(h, command));
+                changed |= list.len() != before;
+                if list.is_empty() {
+                    hooks.remove(e);
+                }
+            }
+        }
+        if !changed {
+            return Ok(text.to_owned());
+        }
+        if hooks.is_empty() {
+            m.remove("hooks");
+            if m.len() == 1 && m.get("version") == Some(&json!(1)) {
+                m.remove("version");
+            }
+        }
+        Ok(render(&m))
+    }
+}
+
+/// Copilot's hook file (GitHub's Copilot CLI hooks reference; spike S8):
+/// `{"version": 1, "hooks": {"<event>": [{"type": "command", "bash",
+/// "timeoutSec"}]}}`. The file is Clampd's own, but it is merged like any
+/// other, so an entry a user added to it is kept. No matcher: every tool.
+mod copilot {
+    use serde_json::{Value, json};
+
+    use super::{load_strict, render};
+
+    /// Before a tool runs, after it, and the model's copy of a prompt.
+    pub(super) const EVENTS: [&str; 3] = ["preToolUse", "postToolUse", "userPromptTransformed"];
+    /// A timeout lets the call run (reference), so the longest sensible
+    /// limit; the hook answers in about 21 ms and gives up at 5 s.
+    pub(super) const TIMEOUT_S: u64 = 30;
+
+    pub(super) fn entry(command: &str) -> Value {
+        json!({ "type": "command", "bash": command, "timeoutSec": TIMEOUT_S })
+    }
+
+    fn is_ours(h: &Value, command: &str) -> bool {
+        h.get("bash")
+            .and_then(Value::as_str)
+            .is_some_and(|c| c == command || (c.contains("clampd") && c.ends_with(" hook copilot")))
+    }
+
+    pub(super) fn has_ours(text: &str) -> bool {
+        let Ok(m) = load_strict(text) else {
+            return false;
+        };
+        m.get("hooks")
+            .and_then(|h| h.get("preToolUse"))
+            .and_then(Value::as_array)
+            .is_some_and(|l| l.iter().any(|h| is_ours(h, "")))
+    }
+
+    pub(super) fn merge(text: &str, command: &str) -> Result<String, String> {
+        let mut m = load_strict(text)?;
+        match m.get("version") {
+            None => {
+                m.insert("version".into(), json!(1));
+            }
+            Some(v) if v == &json!(1) => {}
+            Some(v) => {
+                return Err(format!(
+                    "the Copilot hook file has version {v}; Clampd writes version 1"
+                ));
+            }
+        }
+        let hooks = m.entry("hooks").or_insert_with(|| json!({}));
+        let Value::Object(hooks) = hooks else {
+            return Err("`hooks` is not an object; fix the Copilot hook file first".into());
+        };
+        let mut changed = false;
+        for e in EVENTS {
+            let list = hooks.entry(e).or_insert_with(|| json!([]));
+            let Value::Array(list) = list else {
+                return Err(format!(
+                    "`hooks.{e}` is not a list; fix the Copilot hook file first"
+                ));
+            };
+            if list.iter().any(|h| h == &entry(command)) {
+                continue;
+            }
             list.retain(|h| !is_ours(h, command));
             list.push(entry(command));
             changed = true;
@@ -529,6 +652,58 @@ mod tests {
         assert_eq!(
             command_for(Scope::GrokBuild, Path::new("/home/dev/.clampd/bin/clampd")),
             GROK
+        );
+    }
+
+    const COPILOT: &str = "/home/dev/.clampd/bin/clampd hook copilot";
+
+    #[test]
+    fn copilot_install_and_remove() {
+        let mine = r#"{"version": 1, "hooks": {"preToolUse": [{"type": "command", "bash": "./audit.sh"}], "sessionEnd": [{"bash": "./s.sh"}]}}"#;
+        let out = merge_in(Scope::Copilot, mine, COPILOT).unwrap();
+        let s = v(&out);
+        for e in copilot::EVENTS {
+            let ours = s["hooks"][e]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|h| h["bash"] == COPILOT)
+                .unwrap();
+            assert_eq!(ours["type"], "command");
+            assert_eq!(ours["timeoutSec"], 30);
+            assert!(ours.get("matcher").is_none(), "every tool");
+        }
+        assert_eq!(s["hooks"]["preToolUse"][0]["bash"], "./audit.sh");
+        assert_eq!(
+            merge_in(Scope::Copilot, &out, COPILOT).unwrap(),
+            out,
+            "idempotent"
+        );
+        assert!(installed_in(Scope::Copilot, &out, Some(COPILOT)));
+        assert!(installed_in(Scope::Copilot, &out, None));
+        assert!(!installed_in(Scope::Copilot, mine, None));
+        assert_eq!(
+            v(&remove_in(Scope::Copilot, &out, COPILOT).unwrap()),
+            v(mine)
+        );
+        let fresh = merge_in(Scope::Copilot, "", COPILOT).unwrap();
+        assert_eq!(v(&fresh)["version"], 1);
+        assert_eq!(
+            v(&remove_in(Scope::Copilot, &fresh, COPILOT).unwrap()),
+            json!({})
+        );
+        assert!(merge_in(Scope::Copilot, r#"{"version": 2}"#, COPILOT).is_err());
+        assert_eq!(
+            command_for(Scope::Copilot, Path::new("/home/dev/.clampd/bin/clampd")),
+            COPILOT
+        );
+        assert_eq!(
+            copilot_hooks_path(Path::new("/home/dev"), None),
+            Path::new("/home/dev/.copilot/hooks/clampd.json")
+        );
+        assert_eq!(
+            copilot_hooks_path(Path::new("/home/dev"), Some(Path::new("/c"))),
+            Path::new("/c/hooks/clampd.json")
         );
     }
 

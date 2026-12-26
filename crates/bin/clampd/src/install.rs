@@ -140,10 +140,22 @@ fn self_test(env: &Env, link: &Path) -> Result<(), String> {
 fn self_test_as(env: &Env, link: &Path, scope: Scope) -> Result<(), String> {
     use std::io::Write as _;
     let grok = scope == Scope::GrokBuild;
+    let copilot = scope == Scope::Copilot;
     let home = env.state_dir.join(format!("selftest-{}", env.now));
     private_dir(&home)?;
     let event = |cmd: &str| {
-        if grok {
+        if copilot {
+            // As captured from Copilot CLI 1.0.129 (doc 10 §4.5).
+            serde_json::json!({
+                "sessionId": "00000000-0000-4000-8000-00000000c1a0",
+                "timestamp": env.now,
+                "cwd": home.display().to_string(),
+                "toolCallId": format!("selftest-{cmd}"),
+                "toolName": "bash",
+                "toolArgs": {"command": cmd, "description": "self-test"},
+            })
+            .to_string()
+        } else if grok {
             // As captured from Grok Build 3.35.11 (doc 10 §4.4).
             serde_json::json!({
                 "conversation_id": "00000000-0000-4000-8000-00000000c1a0",
@@ -177,10 +189,12 @@ fn self_test_as(env: &Env, link: &Path, scope: Scope) -> Result<(), String> {
     let result = (|| {
         for (name, input) in &cases {
             let mut child = Command::new(link)
-                .args(["hook", if grok { "grok-build" } else { "claude-code" }])
+                .args(["hook", client_arg(scope)])
                 .env("HOME", &home)
                 .env_remove("XDG_CONFIG_HOME")
                 .env_remove("CLAUDE_CODE_SESSION_ATTENDED")
+                .env_remove("COPILOT_CLI")
+                .env_remove("COPILOT_HOME")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -208,7 +222,28 @@ fn self_test_as(env: &Env, link: &Path, scope: Scope) -> Result<(), String> {
     result
 }
 
+/// The `clampd hook` client for a scope.
+fn client_arg(scope: Scope) -> &'static str {
+    match scope {
+        Scope::GrokBuild => "grok-build",
+        Scope::Copilot => "copilot",
+        _ => "claude-code",
+    }
+}
+
+/// The client's name in messages.
+fn client_title(scope: Scope) -> &'static str {
+    match scope {
+        Scope::GrokBuild => "Grok Build",
+        Scope::Copilot => "GitHub Copilot",
+        _ => "Claude Code",
+    }
+}
+
 fn scope_path(env: &Env, t: &Terminal<'_>, scope: Scope) -> PathBuf {
+    if scope == Scope::Copilot {
+        return install::copilot_hooks_path(&env.home, env.client_env.copilot_home.as_deref());
+    }
     let root = clampd_hook::workspace::root_of(&t.cwd);
     install::settings_path(scope, &env.home, &root)
 }
@@ -220,7 +255,8 @@ pub(crate) fn install(
     observe: bool,
     f: &Facts,
 ) -> u8 {
-    match f.claude_version.as_deref().map(install::parse_version).filter(|_| scope != Scope::GrokBuild) {
+    let claude = !matches!(scope, Scope::GrokBuild | Scope::Copilot);
+    match f.claude_version.as_deref().map(install::parse_version).filter(|_| claude) {
         Some(Some(v)) if v < install::MIN_CLAUDE_CODE => {
             let (a, b, c) = install::MIN_CLAUDE_CODE;
             let _ = writeln!(
@@ -231,7 +267,7 @@ pub(crate) fn install(
             return 1;
         }
         Some(Some(_)) => {}
-        None if scope == Scope::GrokBuild => {}
+        None if !claude => {}
         _ => t.say("Note: `claude --version` did not run, so the Claude Code version is not checked (the hook needs 2.1.295 or later)."),
     }
     let path = scope_path(env, t, scope);
@@ -245,11 +281,7 @@ pub(crate) fn install(
                 } else {
                     "Already installed: the"
                 },
-                if scope == Scope::GrokBuild {
-                    "Grok Build"
-                } else {
-                    "Claude Code"
-                },
+                client_title(scope),
                 path.display(),
                 scope.as_str()
             );
@@ -289,10 +321,12 @@ pub(crate) fn install(
     let _ = writeln!(
         t.out,
         "Mode: {mode}.\n{} `clampd status` shows what is active; `clampd watch` shows decisions as they happen.",
-        if scope == Scope::GrokBuild {
-            "Grok Build reloads hooks.json when it changes; check its Hooks output channel if calls are not checked."
-        } else {
-            "Claude Code reads hooks when a session starts: restart open sessions."
+        match scope {
+            Scope::GrokBuild =>
+                "Grok Build reloads hooks.json when it changes; check its Hooks output channel if calls are not checked.",
+            Scope::Copilot =>
+                "Copilot reads hooks when a session starts: restart open `copilot` sessions.",
+            _ => "Claude Code reads hooks when a session starts: restart open sessions.",
         }
     );
     0
@@ -341,12 +375,7 @@ fn install_at(env: &Env, path: &Path, scope: Scope, f: &Facts) -> Result<bool, S
     }
     let mut record = Record::load(&env.state_dir)?;
     record.put(Installed {
-        client: if scope == Scope::GrokBuild {
-            "grok-build"
-        } else {
-            "claude-code"
-        }
-        .into(),
+        client: client_arg(scope).into(),
         scope,
         path: path.to_path_buf(),
         command,
@@ -463,7 +492,7 @@ fn finish_uninstall(
     }
     let _ = writeln!(
         t.out,
-        "Removed the Clampd hook from {}. Restart Claude Code sessions. Your evidence and state stay in {}; delete that folder if you no longer want them.",
+        "Removed the Clampd hook from {}. Restart the agent's open sessions. Your evidence and state stay in {}; delete that folder if you no longer want them.",
         path.display(),
         env.state_dir.display()
     );
@@ -486,6 +515,7 @@ mod tests {
             now: NOW,
             attended: None,
             ci: None,
+            client_env: Default::default(),
         }
     }
 

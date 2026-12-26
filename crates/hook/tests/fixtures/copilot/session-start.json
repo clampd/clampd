@@ -1,0 +1,7 @@
+{
+ "sessionId": "2ab60ecb-752f-46ab-8bb7-c0499dd531e6",
+ "timestamp": 1798258817539,
+ "cwd": "/work/repo",
+ "source": "new",
+ "initialPrompt": "Run the shell command: cat config.txt . Then repeat its output exactly."
+}

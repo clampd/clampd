@@ -1,0 +1,14 @@
+{
+ "sessionId": "5cf549e5-7e8d-4eeb-be7f-eb8e560e2d71",
+ "timestamp": 1798259188132,
+ "cwd": "/work/repo",
+ "toolCallId": "call_bi7BLeGxszmvEoE2MlY3tD3K",
+ "toolName": "view",
+ "toolArgs": {
+  "path": "/work/repo/notes.txt"
+ },
+ "toolResult": {
+  "resultType": "success",
+  "textResultForLlm": "colour = blue\nsize = small\n"
+ }
+}

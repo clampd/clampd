@@ -14,15 +14,15 @@ The hook is cooperative: the agent's client runs it. Clampd blocks the obvious w
 
 Every decision is appended to a hash chain in `~/.clampd/evidence`. Changing or deleting a record breaks the chain, and `clampd status` and `clampd audit verify` report it. Nothing stops a process with your permissions from deleting the whole folder.
 
-## Masking secrets covers known key formats, in Claude Code only
+## Masking secrets covers known key formats, in Claude Code and Copilot
 
-In Claude Code, Clampd masks secret values in what a tool returns before the model reads it, so `cat .env` shows `«masked: aws key»` instead of the key. It does the same check on your own messages: a message with a secret is not sent, and Clampd shows you a copy with the secret masked to send instead. Claude Code cannot rewrite a message, only stop it, and your typed text stays in Claude Code's local history files on your computer.
+In Claude Code and GitHub Copilot, Clampd masks secret values in what a tool returns before the model reads it, so `cat .env` shows `«masked: aws key»` instead of the key. It also checks your own messages. In Claude Code, a message with a secret is not sent, and Clampd shows you a copy with the secret masked to send instead: Claude Code cannot rewrite a message, only stop it. In Copilot, the message is sent with the secret masked, so the model never sees it. In both, your typed text stays in the client's local history files on your computer.
 
 Limits:
 
 - Only formats Clampd knows are masked: private keys, AWS keys, GitHub, GitLab and Slack tokens, AI provider keys, and `api_key = …` style assignments. A password in plain prose, or a secret in a format it does not know, passes.
 - The output has already been produced: masking hides it from the model, not from the tool, the terminal or the transcript of the command itself.
-- Grok Build and Copilot are not masked yet. Grok Build can only rewrite MCP tools' output, so a secret printed by a shell command there cannot be masked.
+- Grok Build is not masked yet. Grok Build can only rewrite MCP tools' output, so a secret printed by a shell command there cannot be masked.
 - If masking cannot run (for example a broken policy file), the output passes unmasked and the failure is recorded; a broken pack of yours falls back to Clampd's own patterns first. In observe mode nothing is masked, and the evidence says what would have been.
 
 ## The workspace is where the session started
@@ -66,12 +66,22 @@ Two Claude Code limits apply here. Tools that start other work (`Agent`, `Workfl
 
 ## Clients
 
-Clampd supports Claude Code (2.1.295 or later, which blocks a call when the hook fails) and Grok Build, formerly Cursor (tested against 3.35.11). GitHub Copilot is next (OI-11); it does not block a call when its hook times out, which is a Copilot limit.
+Clampd supports Claude Code (2.1.295 or later, which blocks a call when the hook fails), Grok Build, formerly Cursor (tested against 3.35.11), and the GitHub Copilot CLI (tested against 1.0.129).
 
 In Grok Build:
 - Install with `clampd install --grok-build`. Grok Build also runs the hook in Claude Code's settings, and Clampd decides calls there too. That hook cannot fail closed in Grok Build, though, and it does not see which MCP server a tool belongs to, so MCP tools stay unmapped.
 - A subagent's own calls do not reliably reach the hook: in a test, one subagent in four was checked. Starting a subagent (`Task`) is therefore held on a laptop and blocked when unattended. Approve it only for work you would let run unchecked.
 - Grok Build ignores the hook's "ask" answer, so every hold is blocked with an approval code.
+
+In GitHub Copilot:
+- Install with `clampd install --copilot`. It writes your user hooks, `~/.copilot/hooks/clampd.json` (under `$COPILOT_HOME` if you set it), which Copilot loads in every folder. Copilot loads a repository's own hooks only in folders you have trusted, so those cannot protect you.
+- Copilot lets a call run when its hook times out (a crash or an error blocks it). Clampd answers in about 20 ms and gives up after 5 s, well within Copilot's 30 s limit, but a machine stalled past that runs the call unchecked. A masking hook that fails or times out leaves the output as it was.
+- Every hold is blocked with an approval code; Copilot's own approval prompt is not used yet. With `CI` or `GITHUB_ACTIONS` set (as in Copilot's cloud agent), nobody can approve, so held calls are blocked.
+- Starting a subagent (`task`) is held, as in Grok Build, until it is checked that a subagent's own calls reach the hook.
+- Edits arrive as patches: each file in a patch is checked, and only the lines a patch adds count as written content.
+- Copilot's tools `bash`, `view`, `glob`, `apply_patch` and `web_fetch` are mapped. MCP tools stay unmapped until you map them (see [rules.md](rules.md)). If you changed where Copilot keeps its settings with `COPILOT_HOME`, Clampd's rule against an agent editing its own hooks does not know that folder.
+- Copilot also runs a repository's Claude Code hooks (`.claude/settings.json`) in a trusted folder; Clampd's entry there decides Copilot's calls too, and steps aside when the Copilot entry is installed.
+- Copilot in VS Code is not checked yet. JetBrains IDEs and Visual Studio have no hooks, so Clampd cannot protect Copilot there.
 
 ## Rules are patterns
 

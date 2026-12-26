@@ -1,0 +1,11 @@
+{
+ "sessionId": "2ab60ecb-752f-46ab-8bb7-c0499dd531e6",
+ "timestamp": 1798258820623,
+ "cwd": "/work/repo",
+ "toolCallId": "call_204kF81Lv3dQLAgJ0OV99EUF",
+ "toolName": "bash",
+ "toolArgs": {
+  "command": "cat config.txt",
+  "description": "Display the contents of config.txt"
+ }
+}

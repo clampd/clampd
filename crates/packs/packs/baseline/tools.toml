@@ -1014,7 +1014,37 @@ client = "cursor"
 name = "Task"
 action = "agent.unchecked"
 
+# GitHub Copilot CLI (spike S8, Copilot CLI 1.0.129; doc 10 §4.5).
+# apply_patch makes edits and new files (and deletes) in one patch, read by
+# the patch extractor; a delete in a patch counts as a write.
 [[tool]]
 client = "copilot"
 name = "bash"
 action = "shell.exec"
+
+[[tool]]
+client = "copilot"
+name = "view"
+action = "fs.read"
+
+[[tool]]
+client = "copilot"
+name = "glob"
+action = "fs.read"
+
+[[tool]]
+client = "copilot"
+name = "apply_patch"
+action = "fs.write"
+
+[[tool]]
+client = "copilot"
+name = "web_fetch"
+action = "net.http"
+
+# Copilot's subagent tool: held on a laptop and blocked unattended until a
+# live check shows its calls reach the hooks (OI-102 D4, as Grok Build's).
+[[tool]]
+client = "copilot"
+name = "task"
+action = "agent.unchecked"

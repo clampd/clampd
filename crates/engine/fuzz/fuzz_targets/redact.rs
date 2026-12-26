@@ -31,6 +31,9 @@ fuzz_target!(|data: &[u8]| {
     if let Some((out, masked)) = r.redact(text) {
         assert!(!masked.is_empty());
         assert!(out.contains("«masked: "));
-        assert!(r.redact(&out).is_none(), "something left to mask in {out:?}");
+        assert!(
+            r.redact(&out).is_none(),
+            "something left to mask in {out:?}"
+        );
     }
 });

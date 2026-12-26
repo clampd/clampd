@@ -41,6 +41,7 @@ fn case(tool: &str, args: Value) -> Case {
         tool: tool.into(),
         client: "claude-code".into(),
         args: serde_json::from_value(args).expect("args"),
+        args_text: None,
         cwd: None,
         history: Vec::new(),
         taint: Vec::new(),

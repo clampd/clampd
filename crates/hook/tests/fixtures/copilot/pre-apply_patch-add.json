@@ -1,0 +1,8 @@
+{
+ "sessionId": "d98f26a6-2b2d-4744-bd2c-4674ce8bfd6d",
+ "timestamp": 1798259203861,
+ "cwd": "/work/repo",
+ "toolCallId": "custom_call_if5d9tB1iIgqxZYihPj9ZAL5",
+ "toolName": "apply_patch",
+ "toolArgs": "*** Begin Patch\n*** Add File: hello.txt\n+hi\n*** End Patch\n"
+}

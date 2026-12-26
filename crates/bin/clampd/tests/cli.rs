@@ -57,7 +57,7 @@ fn baseline_lints_and_tests_clean() {
     let dir = tempfile::tempdir().expect("tempdir");
     let o = clampd(dir.path(), &["policy", "lint"]);
     assert_eq!(code(&o), 0, "{}", stdout(&o));
-    assert!(stdout(&o).contains("clampd/baseline 0.3.1"));
+    assert!(stdout(&o).contains("clampd/baseline 0.3.3"));
     let o = clampd(dir.path(), &["policy", "test", "--mode", "ci", "--json"]);
     assert_eq!(code(&o), 0, "{}", stdout(&o));
     let r: serde_json::Value = serde_json::from_slice(&o.stdout).expect("json");
@@ -259,10 +259,15 @@ fn hook_answers_on_stdout_and_records_evidence() {
     assert_eq!(code(&o), 0);
     assert!(stdout(&o).contains(": intact: 2 records"), "{}", stdout(&o));
     assert_eq!(
-        code(&clampd(dir.path(), &["hook", "copilot"])),
+        code(&clampd(dir.path(), &["hook", "windsurf"])),
         2,
-        "not supported yet"
+        "an unknown client"
     );
+    // Copilot is supported: empty input is unreadable, so it is denied.
+    let o = clampd(dir.path(), &["hook", "copilot"]);
+    assert_eq!(code(&o), 0);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).expect("json");
+    assert_eq!(v["permissionDecision"], "deny");
 }
 
 #[test]
@@ -484,6 +489,32 @@ fn install_grok_build_and_uninstall() {
     // tested in clampd-hook); refused here, the file is left as it was.
     let before = fs::read_to_string(&hooks).unwrap();
     let o = installer(home.path(), bin.path(), &["uninstall", "--grok-build"]);
+    assert_ne!(code(&o), 0);
+    assert_eq!(fs::read_to_string(&hooks).unwrap(), before);
+}
+
+#[test]
+fn install_copilot_and_uninstall() {
+    let home = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let hooks = home.path().join(".copilot/hooks/clampd.json");
+    let o = installer(home.path(), bin.path(), &["install", "--copilot"]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
+    assert!(stdout(&o).contains("GitHub Copilot hook"), "{}", stdout(&o));
+    let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(&hooks).unwrap()).unwrap();
+    let cmd = format!(
+        "{} hook copilot",
+        home.path().join(".clampd/bin/clampd").display()
+    );
+    for e in ["preToolUse", "postToolUse", "userPromptTransformed"] {
+        assert_eq!(v["hooks"][e][0]["bash"], cmd, "{e}");
+    }
+    let o = installer(home.path(), bin.path(), &["install", "--copilot"]);
+    assert!(stdout(&o).contains("Already installed"), "{}", stdout(&o));
+    let o = installer(home.path(), bin.path(), &["status"]);
+    assert!(stdout(&o).contains(": intact"), "{}", stdout(&o));
+    let before = fs::read_to_string(&hooks).unwrap();
+    let o = installer(home.path(), bin.path(), &["uninstall", "--copilot"]);
     assert_ne!(code(&o), 0);
     assert_eq!(fs::read_to_string(&hooks).unwrap(), before);
 }

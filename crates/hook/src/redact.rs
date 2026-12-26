@@ -4,7 +4,8 @@
 //! Only the policy's `redact` detectors are compiled, never the whole
 //! bundle. The tool has already run, so a failure here never blocks: the
 //! output passes unmasked and the failure goes to evidence. A prompt is
-//! blocked only when a secret was found in it.
+//! blocked only when a secret was found in it; in Copilot, whose prompt
+//! cannot be blocked, the model's copy is masked instead (doc 10 §4.5).
 
 use std::path::Path;
 
@@ -13,7 +14,7 @@ use clampd_local::Store;
 use clampd_local::evidence::Kind;
 use serde_json::{Map, Value, json};
 
-use crate::protocol::{self, PromptEvent, Rendered, ToolOutput};
+use crate::protocol::{self, Client, PromptEvent, Rendered, ToolOutput};
 use crate::run::{CI_PACK, Env, Fail, Local};
 use crate::workspace::{self, Layer};
 
@@ -22,28 +23,32 @@ const NOTE: &str = "Clampd masked secret values in this output (shown as «maske
 Do not try to read them another way; if the task needs one, ask the user to provide it \
 through an environment variable.";
 
+/// No answer: the output or prompt passes as it is.
+fn pass() -> Rendered {
+    protocol::render(Client::ClaudeCode, &protocol::Answer::Allow)
+}
+
 /// `PostToolUse`: the masked output in its own shape, or nothing.
 #[must_use]
 pub fn output(out: &ToolOutput, env: &Env, managed: bool) -> Rendered {
+    // Copilot input through Claude Code's settings: Copilot's own entry
+    // masks it, and one record is enough.
+    if out.via_claude_settings && crate::run::copilot_entry_installed(env) {
+        return pass();
+    }
     let mut fails = Vec::new();
     let local = Local::open(env, managed, &mut fails);
     let redactor = redactor(out.cwd.as_deref(), env, local.store.as_ref(), &mut fails);
-    record_fails(&local, env, &fails);
+    record_fails(&local, env, out.client, &fails);
     let Some((redactor, observe)) = redactor else {
-        return protocol::render(
-            crate::protocol::Client::ClaudeCode,
-            &protocol::Answer::Allow,
-        );
+        return pass();
     };
     let mut masked = Vec::new();
     let new = mask_value(&redactor, &out.response, &mut masked);
     if masked.is_empty() {
-        return protocol::render(
-            crate::protocol::Client::ClaudeCode,
-            &protocol::Answer::Allow,
-        );
+        return pass();
     }
-    let mut meta = record_meta("mask_output", &out.session, &masked);
+    let mut meta = record_meta(out.client, "mask_output", &out.session, &masked);
     meta.insert("tool".into(), json!(out.tool));
     if let Some(id) = &out.tool_use_id {
         meta.insert("tool_use_id".into(), json!(id));
@@ -52,43 +57,43 @@ pub fn output(out: &ToolOutput, env: &Env, managed: bool) -> Rendered {
     local.append(Kind::Redacted, env.now, meta, b"");
     if observe {
         // Observe mode: recorded as it would have been masked, passed as is.
-        return protocol::render(
-            crate::protocol::Client::ClaudeCode,
-            &protocol::Answer::Allow,
-        );
+        return pass();
     }
-    protocol::render_masked_output(&new, NOTE)
+    match out.client {
+        Client::Copilot => protocol::render_copilot_masked_output(&new, NOTE),
+        _ => protocol::render_masked_output(&new, NOTE),
+    }
 }
 
 /// `UserPromptSubmit`: blocked with a masked copy to send again, or nothing.
+/// Copilot's `userPromptTransformed`: the model's copy, masked.
 #[must_use]
 pub fn prompt(p: &PromptEvent, env: &Env, managed: bool) -> Rendered {
     let mut fails = Vec::new();
     let local = Local::open(env, managed, &mut fails);
     let redactor = redactor(p.cwd.as_deref(), env, local.store.as_ref(), &mut fails);
-    record_fails(&local, env, &fails);
+    record_fails(&local, env, p.client, &fails);
     let Some((redactor, observe)) = redactor else {
-        return protocol::render(
-            crate::protocol::Client::ClaudeCode,
-            &protocol::Answer::Allow,
-        );
+        return pass();
     };
     let Some((copy, masked)) = redactor.redact(&p.prompt) else {
-        return protocol::render(
-            crate::protocol::Client::ClaudeCode,
-            &protocol::Answer::Allow,
-        );
+        return pass();
     };
-    let mut meta = record_meta("block_prompt", &p.session, &masked);
+    let action = if p.client == Client::Copilot {
+        "mask_prompt"
+    } else {
+        "block_prompt"
+    };
+    let mut meta = record_meta(p.client, action, &p.session, &masked);
     meta.insert("observed".into(), json!(observe));
     local.append(Kind::Redacted, env.now, meta, b"");
     if observe {
-        return protocol::render(
-            crate::protocol::Client::ClaudeCode,
-            &protocol::Answer::Allow,
-        );
+        return pass();
     }
-    protocol::render_blocked_prompt(&blocked_reason(&kinds(&masked), &copy))
+    match p.client {
+        Client::Copilot => protocol::render_copilot_masked_prompt(&copy),
+        _ => protocol::render_blocked_prompt(&blocked_reason(&kinds(&masked), &copy)),
+    }
 }
 
 /// What the user reads when their prompt is blocked.
@@ -134,9 +139,14 @@ fn kinds(masked: &[Masked]) -> Vec<String> {
     out
 }
 
-fn record_meta(action: &str, session: &str, masked: &[Masked]) -> Map<String, Value> {
+fn record_meta(
+    client: Client,
+    action: &str,
+    session: &str,
+    masked: &[Masked],
+) -> Map<String, Value> {
     let mut meta = Map::new();
-    meta.insert("client".into(), json!("claude-code"));
+    meta.insert("client".into(), json!(client.name()));
     meta.insert("action".into(), json!(action));
     meta.insert("session".into(), json!(session));
     meta.insert("count".into(), json!(masked.len()));
@@ -148,10 +158,10 @@ fn record_meta(action: &str, session: &str, masked: &[Masked]) -> Map<String, Va
     meta
 }
 
-fn record_fails(local: &Local, env: &Env, fails: &[Fail]) {
+fn record_fails(local: &Local, env: &Env, client: Client, fails: &[Fail]) {
     for f in fails {
         let mut meta = Map::new();
-        meta.insert("client".into(), json!("claude-code"));
+        meta.insert("client".into(), json!(client.name()));
         meta.insert("stage".into(), json!("redact"));
         meta.insert("failure".into(), json!(f.failure));
         meta.insert("action".into(), json!(f.action));

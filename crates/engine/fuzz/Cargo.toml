@@ -100,3 +100,10 @@ path = "fuzz_targets/redact.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "extract_patch"
+path = "fuzz_targets/extract_patch.rs"
+test = false
+doc = false
+bench = false

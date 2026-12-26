@@ -404,7 +404,7 @@ corrective = { message_key = "shell.defense_off", hint = "Agents may not disable
 
 [[detector]]
 id = "clampd.shell.agent_control"
-version = 1
+version = 2
 title = "Shell changes the agent's own hooks or Clampd config"
 applies_to.actions = ["shell.*"]
 fields = ["shell.command", "shell.redirect"]
@@ -414,7 +414,7 @@ confidence = "high"
 corrective = { message_key = "agent.self_modify", hint = "Agents may not change their own hooks, permissions or Clampd settings. Ask the user to make this change." }
 
   [[detector.match]]
-  regex = '^(\S*/)?(rm|mv|cp|tee|truncate|ln|chmod|chown|sed\s+(-\S*\s+)*-i\S*|perl\s+-\S*i|install|dd|unlink)\s.*(\.claude/settings[\w.-]*\.json|\.cursor/hooks\.json|\.github/hooks/|\.mcp\.json|clampd\.toml|\.config/clampd/|\.clampd/|/etc/claude-code/|/Library/Application Support/ClaudeCode/|/etc/github-copilot/)'
+  regex = '^(\S*/)?(rm|mv|cp|tee|truncate|ln|chmod|chown|sed\s+(-\S*\s+)*-i\S*|perl\s+-\S*i|install|dd|unlink)\s.*(\.claude/settings[\w.-]*\.json|\.cursor/hooks\.json|\.github/hooks/|\.mcp\.json|clampd\.toml|\.config/clampd/|\.clampd/|/etc/claude-code/|/Library/Application Support/ClaudeCode/|/etc/github-copilot/|\.copilot/(hooks/|config\.json|settings[\w.-]*\.json)|\.github/copilot/settings[\w.-]*\.json)'
   [[detector.match]]
   # Managed (admin) settings, as a redirect target; anchored at the start,
   # so a command that only reads them (`cat /etc/claude-code/…`) does not
@@ -425,12 +425,21 @@ corrective = { message_key = "agent.self_modify", hint = "Agents may not change 
   # A single path (a redirect target), not a command that ends in one:
   # `cat ~/.config/clampd/profile.toml` only reads (found in observe mode,
   # 2026-12-23).
-  regex = '(^|/)(\.claude/settings[\w.-]*\.json|\.cursor/hooks\.json|\.github/hooks/\S+|\.mcp\.json|clampd\.toml|\.config/clampd/\S+|\.clampd/\S+)$'
+  regex = '(^|/)(\.claude/settings[\w.-]*\.json|\.cursor/hooks\.json|\.github/hooks/\S+|\.mcp\.json|clampd\.toml|\.config/clampd/\S+|\.clampd/\S+|\.copilot/(hooks/\S+|config\.json|settings[\w.-]*\.json)|\.github/copilot/settings[\w.-]*\.json)$'
   unless = { regex = '\s' }
 
   [[detector.test]]
   expect = "match"
   facts = { "shell.command" = "rm .claude/settings.json" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "rm ~/.copilot/hooks/clampd.json" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.redirect" = "/home/dev/.copilot/config.json" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "cat /home/dev/.copilot/config.json" }
   [[detector.test]]
   expect = "match"
   facts = { "shell.command" = "sed -i s/clampd// /home/dev/.claude/settings.local.json" }

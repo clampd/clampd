@@ -14,6 +14,23 @@ bind = [{ pointer = "/command", parser = "shell" }]
 tool = "bash"
 bind = [{ pointer = "/command", parser = "shell" }]
 
+# Copilot's tools (doc 10 §4.5). apply_patch's whole argument is the patch.
+[[extractor]]
+tool = "view"
+bind = [{ pointer = "/path", parser = "path" }]
+
+[[extractor]]
+tool = "glob"
+bind = [{ pointer = "/path", parser = "path" }, { pointer = "/pattern", parser = "path" }]
+
+[[extractor]]
+tool = "apply_patch"
+bind = [{ pointer = "", parser = "patch" }]
+
+[[extractor]]
+tool = "web_fetch"
+bind = [{ pointer = "/url", parser = "url" }]
+
 [[extractor]]
 tool = "Read"
 bind = [{ pointer = "/file_path", parser = "path" }]

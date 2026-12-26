@@ -1,0 +1,10 @@
+{
+ "sessionId": "864fb25e-e129-4b99-ac9d-5f004bee4fda",
+ "timestamp": 1798259194979,
+ "cwd": "/work/repo",
+ "toolCallId": "call_cBLVoZuSoFO9dNwVwz1uJ7pF",
+ "toolName": "glob",
+ "toolArgs": {
+  "pattern": "notes.txt"
+ }
+}

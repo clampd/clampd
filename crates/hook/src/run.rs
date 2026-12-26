@@ -62,6 +62,22 @@ pub struct Env {
     /// The CI run marker (doc 11 §6), when `clampd ci init` wrote one:
     /// nobody can approve, and the session starts with untrusted input.
     pub ci: Option<crate::ci::CiRun>,
+    /// What the environment says about the client beyond its input.
+    pub client_env: ClientEnv,
+}
+
+/// Client facts from the hook's environment (doc 10 §4.5).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClientEnv {
+    /// `COPILOT_CLI=1`: Copilot ran this hook (spike S8 §7.6), also one in
+    /// Claude Code's settings.
+    pub copilot: bool,
+    /// `CI` or `GITHUB_ACTIONS` is set to true: a Copilot session there has
+    /// nobody to approve, as in Copilot's cloud agent (OI-102 D2).
+    pub ci_variable: bool,
+    /// `COPILOT_HOME`, where Copilot keeps its user hooks instead of
+    /// `~/.copilot`.
+    pub copilot_home: Option<PathBuf>,
 }
 
 /// Whether nobody is there to approve (doc 11 §8.1, OI-74): a CI run, a
@@ -78,6 +94,7 @@ fn unattended(call: &HookCall, env: &Env) -> bool {
         || (call.client == Client::ClaudeCode
             && call.permission_mode.as_deref() == Some("auto")
             && env.attended != Some(true))
+        || (call.client == Client::Copilot && env.client_env.ci_variable)
 }
 
 /// Permission modes in which Claude Code shows a hook's `ask` to the user
@@ -194,7 +211,7 @@ pub fn run(client: Client, input: &[u8], env: &Env) -> Rendered {
     }
     let managed = user_mode_is_managed(&env.config_dir);
     let mut fails = Vec::new();
-    let call = match protocol::parse(client, input) {
+    let call = match protocol::parse(client, input, env.client_env.copilot) {
         Ok(Parsed::Call(c)) => c,
         // Masking runs only the redact detectors (doc 12 §6, OI-83).
         Ok(Parsed::Output(o)) => return crate::redact::output(&o, env, managed),
@@ -220,8 +237,15 @@ pub fn run(client: Client, input: &[u8], env: &Env) -> Rendered {
     // Grok Build input through Claude Code's settings: when Clampd's own
     // Grok Build entry is installed, that one decides (it fails closed and
     // sees MCP servers), so this one steps aside (doc 10 §4.4).
-    if call.via_claude_settings && grok_build_entry_installed(env) {
+    if call.via_claude_settings
+        && call.client == Client::GrokBuild
+        && grok_build_entry_installed(env)
+    {
         return protocol::render(Client::GrokBuild, &Answer::Allow);
+    }
+    // The same for Copilot (doc 10 §4.5): its own entry decides.
+    if call.via_claude_settings && call.client == Client::Copilot && copilot_entry_installed(env) {
+        return protocol::render(Client::ClaudeCode, &Answer::Allow);
     }
     let mut local = Local::open(env, managed, &mut fails);
     let rendered = decide_call(&call, env, managed, &mut local, &mut fails);
@@ -240,6 +264,24 @@ fn grok_build_entry_installed(env: &Env) -> bool {
         crate::install::settings_path(crate::install::Scope::GrokBuild, &env.home, &env.home);
     std::fs::read_to_string(path)
         .is_ok_and(|t| crate::install::installed_in(crate::install::Scope::GrokBuild, &t, None))
+}
+
+/// Whether Copilot's user hooks have Clampd's file.
+pub(crate) fn copilot_entry_installed(env: &Env) -> bool {
+    let path =
+        crate::install::copilot_hooks_path(&env.home, env.client_env.copilot_home.as_deref());
+    std::fs::read_to_string(path)
+        .is_ok_and(|t| crate::install::installed_in(crate::install::Scope::Copilot, &t, None))
+}
+
+/// The protocol an answer is written in: the entry's, for Copilot input
+/// through Claude Code's settings (a Claude Code deny works there, S8 §7a.2).
+fn answer_client(call: &HookCall) -> Client {
+    if call.client == Client::Copilot && call.via_claude_settings {
+        Client::ClaudeCode
+    } else {
+        call.client
+    }
 }
 
 /// The call key and its window for idempotency (doc 10 §4).
@@ -418,6 +460,9 @@ fn surface(client: Client) -> Surface {
         },
         Client::GrokBuild => Surface::Hook {
             tool: HookTool::Cursor,
+        },
+        Client::Copilot => Surface::Hook {
+            tool: HookTool::Copilot,
         },
     }
 }
@@ -668,7 +713,7 @@ fn decide_call(
             meta.insert("action".into(), json!(f.action));
             local.append(Kind::FailApplied, env.now, meta, f.detail.as_bytes());
         }
-        protocol::render(client, answer)
+        protocol::render(answer_client(call), answer)
     };
     if managed && local.store.is_none() {
         return finish(local, fails, &internal_error(&call.tool));
@@ -918,7 +963,7 @@ fn decide_call(
         (Approval::ClientPrompt { .. }, Some(r)) => Answer::Ask(r),
         (_, Some(r)) => Answer::Deny(r),
     };
-    let rendered = protocol::render(client, &answer);
+    let rendered = protocol::render(answer_client(call), &answer);
 
     // A second hook process that decided the same call first wins: its
     // answer is returned and this one writes no evidence.

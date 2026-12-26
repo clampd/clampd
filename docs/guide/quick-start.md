@@ -23,6 +23,8 @@ This adds Clampd's hook to `~/.claude/settings.json` (backed up first; nothing e
 
 For Grok Build (formerly Cursor), run `clampd install --grok-build --observe` as well. It writes `~/.cursor/hooks.json`, and Grok Build picks it up without a restart. Grok Build ignores a hook's "ask" answer, so there every hold is blocked with an approval code. Starting a subagent is held too, because a subagent's own calls do not reliably reach the hook.
 
+For the GitHub Copilot CLI, run `clampd install --copilot --observe`. It writes `~/.copilot/hooks/clampd.json`: the hook runs before each tool call, after it (to mask secrets in what the tool returned), and on your messages, where a secret is masked before the model sees it. Restart open `copilot` sessions. Holds are blocked with an approval code, and starting a subagent is held. Copilot in VS Code is not checked yet; JetBrains IDEs and Visual Studio have no hooks.
+
 Agents you build on the Claude Agent SDK run the same hook. By default the SDK loads your user and project settings, so `clampd install` covers them. In isolation mode (`settingSources: []`) no settings files load; pass Clampd's hooks yourself with the `settings` option, as a path to a settings file with the same three entries `clampd install` writes. A prompt Clampd stops ends the query with no turns, and the result text says why, so check `num_turns` if your app needs to know.
 
 ## 3. Work as usual, then look
@@ -58,4 +60,4 @@ The agent cannot approve its own calls: Clampd blocks `clampd approve` from the 
 clampd uninstall
 ```
 
-For Grok Build, `clampd uninstall --grok-build`. If the settings file has not changed since install, you get the original file back byte for byte; otherwise only Clampd's entry is removed. Your records stay in `~/.clampd` until you delete the folder.
+For Grok Build, `clampd uninstall --grok-build`; for Copilot, `clampd uninstall --copilot`. If the settings file has not changed since install, you get the original file back byte for byte; otherwise only Clampd's entry is removed. Your records stay in `~/.clampd` until you delete the folder.

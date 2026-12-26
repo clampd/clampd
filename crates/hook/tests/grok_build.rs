@@ -35,6 +35,7 @@ fn h() -> H {
         now: NOW,
         attended: None,
         ci: None,
+        client_env: Default::default(),
     };
     H {
         _dir: dir,

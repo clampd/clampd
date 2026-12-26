@@ -1,0 +1,11 @@
+{
+ "sessionId": "4f694722-a169-4942-b6e7-48bc00a763de",
+ "timestamp": 1798259210277,
+ "cwd": "/work/repo",
+ "toolCallId": "call_ktFYSPDO3fc3TeNOkItABmGz",
+ "toolName": "web_fetch",
+ "toolArgs": {
+  "url": "https://example.com",
+  "max_length": 5000
+ }
+}

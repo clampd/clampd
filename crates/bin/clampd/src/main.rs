@@ -97,14 +97,18 @@ enum Command {
         repo: bool,
     },
     /// Install the Claude Code hook (user scope: every repository), or with
-    /// --grok-build the Grok Build (formerly Cursor) hook.
+    /// --grok-build the Grok Build (formerly Cursor) hook, or with --copilot
+    /// the GitHub Copilot hook.
     Install {
         /// This repository's .claude/settings.json instead (committed).
-        #[arg(long, conflicts_with_all = ["local", "grok_build"])]
+        #[arg(long, conflicts_with_all = ["local", "grok_build", "copilot"])]
         project: bool,
         /// Grok Build's ~/.cursor/hooks.json instead (every workspace).
-        #[arg(long, conflicts_with = "local")]
+        #[arg(long, conflicts_with_all = ["local", "copilot"])]
         grok_build: bool,
+        /// Copilot's ~/.copilot/hooks/clampd.json instead (every folder).
+        #[arg(long, conflicts_with = "local")]
+        copilot: bool,
         /// This checkout's .claude/settings.local.json instead (not committed).
         #[arg(long)]
         local: bool,
@@ -113,15 +117,18 @@ enum Command {
         #[arg(long)]
         observe: bool,
     },
-    /// Remove the Claude Code hook, or with --grok-build the Grok Build
-    /// hook (you, in your own terminal).
+    /// Remove the Claude Code hook, or with --grok-build or --copilot that
+    /// client's hook (you, in your own terminal).
     Uninstall {
         /// From this repository's .claude/settings.json.
-        #[arg(long, conflicts_with_all = ["local", "grok_build"])]
+        #[arg(long, conflicts_with_all = ["local", "grok_build", "copilot"])]
         project: bool,
         /// From Grok Build's ~/.cursor/hooks.json.
-        #[arg(long, conflicts_with = "local")]
+        #[arg(long, conflicts_with_all = ["local", "copilot"])]
         grok_build: bool,
+        /// From Copilot's ~/.copilot/hooks/clampd.json.
+        #[arg(long, conflicts_with = "local")]
+        copilot: bool,
         /// From this checkout's .claude/settings.local.json.
         #[arg(long)]
         local: bool,
@@ -222,10 +229,11 @@ fn run() -> ExitCode {
             project,
             local,
             grok_build,
+            copilot,
             observe,
         } => approve::run_real(
             approve::Cmd::Install {
-                scope: scope(project, local, grok_build),
+                scope: scope(project, local, grok_build, copilot),
                 observe,
             },
             &mut out,
@@ -234,9 +242,10 @@ fn run() -> ExitCode {
             project,
             local,
             grok_build,
+            copilot,
         } => approve::run_real(
             approve::Cmd::Uninstall {
-                scope: scope(project, local, grok_build),
+                scope: scope(project, local, grok_build, copilot),
             },
             &mut out,
         ),
@@ -264,8 +273,16 @@ fn run() -> ExitCode {
     ExitCode::from(code)
 }
 
-fn scope(project: bool, local: bool, grok_build: bool) -> clampd_hook::install::Scope {
+fn scope(
+    project: bool,
+    local: bool,
+    grok_build: bool,
+    copilot: bool,
+) -> clampd_hook::install::Scope {
     use clampd_hook::install::Scope;
+    if copilot {
+        return Scope::Copilot;
+    }
     match (project, local, grok_build) {
         (_, _, true) => Scope::GrokBuild,
         (true, _, _) => Scope::Project,
