@@ -54,11 +54,37 @@ fn server_id(name: &str, command: &[OsString]) -> String {
     )
 }
 
+/// Take this server's wrapper lock; held until the returned file is
+/// dropped (or the process ends).
+fn hold_lock(session: &str, name: &str) -> Option<std::fs::File> {
+    let env = crate::hook::env()?;
+    let path = clampd_hook::mcp_config::wrapper_lock(
+        &env.state_dir,
+        session,
+        &clampd_mcp::relay::server_name(name),
+    );
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .ok()?;
+    f.try_lock().ok()?;
+    Some(f)
+}
+
 pub(crate) fn run(name: &str, command: &[OsString]) -> u8 {
     let Some((program, args)) = command.split_first() else {
         eprintln!("clampd mcp: give the server's command after --");
         return 2;
     };
+    // In a Claude Code session, hold this server's lock while running, so
+    // the hook leaves its calls to this wrapper (doc 15 §6).
+    let _lock = std::env::var("CLAUDE_CODE_SESSION_ID")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .and_then(|s| hold_lock(&s, name));
     let checks = HookChecks::new(Box::new(crate::hook::env));
     let relay = Arc::new(Relay::new(
         name,

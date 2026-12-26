@@ -217,13 +217,103 @@ fn lists<'a>(
 }
 
 fn load(text: &str) -> Result<Map<String, Value>, String> {
-    clampd_hook::install::load_strict(text).map_err(|e| e.replace("settings file", "config file"))
+    crate::install::load_strict(text).map_err(|e| e.replace("settings file", "config file"))
 }
 
 fn render(m: &Map<String, Value>) -> String {
     let mut s = serde_json::to_string_pretty(m).unwrap_or_else(|_| "{}".into());
     s.push('\n');
     s
+}
+
+/// A server's config name as Claude Code puts it in tool names
+/// (`mcp__<name>__<tool>`): characters other than letters, digits, `_` and
+/// `-` become `_`.
+#[must_use]
+pub fn tool_name_part(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn find_in(list: Option<&Value>, name: &str) -> Option<State> {
+    list?
+        .as_object()?
+        .iter()
+        .find(|(k, _)| tool_name_part(k) == name)
+        .and_then(|(_, e)| e.as_object())
+        .and_then(state_of)
+        .map(|(s, _)| s)
+}
+
+/// Whether Claude Code runs the server it names `name` in tool names
+/// through `clampd mcp`, by the configs it reads for a session started in
+/// `cwd` (doc 15 §6), in its order: this project's entry in
+/// `~/.claude.json` (the longest project path `cwd` is in), then the
+/// repository's `.mcp.json`, then the user's own list. `false` when none
+/// of them names it, or a file cannot be read.
+#[must_use]
+pub fn claude_code_wraps(home: &Path, cwd: &Path, name: &str) -> bool {
+    let user: Option<Value> = std::fs::read_to_string(home.join(".claude.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok());
+    let local = user
+        .as_ref()
+        .and_then(|u| u.get("projects"))
+        .and_then(Value::as_object)
+        .and_then(|projects| {
+            projects
+                .iter()
+                .filter(|(k, _)| cwd.starts_with(k.as_str()))
+                .max_by_key(|(k, _)| k.len())
+                .and_then(|(_, p)| find_in(p.get("mcpServers"), name))
+        });
+    let project = || {
+        let text =
+            std::fs::read_to_string(crate::workspace::root_of(cwd).join(".mcp.json")).ok()?;
+        let v: Value = serde_json::from_str(&text).ok()?;
+        find_in(v.get("mcpServers"), name)
+    };
+    let own = || find_in(user.as_ref()?.get("mcpServers"), name);
+    local.or_else(project).or_else(own) == Some(State::Wrapped)
+}
+
+/// The lock file a running wrapper holds for one server in one Claude Code
+/// session (doc 15 §6): `~/.clampd/mcp/<hash>.lock`. The OS releases the
+/// lock when the wrapper exits, crashes or is killed.
+#[must_use]
+pub fn wrapper_lock(state_dir: &Path, session: &str, name: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"clampd/mcp-wrapper/v1\0");
+    h.update(session.as_bytes());
+    h.update([0u8]);
+    h.update(name.as_bytes());
+    state_dir
+        .join("mcp")
+        .join(format!("{}.lock", &hex::encode(h.finalize())[..32]))
+}
+
+/// Whether a wrapper holds this lock now. Never creates the file.
+#[must_use]
+pub fn wrapper_running(lock: &Path) -> bool {
+    let Ok(f) = std::fs::File::open(lock) else {
+        return false;
+    };
+    match f.try_lock_shared() {
+        Err(std::fs::TryLockError::WouldBlock) => true,
+        Ok(()) => {
+            let _ = f.unlock();
+            false
+        }
+        Err(std::fs::TryLockError::Error(_)) => false,
+    }
 }
 
 /// The servers in a config file's text.

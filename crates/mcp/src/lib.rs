@@ -14,7 +14,7 @@
 
 #![forbid(unsafe_code)]
 
-pub mod config;
+pub use clampd_hook::mcp_config as config;
 pub mod frame;
 pub mod relay;
 pub mod serve;

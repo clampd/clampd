@@ -267,10 +267,43 @@ pub fn run(client: Client, input: &[u8], env: &Env) -> Rendered {
             )),
         );
     }
+    // A Claude Code call to a server that runs through `clampd mcp` is
+    // decided there, the same way in every client (doc 15 §6).
+    if wrapper_decides(&call, env) {
+        return protocol::render(answer_client(&call), &Answer::Allow);
+    }
     let mut local = Local::open(env, managed, &mut fails);
     let rendered = decide_call(&call, env, managed, &mut local, &mut fails);
     prune(&mut local, env);
     rendered
+}
+
+/// Whether the MCP wrapper decides this call instead (doc 15 §6): a Claude
+/// Code call to `mcp__<name>__…`, while a wrapper for that server runs in
+/// this session (it holds its lock) and the config Claude Code reads runs
+/// the server through `clampd mcp`. Both are needed: the lock alone could
+/// be held by anyone, and the config alone does not cover a server started
+/// before it was wrapped.
+fn wrapper_decides(call: &HookCall, env: &Env) -> bool {
+    if call.client != Client::ClaudeCode || call.via_claude_settings || call.session.is_empty() {
+        return false;
+    }
+    let Some(name) = call
+        .tool
+        .strip_prefix("mcp__")
+        .and_then(|rest| rest.split("__").next())
+        .filter(|n| !n.is_empty())
+    else {
+        return false;
+    };
+    let Some(cwd) = call.cwd.as_deref() else {
+        return false;
+    };
+    crate::mcp_config::wrapper_running(&crate::mcp_config::wrapper_lock(
+        &env.state_dir,
+        &call.session,
+        name,
+    )) && crate::mcp_config::claude_code_wraps(&env.home, Path::new(cwd), name)
 }
 
 /// Decide one call for the MCP wrapper (doc 15 §2): the same policy

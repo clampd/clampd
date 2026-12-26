@@ -176,3 +176,18 @@ fn unattended_a_changed_tool_is_denied() {
     assert!(text(&denied).contains("clampd.mcp.tool_changed"));
     s.end();
 }
+
+#[test]
+fn in_a_claude_code_session_the_wrapper_holds_its_lock_while_it_runs() {
+    use clampd_hook::mcp_config::{wrapper_lock, wrapper_running};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path();
+    let session = "00000000-0000-4000-8000-0000000000aa";
+    let lock = wrapper_lock(&home.join(".clampd"), session, "filesystem");
+    let mut s = Session::start(home, &[("CLAUDE_CODE_SESSION_ID", session)]);
+    // Answered once, so the wrapper is past start-up.
+    let _ = s.list(1);
+    assert!(wrapper_running(&lock), "held while running");
+    s.end();
+    assert!(!wrapper_running(&lock), "released on exit");
+}

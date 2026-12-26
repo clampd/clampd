@@ -125,15 +125,7 @@ pub struct Relay<C> {
 /// `_`, as Claude Code does (`mcp__<server>__<tool>`).
 #[must_use]
 pub fn server_name(name: &str) -> String {
-    name.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+    clampd_hook::mcp_config::tool_name_part(name)
 }
 
 fn rpc_result(id: &Value, text: &str) -> Vec<u8> {

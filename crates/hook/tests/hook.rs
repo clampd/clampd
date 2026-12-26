@@ -1184,3 +1184,54 @@ fn a_removed_hook_entry_blocks_every_later_call() {
     fs::remove_file(&settings).unwrap();
     assert!(reason(&bash(&h, "ls")).is_some());
 }
+
+#[test]
+fn a_running_wrapper_decides_calls_to_its_wrapped_server() {
+    use clampd_hook::mcp_config::wrapper_lock;
+    let mut h = h();
+    let home = h._dir.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    h.env.home = home.clone();
+    // Unattended, an unmapped MCP tool is denied by the hook.
+    let call = || {
+        let mut e = event(&h, "mcp__notes__create_note", json!({"title": "x"}), None);
+        e["permission_mode"] = json!("bypassPermissions");
+        reason(&send(&h, &e))
+    };
+    let session = "00000000-0000-4000-8000-000000000001";
+    let wrapped = json!({"mcpServers": {"notes": {"command": "/home/dev/.clampd/bin/clampd", "args": ["mcp", "--name", "notes", "--", "notes-mcp"]}}});
+    let plain = json!({"mcpServers": {"notes": {"command": "notes-mcp"}}});
+
+    // The config says wrapped, but no wrapper runs: the hook decides.
+    fs::write(home.join(".claude.json"), wrapped.to_string()).unwrap();
+    assert!(call().is_some(), "no wrapper running");
+
+    // A wrapper holds the lock: it decides, the hook steps aside.
+    let lock = wrapper_lock(&h.env.state_dir, session, "notes");
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    let held = fs::File::create(&lock).unwrap();
+    held.try_lock().unwrap();
+    assert_eq!(call(), None, "the wrapper decides");
+    // Another server's calls are still the hook's.
+    let mut e = event(&h, "mcp__other__create_note", json!({}), None);
+    e["permission_mode"] = json!("bypassPermissions");
+    assert!(reason(&send(&h, &e)).is_some());
+
+    // A lock alone is not enough: the config must run the server through
+    // clampd (an agent could hold a lock for an unwrapped server).
+    fs::write(home.join(".claude.json"), plain.to_string()).unwrap();
+    assert!(call().is_some(), "config not wrapped");
+    // A project's own entry in ~/.claude.json comes first.
+    let project_first = json!({
+        "mcpServers": wrapped["mcpServers"],
+        "projects": {h.project.display().to_string(): {"mcpServers": plain["mcpServers"]}}
+    });
+    fs::write(home.join(".claude.json"), project_first.to_string()).unwrap();
+    assert!(call().is_some(), "the project's entry is not wrapped");
+
+    // The wrapper exits: its lock is released, and the hook decides again.
+    fs::write(home.join(".claude.json"), wrapped.to_string()).unwrap();
+    assert_eq!(call(), None);
+    drop(held);
+    assert!(call().is_some(), "wrapper gone");
+}
