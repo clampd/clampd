@@ -238,7 +238,7 @@ mod grok {
     }
 }
 
-/// Copilot's hook file (GitHub's Copilot CLI hooks reference; spike S8):
+/// Copilot's hook file (GitHub's Copilot CLI hooks reference; spike S10):
 /// `{"version": 1, "hooks": {"<event>": [{"type": "command", "bash",
 /// "timeoutSec"}]}}`. The file is Clampd's own, but it is merged like any
 /// other, so an entry a user added to it is kept. No matcher: every tool.

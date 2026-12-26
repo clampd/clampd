@@ -1,4 +1,4 @@
-//! Client protocols (doc 10 §4.1, §4.2, §4.4, §4.5; spikes S2, S8): Claude
+//! Client protocols (doc 10 §4.1, §4.2, §4.4, §4.5; spikes S2, S10): Claude
 //! Code, and Grok Build (formerly Cursor) and GitHub Copilot from live
 //! captures.
 
@@ -123,7 +123,7 @@ fn text(v: &Value, key: &str) -> Option<String> {
 }
 
 /// Parse a hook event for the entry `client`. `under_copilot` is true when
-/// Copilot ran the hook (`COPILOT_CLI=1`, spike S8 §7.6).
+/// Copilot ran the hook (`COPILOT_CLI=1`, spike S10 §7.6).
 ///
 /// # Errors
 /// Input that is not a JSON object, or a call without a tool name or
@@ -282,7 +282,7 @@ fn parse_grok_build(v: &Value, via_claude_settings: bool) -> Result<Parsed, Unre
     }))
 }
 
-/// Copilot's native input (spike S8 §7, §7a). It names no event, so the
+/// Copilot's native input (spike S10 §7, §7a). It names no event, so the
 /// event is told by its fields: `toolResult` after a tool, `toolArgs`
 /// before one, `transformedPrompt` for the model's copy of a prompt.
 /// Anything else (`userPromptSubmitted`, a failed tool's `error`, session
@@ -339,7 +339,7 @@ fn parse_copilot(v: &Value) -> Result<Parsed, Unreadable> {
 }
 
 /// Copilot's tool names, from the Claude-style names it sends to Claude
-/// Code's hooks (spike S8 §7a.1).
+/// Code's hooks (spike S10 §7a.1).
 fn copilot_tool(claude_style: &str) -> String {
     match claude_style {
         "Bash" => "bash",
@@ -494,7 +494,7 @@ pub fn render_masked_output(masked: &Value, note: &str) -> Rendered {
 
 /// Copilot's answer to a masked tool output: `modifiedResult` in Copilot's
 /// own format, also for its input through Claude Code's settings, where
-/// Claude Code's `updatedToolOutput` is ignored (spike S8 §7a.3). `masked`
+/// Claude Code's `updatedToolOutput` is ignored (spike S10 §7a.3). `masked`
 /// is `toolResult` (or `tool_result`) with its strings masked.
 #[must_use]
 pub fn render_copilot_masked_output(masked: &Value, note: &str) -> Rendered {
@@ -514,7 +514,7 @@ pub fn render_copilot_masked_output(masked: &Value, note: &str) -> Rendered {
 }
 
 /// Copilot's answer to a prompt with a secret: the model's copy, masked
-/// (`userPromptTransformed`, spike S8 §7.4). The prompt is not blocked:
+/// (`userPromptTransformed`, spike S10 §7.4). The prompt is not blocked:
 /// Copilot drops a config hook's answer to `userPromptSubmitted`.
 #[must_use]
 pub fn render_copilot_masked_prompt(masked: &str) -> Rendered {

@@ -1,5 +1,5 @@
 # GitHub Copilot (client "copilot"), with tool names and arguments from the
-# live captures of spike S8 (doc 10 §4.5). apply_patch sends the patch as
+# live captures of spike S10 (doc 10 §4.5). apply_patch sends the patch as
 # its whole argument (args_text). The last cases are what a patch must not
 # be blocked for: a removed secret, an ordinary edit.
 

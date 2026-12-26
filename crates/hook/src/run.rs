@@ -69,7 +69,7 @@ pub struct Env {
 /// Client facts from the hook's environment (doc 10 §4.5).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClientEnv {
-    /// `COPILOT_CLI=1`: Copilot ran this hook (spike S8 §7.6), also one in
+    /// `COPILOT_CLI=1`: Copilot ran this hook (spike S10 §7.6), also one in
     /// Claude Code's settings.
     pub copilot: bool,
     /// `CI` or `GITHUB_ACTIONS` is set to true: a Copilot session there has
@@ -275,7 +275,7 @@ pub(crate) fn copilot_entry_installed(env: &Env) -> bool {
 }
 
 /// The protocol an answer is written in: the entry's, for Copilot input
-/// through Claude Code's settings (a Claude Code deny works there, S8 §7a.2).
+/// through Claude Code's settings (a Claude Code deny works there, S10 §7a.2).
 fn answer_client(call: &HookCall) -> Client {
     if call.client == Client::Copilot && call.via_claude_settings {
         Client::ClaudeCode

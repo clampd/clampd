@@ -1085,7 +1085,7 @@ fn uncertain_assignments_are_not_trusted() {
 // ---------------------------------------------------------------- patches (doc 10 §4.5, OI-102 D3)
 
 fn patch(p: &str) -> Facts {
-    // Copilot's apply_patch sends the patch as the whole argument (spike S8).
+    // Copilot's apply_patch sends the patch as the whole argument (spike S10).
     extract(
         &spec("", Parser::Patch),
         &json!(p),

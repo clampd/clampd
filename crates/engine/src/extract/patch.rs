@@ -1,5 +1,5 @@
 //! The `*** Begin Patch` format (doc 10 §4.5, OI-102 D3), as Copilot's
-//! `apply_patch` sends it (spike S8) and OpenAI's Codex CLI uses:
+//! `apply_patch` sends it (spike S10) and OpenAI's Codex CLI uses:
 //!
 //! ```text
 //! *** Begin Patch

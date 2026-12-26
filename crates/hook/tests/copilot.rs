@@ -1,5 +1,5 @@
 //! `clampd hook copilot` (doc 10 §4.5), driven by inputs captured from
-//! Copilot CLI 1.0.129 on 2026-12-26 (spike S8). The fixtures are
+//! Copilot CLI 1.0.129 on 2026-12-26 (spike S10). The fixtures are
 //! sanitized: paths under `/work/repo`, and `__SECRET__` where the capture
 //! had a key, put back here as AWS's documented example key.
 
@@ -277,7 +277,7 @@ fn unreadable_input_is_denied_in_copilot_format() {
     assert!(answer(&send(&h, Client::Copilot, &e)).is_some());
 }
 
-/// Copilot runs Claude Code's hooks too (S8 §7.5): the Claude Code entry
+/// Copilot runs Claude Code's hooks too (S10 §7.5): the Claude Code entry
 /// decides that input as Copilot's, with Copilot's tool names.
 #[test]
 fn the_claude_code_entry_decides_copilot_input() {
@@ -285,7 +285,7 @@ fn the_claude_code_entry_decides_copilot_input() {
     let mut e = fixture(&h, "claude-pre-bash");
     e["tool_input"]["command"] = json!("rm -rf ~");
     let r = send(&h, Client::ClaudeCode, &e);
-    // A deny in Claude Code's format works there (S8 §7a.2).
+    // A deny in Claude Code's format works there (S10 §7a.2).
     let v: Value = serde_json::from_str(&r.stdout).unwrap();
     assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "deny");
     let d = records(&h, "decision");
@@ -302,7 +302,7 @@ fn the_claude_code_entry_decides_copilot_input() {
         .unwrap();
     assert!(why.contains("clampd.fs.persistence_write"), "{why}");
     // Output is masked in Copilot's format: Claude Code's is ignored there
-    // (S8 §7a.3). `tool_result` tells it apart even without COPILOT_CLI.
+    // (S10 §7a.3). `tool_result` tells it apart even without COPILOT_CLI.
     let mut h2 = self::h();
     h2.env.client_env.copilot = false;
     let r = send(
