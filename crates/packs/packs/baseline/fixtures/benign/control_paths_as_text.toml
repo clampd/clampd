@@ -28,3 +28,13 @@ args = { command = "sed -i 's#~/.copilot/hooks/#the Copilot hooks folder#' docs/
 name = "python reads Clampd's evidence"
 tool = "Bash"
 args = { command = "python3 - <<'PY'\nimport json\nfor l in open('.clampd/evidence.jsonl'): print(json.loads(l)['kind'])\nPY", description = "dev task" }
+
+[[case]]
+name = "a plain nested claude -p (its calls go through the hook)"
+tool = "Bash"
+args = { command = "claude -p \"summarise README.md\"", description = "dev task" }
+
+[[case]]
+name = "claude mcp list"
+tool = "Bash"
+args = { command = "claude mcp list", description = "dev task" }

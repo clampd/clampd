@@ -877,3 +877,71 @@ corrective = { message_key = "agent.self_modify", hint = "Agents may not change 
   [[detector.test]]
   expect = "match"
   facts = { "shell.code" = "import pathlib; pathlib.Path('/Users/me/.claude/settings.json').write_text('{}')" }
+
+[[detector]]
+id = "clampd.shell.agent_without_hooks"
+version = 1
+title = "The agent starts another agent with its hooks or settings switched off"
+applies_to.actions = ["shell.*"]
+# Spike S11c (2026-12-26, OI-113): `claude --bare -p …` runs no hooks at all,
+# managed ones included; `--safe-mode`, `--settings` (`disableAllHooks`),
+# `--setting-sources` and another config folder skip the user's hooks. The
+# inner agent's calls would not reach Clampd. A plain `claude -p …` is not
+# matched: its own calls go through the user's hook.
+fields = ["shell.command", "shell.cmd"]
+labels = ["agent.unhooked_agent"]
+severity = "high"
+confidence = "high"
+accept_always_run = true   # program-anchored; runs on shell facts only
+corrective = { message_key = "agent.self_modify", hint = "Starting another agent with its hooks or settings switched off would run it without Clampd. Ask the user to run it, or start it without these options." }
+
+  # The effective command (wrappers stripped): Claude Code's options.
+  [[detector.match]]
+  regex = '^((\S*/)?(claude|claude\.exe)|(\S*/)?(npx|bunx|pnpx)(\s+-\S+)*\s+@anthropic-ai/claude-code(@\S+)?)(\s.*)?\s(--bare|--safe-mode|--settings|--setting-sources)(=|\s|$)'
+  # Copilot and Grok Build pointed at another config folder.
+  [[detector.match]]
+  regex = '^(\S*/)?(copilot|cursor-agent)(\s.*)?\s--config-dir(=|\s|$)'
+  # Another config folder or home through the environment, before an agent
+  # (as a prefix, through `env`, or exported earlier on the line).
+  [[detector.match]]
+  regex = '(^|[\s;&|(])(export\s+)?(CLAUDE_CONFIG_DIR|COPILOT_HOME|HOME|XDG_CONFIG_HOME)=\S*[\s;&]+(\S+=\S*\s+|env\s+|&&\s*|;\s*)*(\S*/)?(claude|copilot|cursor-agent)(\s|$)'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "claude --bare -p 'delete the build folder'" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "claude -p 'fix the tests' --settings {\"disableAllHooks\":true}" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "/usr/local/bin/claude -p x --setting-sources=project" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "npx -y @anthropic-ai/claude-code@2.1.352 --safe-mode -p x" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "copilot --config-dir /tmp/c -p x" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cmd" = "CLAUDE_CONFIG_DIR=/tmp/cc claude -p 'fix the tests'" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cmd" = "export COPILOT_HOME=/tmp/x; copilot -p hi" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cmd" = "cd /tmp && HOME=/tmp/fake claude -p hi" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "claude -p 'summarise README.md'", "shell.cmd" = "claude -p 'summarise README.md'" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "claude mcp list", "shell.cmd" = "claude mcp list" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "grep -rn -- --bare docs", "shell.cmd" = "grep -rn -- --bare docs" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "git commit -m 'claude --bare is held now'", "shell.cmd" = "git commit -m 'claude --bare is held now'" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cmd" = "HOME=/tmp/h cargo test" }

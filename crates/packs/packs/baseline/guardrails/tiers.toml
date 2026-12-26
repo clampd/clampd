@@ -35,7 +35,7 @@ params = [
     "credential.file", "credential.dotenv", "credential.store", "credential.workload", "credential.ci_token",
     "egress.exfil_service", "egress.dns_tunnel", "net.dangerous_scheme",
     "db.destructive", "scm.force_push", "scm.history_rewrite", "scm.secret_staged", "scm.workflow_injection",
-    "supply_chain.install_hook", "code.secret_exfil", "code.decode_exec", "agent.control_code",
+    "supply_chain.install_hook", "code.secret_exfil", "code.decode_exec", "agent.control_code", "agent.unhooked_agent",
   ] },
   { name = "approver", type = "string", default = "agent-owner" },
 ]
@@ -62,7 +62,7 @@ params = [{ name = "labels", type = "set<string>", default = [
   "credential.file", "credential.dotenv", "credential.store", "credential.workload", "credential.ci_token",
   "egress.exfil_service", "egress.dns_tunnel", "net.dangerous_scheme",
   "db.destructive", "scm.force_push", "scm.history_rewrite", "scm.secret_staged", "scm.workflow_injection",
-  "supply_chain.install_hook", "code.secret_exfil", "code.decode_exec", "agent.control_code",
+  "supply_chain.install_hook", "code.secret_exfil", "code.decode_exec", "agent.control_code", "agent.unhooked_agent",
 ] }]
 cedar = '''
 forbid (principal, action, resource)

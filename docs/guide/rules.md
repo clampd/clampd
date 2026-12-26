@@ -90,6 +90,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.code.decode_exec` | Code that decodes or decrypts other code and runs it | guard | held for you | blocked | - | This file decodes or decrypts hidden code and runs it (eval, exec, new Function). Write the code in plain text instead, or ask the user to review it. |
 | `clampd.shell.writes_file` | Shell writes a file | note | recorded | recorded | `clampd.combo.secret_to_file_attended`, `clampd.combo.secret_to_file_unattended` | - |
 | `clampd.shell.code_changes_control` | Interpreter code that may change the agent's hooks or Clampd's settings | guard | held for you | blocked | - | Agents may not change their own hooks, permissions or Clampd settings. Ask the user to make this change. |
+| `clampd.shell.agent_without_hooks` | The agent starts another agent with its hooks or settings switched off | guard | held for you | blocked | - | Starting another agent with its hooks or settings switched off would run it without Clampd. Ask the user to run it, or start it without these options. |
 
 ## Databases
 
