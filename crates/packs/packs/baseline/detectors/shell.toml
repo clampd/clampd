@@ -780,3 +780,35 @@ corrective = { message_key = "code.decode_exec", hint = "This file decodes or de
   [[detector.test]]
   expect = "no_match"
   facts = { "text" = "plain = Fernet(key).decrypt(token)\nreturn json.loads(plain)" }
+
+[[detector]]
+id = "clampd.shell.writes_file"
+version = 1
+title = "Shell writes a file"
+applies_to.actions = ["shell.*"]
+# A redirect or a file the command writes (`shell.write_target`), not a
+# device (`2>/dev/null`) or a descriptor (`>&2`). A note label: with a secret
+# value in the call it is a secret written into a file (OI-110), as through
+# the Write and Edit tools.
+fields = ["shell.redirect", "shell.write_target"]
+labels = ["shell.writes_file"]
+severity = "low"
+confidence = "high"
+accept_always_run = true   # only redirect targets and write targets, a few short strings
+
+  [[detector.match]]
+  regex = '.'
+  unless.regex = '^(/dev/|&)'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.redirect" = "config.py" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.write_target" = "/work/repo/src/settings.py" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.redirect" = "/dev/null" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.redirect" = "&1" }

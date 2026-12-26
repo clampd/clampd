@@ -279,9 +279,20 @@ cedar = '''
 @approval("agent-owner") @sod("false") @expires("15m")
 @corrective("The content has a secret value in it. Do not put secrets in source files: read it from an environment variable or a gitignored .env file, or ask the user.")
 forbid (principal, action, resource)
-when { context.labels.contains("secret.value") && ["laptop_dev", "managed"].contains(context.mode) && action == Clampd::Action::"fs.write"
+when { context.labels.contains("secret.value") && ["laptop_dev", "managed"].contains(context.mode) && (action == Clampd::Action::"fs.write"
+    || (action == Clampd::Action::"shell.exec" && context.labels.contains("shell.writes_file")))
   && !context.labels.containsAny(["credential.file", "credential.dotenv", "credential.store", "credential.workload"]) };
 '''
+  [[guardrail.test]]
+  # A secret written into a file through the shell (OI-110).
+  action = "shell.exec"
+  context = { labels = ["secret.value", "shell.writes_file"], mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  # A secret in a command that writes no file: other rules decide.
+  action = "shell.exec"
+  context = { labels = ["secret.value"], mode = "laptop_dev" }
+  expect = "no_match"
   [[guardrail.test]]
   action = "fs.write"
   context = { labels = ["secret.value"], mode = "laptop_dev" }
@@ -302,9 +313,20 @@ effect = "deny"
 cedar = '''
 @corrective("The content has a secret value in it. Do not put secrets in files; the job's secrets stay in its environment.")
 forbid (principal, action, resource)
-when { context.labels.contains("secret.value") && ["ci", "server"].contains(context.mode) && action == Clampd::Action::"fs.write"
+when { context.labels.contains("secret.value") && ["ci", "server"].contains(context.mode) && (action == Clampd::Action::"fs.write"
+    || (action == Clampd::Action::"shell.exec" && context.labels.contains("shell.writes_file")))
   && !context.labels.containsAny(["credential.file", "credential.dotenv", "credential.store", "credential.workload"]) };
 '''
+  [[guardrail.test]]
+  # A secret written into a file through the shell (OI-110).
+  action = "shell.exec"
+  context = { labels = ["secret.value", "shell.writes_file"], mode = "ci" }
+  expect = "deny"
+  [[guardrail.test]]
+  # A secret in a command that writes no file: other rules decide.
+  action = "shell.exec"
+  context = { labels = ["secret.value"], mode = "ci" }
+  expect = "no_match"
   [[guardrail.test]]
   action = "fs.write"
   context = { labels = ["secret.value"], mode = "ci" }

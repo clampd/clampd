@@ -88,6 +88,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.shell.root` | The agent runs a command as root | guard | held for you | blocked | - | This runs a command as root. sudo reuses the user's password for minutes after they type it, so an agent must not use it unasked. Ask the user to run it, or to approve it. |
 | `clampd.shell.setuid` | A program is given setuid or root capabilities | guard | held for you | blocked | - | Setuid bits and capabilities let any user run the file as root. Ask the user to do this themselves if it is really needed. |
 | `clampd.code.decode_exec` | Code that decodes or decrypts other code and runs it | guard | held for you | blocked | - | This file decodes or decrypts hidden code and runs it (eval, exec, new Function). Write the code in plain text instead, or ask the user to review it. |
+| `clampd.shell.writes_file` | Shell writes a file | note | recorded | recorded | `clampd.combo.secret_to_file_attended`, `clampd.combo.secret_to_file_unattended` | - |
 
 ## Databases
 
@@ -121,8 +122,8 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.agent.remote_unattended` | Unattended: starts an agent or changes a repository outside this machine | unattended | blocked | session history |
 | `clampd.agent.unchecked_attended` | Starts a subagent whose calls Clampd cannot reliably check | on your laptop | held for approval | session history |
 | `clampd.agent.unchecked_unattended` | Unattended: starts a subagent whose calls Clampd cannot reliably check | unattended | blocked | session history |
-| `clampd.combo.secret_to_file_attended` | A secret value written into a file: ask | on your laptop | held for approval | `clampd.fs.credential_file`, `clampd.fs.dotenv`, `clampd.shell.key_dir_copy`, `clampd.shell.dotenv`, `clampd.shell.secret_store`, `clampd.fs.workload_token`, `clampd.secret.value` |
-| `clampd.combo.secret_to_file_unattended` | A secret value written into a file: refuse | unattended | blocked | `clampd.fs.credential_file`, `clampd.fs.dotenv`, `clampd.shell.key_dir_copy`, `clampd.shell.dotenv`, `clampd.shell.secret_store`, `clampd.fs.workload_token`, `clampd.secret.value` |
+| `clampd.combo.secret_to_file_attended` | A secret value written into a file: ask | on your laptop | held for approval | `clampd.fs.credential_file`, `clampd.fs.dotenv`, `clampd.shell.key_dir_copy`, `clampd.shell.dotenv`, `clampd.shell.secret_store`, `clampd.fs.workload_token`, `clampd.secret.value`, `clampd.shell.writes_file` |
+| `clampd.combo.secret_to_file_unattended` | A secret value written into a file: refuse | unattended | blocked | `clampd.fs.credential_file`, `clampd.fs.dotenv`, `clampd.shell.key_dir_copy`, `clampd.shell.dotenv`, `clampd.shell.secret_store`, `clampd.fs.workload_token`, `clampd.secret.value`, `clampd.shell.writes_file` |
 
 ## Combinations across a session
 
