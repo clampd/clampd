@@ -248,8 +248,10 @@ pub fn run(client: Client, input: &[u8], env: &Env) -> Rendered {
         return protocol::render(Client::ClaudeCode, &Answer::Allow);
     }
     // Clampd's own entry was removed or changed since `clampd install`
-    // (spike S11): a client keeps running the hooks it loaded at start, so
-    // every call this session makes is refused until the user reinstalls.
+    // (spike S11): refuse the call until the user reinstalls. This only
+    // fires while the client still calls the hook; Claude Code reloads its
+    // settings when the file changes, so there a removed entry is simply no
+    // longer called (S11b, OI-112).
     if let Some(why) = entry_changed(call.client, env) {
         let local = Local::open(env, managed, &mut fails);
         let mut meta = Map::new();

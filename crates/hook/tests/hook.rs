@@ -1134,8 +1134,8 @@ fn observe_mode_records_masking_without_doing_it() {
 }
 
 /// Spike S11: code the rules cannot read (`node -e` writing the settings
-/// file) can remove Clampd's entry. The client keeps running the hooks it
-/// loaded, so the next call finds the entry gone and is refused (OI-112).
+/// file) can remove Clampd's entry. A call that still reaches the hook
+/// finds the entry gone and is refused (OI-112).
 #[test]
 fn a_removed_hook_entry_blocks_every_later_call() {
     use clampd_hook::install::{self, Installed, Record as InstallRecord, Scope};
