@@ -1,0 +1,67 @@
+# A Kubernetes Job that runs Claude Code once, unattended, with Clampd.
+# Build the image from this folder's Dockerfile and push it, then:
+#   kubectl create secret generic claude --from-literal=token=…   (claude setup-token)
+#   kubectl apply -f job.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clampd-profile
+data:
+  profile.toml: |
+    [profile]
+    mode = "ci"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: agent-evidence
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: agent-task
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        fsGroup: 1000
+      containers:
+        - name: agent
+          image: registry.example.com/agent-clampd:0.3.5
+          env:
+            - name: CLAUDE_CODE_OAUTH_TOKEN
+              valueFrom:
+                secretKeyRef: { name: claude, key: token }
+            - name: TASK
+              value: "Run the tests and fix the first failing one."
+          command: ["sh", "-c"]
+          args:
+            - |
+              claude -p "$TASK" --allowedTools "Bash,Read,Edit,Write" --output-format json > /out/claude.json
+              rc=$?
+              clampd audit verify > /out/verify.txt 2>&1
+              cp -r ~/.clampd/evidence /out/evidence-$(date +%s)
+              exit $rc
+          volumeMounts:
+            # Read-only: the agent cannot change its own profile.
+            - name: profile
+              mountPath: /home/node/.config/clampd/profile.toml
+              subPath: profile.toml
+              readOnly: true
+            - name: out
+              mountPath: /out
+      volumes:
+        - name: profile
+          configMap: { name: clampd-profile }
+        - name: out
+          persistentVolumeClaim: { claimName: agent-evidence }

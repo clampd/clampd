@@ -1,0 +1,4 @@
+# Unattended jobs: a call Clampd would hold for a person is blocked instead.
+# Mount it read-only at ~/.config/clampd/profile.toml.
+[profile]
+mode = "ci"

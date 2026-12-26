@@ -1,0 +1,10 @@
+{
+  "name": "Coding agent with Clampd",
+  "build": { "dockerfile": "Dockerfile" },
+  "remoteUser": "node",
+  "workspaceFolder": "/work",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/work,type=bind",
+  "mounts": [
+    "source=clampd-evidence,target=/home/node/.clampd/evidence,type=volume"
+  ]
+}

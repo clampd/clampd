@@ -12,6 +12,7 @@ clampd enforce --all          # turn blocking on
 - [Quick start](docs/guide/quick-start.md): installing, holds and approvals, tuning, removing
 - [What Clampd checks, and what it does](docs/guide/rules.md), generated from the rules themselves
 - [In CI: agents in GitHub Actions](docs/guide/ci.md)
+- [In containers: dev containers, Docker and Kubernetes jobs](docs/guide/containers.md)
 - [What Clampd does not do](docs/guide/limits.md)
 - [Releases and verifying them](docs/release.md)
 
