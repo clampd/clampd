@@ -11,6 +11,7 @@ mod audit;
 mod ci;
 mod hook;
 mod install;
+mod mcp;
 mod policy;
 mod status;
 
@@ -69,6 +70,17 @@ enum Command {
     Hook {
         /// The client: claude-code.
         client: String,
+    },
+    /// Run an MCP server behind Clampd: its tool calls are decided like
+    /// hook calls (run by the MCP client from its config, doc 15).
+    Mcp {
+        /// The server's name in the client's config (tools are decided as
+        /// mcp__<name>__<tool>).
+        #[arg(long)]
+        name: String,
+        /// The server's command and arguments, after --.
+        #[arg(last = true, required = true)]
+        command: Vec<std::ffi::OsString>,
     },
     /// Check, test and simulate policy (doc 09).
     #[command(subcommand)]
@@ -183,6 +195,10 @@ fn run() -> ExitCode {
             return ExitCode::from(code);
         }
     };
+    // The MCP relay writes stdout from its own threads: no lock held here.
+    if let Command::Mcp { name, command } = &cli.command {
+        return ExitCode::from(mcp::run(name, command));
+    }
     let out = std::io::stdout();
     let mut out = out.lock();
     let code = match cli.command {
@@ -267,6 +283,8 @@ fn run() -> ExitCode {
         Command::Audit(cmd) => audit::run(cmd, &mut out),
         Command::Ci(cmd) => ci::run(cmd, &mut out),
         Command::Hook { client } => hook::run(&client, &mut out),
+        // Run before stdout is locked (above).
+        Command::Mcp { .. } => 2,
         Command::Policy(cmd) => policy::run(cmd, &mut out),
     };
     let _ = out.flush();

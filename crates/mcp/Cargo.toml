@@ -1,0 +1,17 @@
+[package]
+name = "clampd-mcp"
+description = "Clampd MCP wrapper: relays a stdio MCP server and decides its tool calls with the same engine as the hook (design doc 15)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+clampd-hook.workspace = true
+serde_json = "1"
+
+[dev-dependencies]
+
+[lints]
+workspace = true

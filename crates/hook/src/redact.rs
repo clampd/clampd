@@ -65,6 +65,42 @@ pub fn output(out: &ToolOutput, env: &Env, managed: bool) -> Rendered {
     }
 }
 
+/// An MCP tool result from the wrapper (doc 15 §2): its strings masked,
+/// with the note for the model added as one more text item, or `None` when
+/// nothing was masked (or in observe mode, or when masking failed: the tool
+/// has already run).
+#[must_use]
+pub fn mcp_result(
+    tool: &str,
+    session: &str,
+    cwd: Option<&str>,
+    result: &Value,
+    env: &Env,
+) -> Option<Value> {
+    let managed = crate::run::user_mode_is_managed(&env.config_dir);
+    let mut fails = Vec::new();
+    let local = Local::open(env, managed, &mut fails);
+    let redactor = redactor(cwd, env, local.store.as_ref(), &mut fails);
+    record_fails(&local, env, Client::Mcp, &fails);
+    let (redactor, observe) = redactor?;
+    let mut masked = Vec::new();
+    let mut new = mask_value(&redactor, result, &mut masked);
+    if masked.is_empty() {
+        return None;
+    }
+    let mut meta = record_meta(Client::Mcp, "mask_output", session, &masked);
+    meta.insert("tool".into(), json!(tool));
+    meta.insert("observed".into(), json!(observe));
+    local.append(Kind::Redacted, env.now, meta, b"");
+    if observe {
+        return None;
+    }
+    if let Some(content) = new.get_mut("content").and_then(Value::as_array_mut) {
+        content.push(json!({ "type": "text", "text": NOTE }));
+    }
+    Some(new)
+}
+
 /// `UserPromptSubmit`: blocked with a masked copy to send again, or nothing.
 /// Copilot's `userPromptTransformed`: the model's copy, masked.
 #[must_use]

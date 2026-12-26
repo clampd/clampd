@@ -412,6 +412,7 @@ dependencies = [
  "clampd-contracts",
  "clampd-hook",
  "clampd-local",
+ "clampd-mcp",
  "clampd-policy",
  "clap",
  "serde",
@@ -487,6 +488,14 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+]
+
+[[package]]
+name = "clampd-mcp"
+version = "0.3.5"
+dependencies = [
+ "clampd-hook",
+ "serde_json",
 ]
 
 [[package]]

@@ -269,13 +269,32 @@ pub fn run(client: Client, input: &[u8], env: &Env) -> Rendered {
     }
     let mut local = Local::open(env, managed, &mut fails);
     let rendered = decide_call(&call, env, managed, &mut local, &mut fails);
+    prune(&mut local, env);
+    rendered
+}
+
+/// Decide one call for the MCP wrapper (doc 15 §2): the same policy
+/// layers, session, approvals, idempotency and evidence as a hook call.
+/// `call.client` is [`Client::Mcp`]; holds are always approval codes (the
+/// wrapper has no prompt of the client's to show).
+#[must_use]
+pub fn decide(call: &HookCall, env: &Env) -> Answer {
+    let managed = user_mode_is_managed(&env.config_dir);
+    let mut fails = Vec::new();
+    let mut local = Local::open(env, managed, &mut fails);
+    let rendered = decide_call(call, env, managed, &mut local, &mut fails);
+    prune(&mut local, env);
+    serde_json::from_str(&rendered.stdout).unwrap_or_else(|_| internal_error(&call.tool))
+}
+
+/// Evidence retention, at most once a day.
+fn prune(local: &mut Local, env: &Env) {
     if let Some(store) = local.store.as_mut()
         && let Ok(true) = store.once_every("evidence_prune", DAY_MS, env.now)
         && let Some(log) = &local.log
     {
         let _ = log.prune(KEEP_DAYS, env.now, Some(store));
     }
-    rendered
 }
 
 /// Why Clampd's own user-scope entry for `client` is no longer what
@@ -291,6 +310,7 @@ fn entry_changed(client: Client, env: &Env) -> Option<String> {
         Client::ClaudeCode => Scope::User,
         Client::GrokBuild => Scope::GrokBuild,
         Client::Copilot => Scope::Copilot,
+        Client::Mcp => return None,
     };
     // An unreadable state folder is not a reason to stop work on a laptop
     // (as for the state database): nothing to compare, so no check.
@@ -435,8 +455,8 @@ fn engine_for(
             ("managed", true) => "server".to_owned(),
             (m, _) => m.to_owned(),
         };
-        match compile(&policy, &mode, store, env.now) {
-            Ok(bundle) => return (Some((Engine::new(bundle), mode)), trust),
+        match engine(&policy, &mode, store, env.now) {
+            Ok(engine) => return (Some((engine, mode)), trust),
             Err(errors) => {
                 let detail = errors
                     .iter()
@@ -477,6 +497,34 @@ fn verified_key(sources: &BundleSources) -> Sha256Digest {
     Sha256Digest(h.finalize().into())
 }
 
+/// The last engine compiled in this process, by its [`verified_key`]. The
+/// hook decides one call per process; the MCP wrapper decides many, and
+/// reading the layers each time while compiling only when they changed keeps
+/// a call under a few milliseconds (doc 15 §7 item 5).
+static LAST_ENGINE: std::sync::Mutex<Option<(Sha256Digest, Engine)>> = std::sync::Mutex::new(None);
+
+/// The engine for these layers and mode: the last one when its sources are
+/// the same, otherwise compiled.
+fn engine(
+    policy: &Policy,
+    mode: &str,
+    store: Option<&Store>,
+    now: i64,
+) -> Result<Engine, Vec<CompileError>> {
+    let key = verified_key(&policy.sources(Some(mode))?);
+    if let Ok(last) = LAST_ENGINE.lock()
+        && let Some((k, e)) = last.as_ref()
+        && *k == key
+    {
+        return Ok(e.clone());
+    }
+    let engine = Engine::new(compile(policy, mode, store, now)?);
+    if let Ok(mut last) = LAST_ENGINE.lock() {
+        *last = Some((key, engine.clone()));
+    }
+    Ok(engine)
+}
+
 /// Compile, skipping inline tests for sources that already passed them on
 /// this engine (doc 10 §5.3, OI-46), and record a first success.
 fn compile(
@@ -512,6 +560,7 @@ fn surface(client: Client) -> Surface {
         Client::Copilot => Surface::Hook {
             tool: HookTool::Copilot,
         },
+        Client::Mcp => Surface::Mcp,
     }
 }
 

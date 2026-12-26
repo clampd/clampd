@@ -5,6 +5,7 @@ members = [
     "crates/engine",
     "crates/hook",
     "crates/local",
+    "crates/mcp",
     "crates/packs",
     "crates/policy",
     "crates/ports",
@@ -25,6 +26,7 @@ clampd-policy = { path = "crates/policy", version = "=0.3.5" }
 clampd-engine = { path = "crates/engine", version = "=0.3.5" }
 clampd-hook = { path = "crates/hook", version = "=0.3.5" }
 clampd-local = { path = "crates/local", version = "=0.3.5" }
+clampd-mcp = { path = "crates/mcp", version = "=0.3.5" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
