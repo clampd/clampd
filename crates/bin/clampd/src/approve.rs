@@ -119,6 +119,16 @@ pub(crate) enum Cmd {
     Uninstall {
         scope: clampd_hook::install::Scope,
     },
+    /// `clampd mcp wrap` (doc 15 §5).
+    McpWrap {
+        project: bool,
+        server: Option<String>,
+    },
+    /// `clampd mcp unwrap`: weakens, so a person at a terminal only.
+    McpUnwrap {
+        project: bool,
+        server: Option<String>,
+    },
 }
 
 impl Cmd {
@@ -130,6 +140,8 @@ impl Cmd {
             Self::Enforce { .. } | Self::EnforceAll => "enforce",
             Self::Install { .. } => "install",
             Self::Uninstall { .. } => "uninstall",
+            Self::McpWrap { .. } => "mcp wrap",
+            Self::McpUnwrap { .. } => "mcp unwrap",
         }
     }
 }
@@ -147,7 +159,7 @@ pub(crate) fn run(cmd: Cmd, env: &Env, t: &mut Terminal<'_>) -> u8 {
     }
     // Installing needs no questions, so scripts and CI may run it; it still
     // refuses inside an agent's shell, since `--observe` weakens.
-    let installing = matches!(cmd, Cmd::Install { .. });
+    let installing = matches!(cmd, Cmd::Install { .. } | Cmd::McpWrap { .. });
     if !t.tty && !installing {
         let _ = writeln!(
             t.out,
@@ -174,6 +186,12 @@ pub(crate) fn run(cmd: Cmd, env: &Env, t: &mut Terminal<'_>) -> u8 {
             crate::install::install(env, t, scope, observe, &crate::install::facts())
         }
         Cmd::Uninstall { scope } => crate::install::uninstall(env, t, scope),
+        Cmd::McpWrap { project, server } => {
+            crate::mcp::edit(env, t, project, server.as_deref(), true)
+        }
+        Cmd::McpUnwrap { project, server } => {
+            crate::mcp::edit(env, t, project, server.as_deref(), false)
+        }
     }
 }
 

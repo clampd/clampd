@@ -91,7 +91,7 @@ pub(crate) fn from_package(exe: &Path) -> bool {
 /// binary is copied, so rebuilding or deleting it does not change a live
 /// hook (OI-67). Either way the new one is self-tested before it replaces
 /// the old one: a broken build stops here, not in the user's sessions.
-fn place(env: &Env, exe: &Path) -> Result<PathBuf, String> {
+pub(crate) fn place(env: &Env, exe: &Path) -> Result<PathBuf, String> {
     private_dir(&env.state_dir)?;
     private_dir(&env.state_dir.join("bin"))?;
     let l = link_path(env);

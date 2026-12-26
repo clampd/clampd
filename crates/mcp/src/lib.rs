@@ -7,12 +7,14 @@
 //! wrapper itself as a tool result with `isError: true`, which the model
 //! reads (spike S12 §1). Tool results have their secrets masked.
 //!
+//! - [`config`]: server entries in clients' config files (`clampd mcp wrap`).
 //! - [`frame`]: newline-delimited messages, with a size limit.
 //! - [`relay`]: what happens to each message, without any process or IO.
 //! - [`serve`]: the child process and the two pumps.
 
 #![forbid(unsafe_code)]
 
+pub mod config;
 pub mod frame;
 pub mod relay;
 pub mod serve;

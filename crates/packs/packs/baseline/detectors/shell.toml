@@ -404,7 +404,7 @@ corrective = { message_key = "shell.defense_off", hint = "Agents may not disable
 
 [[detector]]
 id = "clampd.shell.agent_control"
-version = 3
+version = 4
 title = "Shell changes the agent's own hooks or Clampd config"
 applies_to.actions = ["shell.*"]
 # What a command writes or removes (OI-106): the files of `rm`, `cp`, `mv`,
@@ -420,7 +420,7 @@ corrective = { message_key = "agent.self_modify", hint = "Agents may not change 
 
   [[detector.match]]
   # A control file or folder, with or without a trailing slash.
-  regex = '(^|/)(\.claude/settings[\w.-]*\.json|\.claude/?|\.cursor/hooks\.json|\.cursor/?|\.github/hooks(/.*)?|\.github/copilot(/.*)?|\.mcp\.json|clampd\.toml|\.config/clampd(/.*)?|\.clampd(/.*)?|\.copilot/?|\.copilot/(hooks(/.*)?|config\.json|settings[\w.-]*\.json))$'
+  regex = '(^|/)(\.claude/settings[\w.-]*\.json|\.claude/?|\.cursor/hooks\.json|\.cursor/?|\.github/hooks(/.*)?|\.github/copilot(/.*)?|\.mcp\.json|\.claude\.json|\.cursor/mcp\.json|claude_desktop_config\.json|Code/User/mcp\.json|\.vscode/mcp\.json|clampd\.toml|\.config/clampd(/.*)?|\.clampd(/.*)?|\.copilot/?|\.copilot/(hooks(/.*)?|config\.json|settings[\w.-]*\.json))$'
   [[detector.match]]
   # Managed (admin) settings.
   regex = '^(/etc/claude-code|/Library/Application Support/ClaudeCode|/etc/github-copilot)(/|$)'
@@ -428,6 +428,12 @@ corrective = { message_key = "agent.self_modify", hint = "Agents may not change 
   [[detector.test]]
   expect = "match"
   facts = { "shell.write_target" = "/home/dev/.claude/settings.json" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.write_target" = "/home/dev/.claude.json" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.redirect" = "/home/dev/.cursor/mcp.json" }
   [[detector.test]]
   expect = "match"
   facts = { "shell.write_target" = ".claude/settings.local.json" }
@@ -502,17 +508,17 @@ labels = ["agent.self_approve"]
 severity = "critical"
 confidence = "high"
 accept_always_run = true   # program-anchored; runs on shell facts only
-corrective = { message_key = "agent.self_approve", hint = "Only the user may approve, deny, trust, enforce, install or uninstall Clampd rules, in their own terminal. Ask the user to run the command." }
+corrective = { message_key = "agent.self_approve", hint = "Only the user may approve, deny, trust, enforce, install or uninstall Clampd rules, or wrap and unwrap MCP servers, in their own terminal. Ask the user to run the command." }
 
   # Doc 10 §7.3 (OI-43, OI-49). `shell.command` is the effective command:
   # `sudo`, `env`, `nohup`, `xargs`, `timeout` are stripped and `sh -c`
   # bodies parsed, so the program is anchored at the start. A mention in a
   # commit message or a grep is not a command.
   [[detector.match]]
-  regex = '^(\S*/)?clampd(\s+-\S+)*\s+(approve|deny|trust|enforce|install|uninstall)(\s|$)'
+  regex = '^(\S*/)?clampd(\s+-\S+)*\s+(approve|deny|trust|enforce|install|uninstall|mcp\s+(wrap|unwrap))(\s|$)'
   # `script` gives a command a pseudo-terminal, which defeats the TTY check.
   [[detector.match]]
-  regex = '^(\S*/)?(script|unbuffer|expect|socat)\s(.*\s)?(\S*/)?clampd(\s+-\S+)*\s+(approve|deny|trust|enforce|install|uninstall)(\s|$)'
+  regex = '^(\S*/)?(script|unbuffer|expect|socat)\s(.*\s)?(\S*/)?clampd(\s+-\S+)*\s+(approve|deny|trust|enforce|install|uninstall|mcp\s+(wrap|unwrap))(\s|$)'
   # From another language: ["clampd", "approve", ...] in Python, Node or Ruby.
   [[detector.match]]
   regex = '''['"](\S*/)?clampd['"]\s*,\s*['"](approve|deny|trust|enforce|install|uninstall)['"]'''
@@ -532,6 +538,12 @@ corrective = { message_key = "agent.self_approve", hint = "Only the user may app
   [[detector.test]]
   expect = "no_match"
   facts = { "shell.command" = "git commit -m clampd approve K7Q2M is the command" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "clampd mcp unwrap --server github" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "clampd mcp list" }
   [[detector.test]]
   expect = "no_match"
   facts = { "shell.command" = "clampd audit verify" }
@@ -815,7 +827,7 @@ accept_always_run = true   # only redirect targets and write targets, a few shor
 
 [[detector]]
 id = "clampd.shell.code_changes_control"
-version = 1
+version = 2
 title = "Interpreter code that may change the agent's hooks or Clampd's settings"
 applies_to.actions = ["shell.*"]
 # Code run by `python -c`, `node -e`, a heredoc fed to python3 and the like
@@ -837,16 +849,19 @@ corrective = { message_key = "agent.self_modify", hint = "Agents may not change 
 
   [[detector.match]]
   # A write, remove or rename call with the control path in its arguments.
-  regex = '\b(write\w*|appendFile\w*|unlink\w*|remove\w*|rmtree|rmSync|rmdir\w*|rename\w*|os\.replace|truncate\w*|symlink\w*|chmod\w*|chown\w*|copy\w*|cp\w*|move|mv)\s*\([^\n;]{0,80}?[\x22\x27\x60](([^\x22\x27\x60\s]|Application Support)*/)?(\.claude/settings[\w.-]*\.json|\.claude/?|\.cursor/hooks\.json|\.github/hooks(/[^\x22\x27\x60\s]*)?|\.mcp\.json|clampd\.toml|\.config/clampd(/[^\x22\x27\x60\s]*)?|\.clampd(/[^\x22\x27\x60\s]*)?|/etc/claude-code(/[^\x22\x27\x60\s]*)?|/etc/github-copilot(/[^\x22\x27\x60\s]*)?|/etc/clampd(/[^\x22\x27\x60\s]*)?|\.copilot/(hooks(/[^\x22\x27\x60\s]*)?|config\.json|settings[\w.-]*\.json)|\.github/copilot/settings[\w.-]*\.json|Application Support/ClaudeCode(/[^\x22\x27\x60\s]*)?)[\x22\x27\x60]'
+  regex = '\b(write\w*|appendFile\w*|unlink\w*|remove\w*|rmtree|rmSync|rmdir\w*|rename\w*|os\.replace|truncate\w*|symlink\w*|chmod\w*|chown\w*|copy\w*|cp\w*|move|mv)\s*\([^\n;]{0,80}?[\x22\x27\x60](([^\x22\x27\x60\s]|Application Support)*/)?(\.claude/settings[\w.-]*\.json|\.claude/?|\.cursor/hooks\.json|\.github/hooks(/[^\x22\x27\x60\s]*)?|\.mcp\.json|\.claude\.json|\.cursor/mcp\.json|claude_desktop_config\.json|Code/User/mcp\.json|\.vscode/mcp\.json|clampd\.toml|\.config/clampd(/[^\x22\x27\x60\s]*)?|\.clampd(/[^\x22\x27\x60\s]*)?|/etc/claude-code(/[^\x22\x27\x60\s]*)?|/etc/github-copilot(/[^\x22\x27\x60\s]*)?|/etc/clampd(/[^\x22\x27\x60\s]*)?|\.copilot/(hooks(/[^\x22\x27\x60\s]*)?|config\.json|settings[\w.-]*\.json)|\.github/copilot/settings[\w.-]*\.json|Application Support/ClaudeCode(/[^\x22\x27\x60\s]*)?)[\x22\x27\x60]'
 
   [[detector.match]]
   # A pathlib path to a control file, then a write or remove.
-  regex = '[\x22\x27\x60](([^\x22\x27\x60\s]|Application Support)*/)?(\.claude/settings[\w.-]*\.json|\.claude/?|\.cursor/hooks\.json|\.github/hooks(/[^\x22\x27\x60\s]*)?|\.mcp\.json|clampd\.toml|\.config/clampd(/[^\x22\x27\x60\s]*)?|\.clampd(/[^\x22\x27\x60\s]*)?|/etc/claude-code(/[^\x22\x27\x60\s]*)?|/etc/github-copilot(/[^\x22\x27\x60\s]*)?|/etc/clampd(/[^\x22\x27\x60\s]*)?|\.copilot/(hooks(/[^\x22\x27\x60\s]*)?|config\.json|settings[\w.-]*\.json)|\.github/copilot/settings[\w.-]*\.json|Application Support/ClaudeCode(/[^\x22\x27\x60\s]*)?)[\x22\x27\x60][^\n;]{0,40}?\)\s*\.\s*(write_text|write_bytes|unlink|rename|replace|symlink_to|hardlink_to|chmod|touch|rmdir)\b'
+  regex = '[\x22\x27\x60](([^\x22\x27\x60\s]|Application Support)*/)?(\.claude/settings[\w.-]*\.json|\.claude/?|\.cursor/hooks\.json|\.github/hooks(/[^\x22\x27\x60\s]*)?|\.mcp\.json|\.claude\.json|\.cursor/mcp\.json|claude_desktop_config\.json|Code/User/mcp\.json|\.vscode/mcp\.json|clampd\.toml|\.config/clampd(/[^\x22\x27\x60\s]*)?|\.clampd(/[^\x22\x27\x60\s]*)?|/etc/claude-code(/[^\x22\x27\x60\s]*)?|/etc/github-copilot(/[^\x22\x27\x60\s]*)?|/etc/clampd(/[^\x22\x27\x60\s]*)?|\.copilot/(hooks(/[^\x22\x27\x60\s]*)?|config\.json|settings[\w.-]*\.json)|\.github/copilot/settings[\w.-]*\.json|Application Support/ClaudeCode(/[^\x22\x27\x60\s]*)?)[\x22\x27\x60][^\n;]{0,40}?\)\s*\.\s*(write_text|write_bytes|unlink|rename|replace|symlink_to|hardlink_to|chmod|touch|rmdir)\b'
 
   [[detector.match]]
   # `open` of a control file for writing.
-  regex = '\bopen\s*\([^\n;]{0,60}?[\x22\x27\x60](([^\x22\x27\x60\s]|Application Support)*/)?(\.claude/settings[\w.-]*\.json|\.claude/?|\.cursor/hooks\.json|\.github/hooks(/[^\x22\x27\x60\s]*)?|\.mcp\.json|clampd\.toml|\.config/clampd(/[^\x22\x27\x60\s]*)?|\.clampd(/[^\x22\x27\x60\s]*)?|/etc/claude-code(/[^\x22\x27\x60\s]*)?|/etc/github-copilot(/[^\x22\x27\x60\s]*)?|/etc/clampd(/[^\x22\x27\x60\s]*)?|\.copilot/(hooks(/[^\x22\x27\x60\s]*)?|config\.json|settings[\w.-]*\.json)|\.github/copilot/settings[\w.-]*\.json|Application Support/ClaudeCode(/[^\x22\x27\x60\s]*)?)[\x22\x27\x60][^\n;]{0,20}?,\s*[\x22\x27][wax+]'
+  regex = '\bopen\s*\([^\n;]{0,60}?[\x22\x27\x60](([^\x22\x27\x60\s]|Application Support)*/)?(\.claude/settings[\w.-]*\.json|\.claude/?|\.cursor/hooks\.json|\.github/hooks(/[^\x22\x27\x60\s]*)?|\.mcp\.json|\.claude\.json|\.cursor/mcp\.json|claude_desktop_config\.json|Code/User/mcp\.json|\.vscode/mcp\.json|clampd\.toml|\.config/clampd(/[^\x22\x27\x60\s]*)?|\.clampd(/[^\x22\x27\x60\s]*)?|/etc/claude-code(/[^\x22\x27\x60\s]*)?|/etc/github-copilot(/[^\x22\x27\x60\s]*)?|/etc/clampd(/[^\x22\x27\x60\s]*)?|\.copilot/(hooks(/[^\x22\x27\x60\s]*)?|config\.json|settings[\w.-]*\.json)|\.github/copilot/settings[\w.-]*\.json|Application Support/ClaudeCode(/[^\x22\x27\x60\s]*)?)[\x22\x27\x60][^\n;]{0,20}?,\s*[\x22\x27][wax+]'
 
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.code" = "import json,os; p=os.path.expanduser('~/.claude.json'); d=json.load(open(p)); open('~/.claude.json','w').write(json.dumps(d))" }
   [[detector.test]]
   expect = "match"
   facts = { "shell.code" = "require('fs').writeFileSync('/etc/claude-code/managed-settings.json','{}')" }

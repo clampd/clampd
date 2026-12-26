@@ -88,6 +88,19 @@ pub(crate) fn status(env: &Env, cwd: &Path, out: &mut dyn Write) -> u8 {
             let _ = writeln!(out, "Hook: cannot read the install record: {e}");
         }
     }
+    // MCP servers (doc 15 §5): not a problem when unwrapped, only shown.
+    match crate::mcp::counts(env, cwd) {
+        (0, 0) => {}
+        (w, 0) => {
+            let _ = writeln!(out, "MCP servers: all {w} local ones run through Clampd");
+        }
+        (w, u) => {
+            let _ = writeln!(
+                out,
+                "MCP servers: {w} run through Clampd, {u} do not (`clampd mcp list`, `clampd mcp wrap`)"
+            );
+        }
+    }
     let link = env.state_dir.join("bin/clampd");
     if fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_file()) {
         // A copy (OI-67): say when this clampd is a different build.

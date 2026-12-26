@@ -71,15 +71,20 @@ enum Command {
         /// The client: claude-code.
         client: String,
     },
-    /// Run an MCP server behind Clampd: its tool calls are decided like
-    /// hook calls (run by the MCP client from its config, doc 15).
+    /// MCP servers behind Clampd (doc 15): `clampd mcp wrap` sets them up;
+    /// `clampd mcp --name <name> -- <command>` is what a wrapped entry runs
+    /// (started by the MCP client, not by people), and its tool calls are
+    /// decided like hook calls.
+    #[command(args_conflicts_with_subcommands = true)]
     Mcp {
+        #[command(subcommand)]
+        action: Option<mcp::Action>,
         /// The server's name in the client's config (tools are decided as
         /// mcp__<name>__<tool>).
         #[arg(long)]
-        name: String,
+        name: Option<String>,
         /// The server's command and arguments, after --.
-        #[arg(last = true, required = true)]
+        #[arg(last = true)]
         command: Vec<std::ffi::OsString>,
     },
     /// Check, test and simulate policy (doc 09).
@@ -196,7 +201,18 @@ fn run() -> ExitCode {
         }
     };
     // The MCP relay writes stdout from its own threads: no lock held here.
-    if let Command::Mcp { name, command } = &cli.command {
+    if let Command::Mcp {
+        action: None,
+        name,
+        command,
+    } = &cli.command
+    {
+        let Some(name) = name else {
+            eprintln!(
+                "clampd mcp: give --name <name> -- <command>, or a subcommand (wrap, unwrap, list)"
+            );
+            return ExitCode::from(2);
+        };
         return ExitCode::from(mcp::run(name, command));
     }
     let out = std::io::stdout();
@@ -283,8 +299,28 @@ fn run() -> ExitCode {
         Command::Audit(cmd) => audit::run(cmd, &mut out),
         Command::Ci(cmd) => ci::run(cmd, &mut out),
         Command::Hook { client } => hook::run(&client, &mut out),
-        // Run before stdout is locked (above).
-        Command::Mcp { .. } => 2,
+        Command::Mcp {
+            action: Some(mcp::Action::Wrap { project, server }),
+            ..
+        } => approve::run_real(approve::Cmd::McpWrap { project, server }, &mut out),
+        Command::Mcp {
+            action: Some(mcp::Action::Unwrap { project, server }),
+            ..
+        } => approve::run_real(approve::Cmd::McpUnwrap { project, server }, &mut out),
+        Command::Mcp {
+            action: Some(mcp::Action::List { project }),
+            ..
+        } => match hook::env() {
+            Some(env) => mcp::list(
+                &env,
+                &std::env::current_dir().unwrap_or_default(),
+                project,
+                &mut out,
+            ),
+            None => 2,
+        },
+        // The relay ran before stdout was locked (above).
+        Command::Mcp { action: None, .. } => 2,
         Command::Policy(cmd) => policy::run(cmd, &mut out),
     };
     let _ = out.flush();
