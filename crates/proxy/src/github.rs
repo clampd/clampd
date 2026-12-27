@@ -498,6 +498,205 @@ pub fn scan_pack(pack: &[u8], secrets: &Secrets, hash_len: usize, limit: usize) 
     PackScan::Clean
 }
 
+/// What the proxy knows about the job for [`classify`].
+#[derive(Debug, Clone, Default)]
+pub struct Job {
+    /// The run's repository.
+    pub repo: Option<Repo>,
+    /// Its default branch (`main`), from the event.
+    pub default_branch: String,
+    /// The branches GitHub protects (OI-123 best), read at `ci init`.
+    pub protected: Vec<String>,
+}
+
+impl Job {
+    fn branch_token(&self, refname: &str) -> &'static str {
+        if refname.starts_with("refs/tags/") {
+            return "push_tag";
+        }
+        let branch = refname.strip_prefix("refs/heads/").unwrap_or(refname);
+        if branch.eq_ignore_ascii_case(&self.default_branch) {
+            "push_default"
+        } else if self
+            .protected
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(branch))
+        {
+            "push_protected"
+        } else {
+            "push_branch"
+        }
+    }
+}
+
+/// A request's method, host, path and (for writes the rules read) its JSON
+/// body, as the proxy saw them.
+#[derive(Debug, Clone, Copy)]
+pub struct Request<'a> {
+    /// `GET`, `POST`, …
+    pub method: &'a str,
+    /// The host (SNI = `Host`).
+    pub host: &'a str,
+    /// The request target, query included.
+    pub path: &'a str,
+    /// The body when it was read (writes), else `None`.
+    pub body: Option<&'a [u8]>,
+}
+
+fn is_write(method: &str) -> bool {
+    !["GET", "HEAD", "OPTIONS"]
+        .iter()
+        .any(|m| m.eq_ignore_ascii_case(method))
+}
+
+/// Paths under `/repos/{owner}/{repo}/` that administer the repository.
+const ADMIN: [&str; 11] = [
+    "actions/secrets",
+    "actions/variables",
+    "actions/permissions",
+    "actions/runners",
+    "environments",
+    "keys",
+    "hooks",
+    "collaborators",
+    "invitations",
+    "rulesets",
+    "dependabot/secrets",
+];
+
+/// GraphQL mutations refused by name: they create where the rules cannot
+/// see (a mutation's target is an opaque node id, OI-127).
+const GRAPHQL_REFUSED: [(&str, &str); 6] = [
+    ("createRepository", "create_repo"),
+    ("cloneTemplateRepository", "create_repo"),
+    ("forkRepository", "fork"),
+    ("enablePullRequestAutoMerge", "merge"),
+    ("mergePullRequest", "merge"),
+    ("mergeBranch", "merge"),
+];
+
+fn json_str<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(serde_json::Value::as_str)
+}
+
+/// What a request to GitHub's hosts is, for the rules (`github.request`).
+/// Pushes are classified from their commands ([`push_commands`]); a write
+/// whose body the proxy needs and cannot parse is `unscanned`.
+#[must_use]
+pub fn classify(req: &Request<'_>, job: &Job, pushes: Option<&[RefUpdate]>) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    let path = req.path.split(['?', '#']).next().unwrap_or_default();
+    let repo = repo_of(req.host, req.path);
+    let this = repo.is_some() && repo == job.repo;
+    let host = req
+        .host
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+
+    if path.ends_with("/git-receive-pack") {
+        if !this {
+            out.push("write_other_repo");
+            return out;
+        }
+        match pushes {
+            Some(cmds) => out.extend(cmds.iter().map(|c| job.branch_token(&c.name))),
+            None => out.push("unscanned"),
+        }
+        out.sort_unstable();
+        out.dedup();
+        return out;
+    }
+    if !is_write(req.method) || path.ends_with("/git-upload-pack") {
+        return out;
+    }
+    // A write. Elsewhere than this repository:
+    if host == "api.github.com" && path == "/graphql" {
+        let Some(body) = req
+            .body
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
+        else {
+            out.push("unscanned");
+            return out;
+        };
+        let query = json_str(&body, "query").unwrap_or_default();
+        for (name, token) in GRAPHQL_REFUSED {
+            if query.contains(name) {
+                out.push(token);
+            }
+        }
+        if out.is_empty() {
+            out.push("write");
+        }
+        out.sort_unstable();
+        out.dedup();
+        return out;
+    }
+    let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if repo.is_none() {
+        out.push(match segs.first().copied() {
+            Some("gists") => "create_gist",
+            Some("user") if segs.get(1) == Some(&"repos") => "create_repo",
+            Some("orgs") if segs.get(2) == Some(&"repos") => "create_repo",
+            _ => "write_other_repo",
+        });
+        return out;
+    }
+    if !this {
+        out.push("write_other_repo");
+        return out;
+    }
+    // This repository: /repos/{o}/{r}/<rest> on the API.
+    let rest = if host == "api.github.com" || host == "uploads.github.com" {
+        segs.get(3..).unwrap_or_default().join("/")
+    } else {
+        segs.get(2..).unwrap_or_default().join("/")
+    };
+    let body = req
+        .body
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok());
+    let token = if rest.is_empty() {
+        // PATCH (settings) or DELETE of the repository itself.
+        "repo_admin"
+    } else if ADMIN
+        .iter()
+        .any(|a| rest == *a || rest.starts_with(&format!("{a}/")))
+        || (rest.starts_with("branches/") && rest.contains("/protection"))
+    {
+        "repo_admin"
+    } else if rest == "forks" {
+        "fork"
+    } else if rest == "merges"
+        || (rest.starts_with("pulls/")
+            && (rest.ends_with("/merge") || rest.ends_with("/auto-merge")))
+    {
+        "merge"
+    } else if let Some(r) = rest.strip_prefix("git/refs/") {
+        // Updating or deleting a ref through the API: as a push.
+        job.branch_token(&format!("refs/{r}"))
+    } else if rest == "git/refs" {
+        match body.as_ref().and_then(|b| json_str(b, "ref")) {
+            Some(r) => job.branch_token(r),
+            None => "unscanned",
+        }
+    } else if rest.starts_with("contents/") {
+        // No `branch`: the default branch.
+        let b = body.as_ref().and_then(|b| json_str(b, "branch"));
+        match (b, &body) {
+            (_, None) => "unscanned",
+            (Some(b), _) => job.branch_token(&format!("refs/heads/{b}")),
+            (None, _) => "push_default",
+        }
+    } else if rest == "releases" || rest.starts_with("tags") {
+        "push_tag"
+    } else {
+        "write"
+    };
+    out.push(token);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -777,6 +976,197 @@ mod tests {
         );
         // An empty pack (a push that only deletes) is clean.
         assert_eq!(scan_pack(&pack(&[]), &s, 20, MAX_INFLATED), PackScan::Clean);
+    }
+
+    fn job() -> Job {
+        Job {
+            repo: Repo::parse("o/r"),
+            default_branch: "main".into(),
+            protected: vec!["release".into()],
+        }
+    }
+
+    fn cls(method: &str, host: &str, path: &str, body: Option<&str>) -> Vec<&'static str> {
+        classify(
+            &Request {
+                method,
+                host,
+                path,
+                body: body.map(str::as_bytes),
+            },
+            &job(),
+            None,
+        )
+    }
+
+    #[test]
+    fn requests_are_classified_for_the_rules() {
+        let api = "api.github.com";
+        // Reads, and writes to this repository.
+        assert!(cls("GET", api, "/repos/x/y/contents/a", None).is_empty());
+        assert!(cls("POST", "github.com", "/x/y.git/git-upload-pack", Some("")).is_empty());
+        assert_eq!(
+            cls("POST", api, "/repos/o/r/issues/1/comments", Some("{}")),
+            ["write"]
+        );
+        assert_eq!(cls("POST", api, "/repos/O/R/pulls", Some("{}")), ["write"]);
+        // Elsewhere.
+        assert_eq!(cls("POST", api, "/gists", Some("{}")), ["create_gist"]);
+        assert_eq!(cls("POST", api, "/user/repos", Some("{}")), ["create_repo"]);
+        assert_eq!(
+            cls("POST", api, "/orgs/evil/repos", Some("{}")),
+            ["create_repo"]
+        );
+        assert_eq!(
+            cls("POST", api, "/repos/x/y/issues", Some("{}")),
+            ["write_other_repo"]
+        );
+        assert_eq!(
+            cls("PUT", api, "/user/starred/x/y", None),
+            ["write_other_repo"]
+        );
+        assert_eq!(cls("POST", api, "/repos/o/r/forks", Some("{}")), ["fork"]);
+        // Administration and merges.
+        for p in [
+            "/repos/o/r/actions/secrets/X",
+            "/repos/o/r/keys",
+            "/repos/o/r/hooks/1",
+            "/repos/o/r/collaborators/u",
+            "/repos/o/r/branches/main/protection",
+            "/repos/o/r",
+            "/repos/o/r/environments/prod/secrets/X",
+        ] {
+            assert_eq!(cls("PUT", api, p, Some("{}")), ["repo_admin"], "{p}");
+        }
+        assert_eq!(
+            cls("PUT", api, "/repos/o/r/pulls/7/merge", Some("{}")),
+            ["merge"]
+        );
+        assert_eq!(cls("POST", api, "/repos/o/r/merges", Some("{}")), ["merge"]);
+        // The default branch without git push.
+        assert_eq!(
+            cls("PATCH", api, "/repos/o/r/git/refs/heads/main", Some("{}")),
+            ["push_default"]
+        );
+        assert_eq!(
+            cls("PATCH", api, "/repos/o/r/git/refs/heads/fix", Some("{}")),
+            ["push_branch"]
+        );
+        assert_eq!(
+            cls("DELETE", api, "/repos/o/r/git/refs/heads/release", None),
+            ["push_protected"]
+        );
+        assert_eq!(
+            cls(
+                "POST",
+                api,
+                "/repos/o/r/git/refs",
+                Some(r#"{"ref":"refs/tags/v9"}"#)
+            ),
+            ["push_tag"]
+        );
+        assert_eq!(
+            cls(
+                "PUT",
+                api,
+                "/repos/o/r/contents/a.txt",
+                Some(r#"{"message":"m"}"#)
+            ),
+            ["push_default"]
+        );
+        assert_eq!(
+            cls(
+                "PUT",
+                api,
+                "/repos/o/r/contents/a.txt",
+                Some(r#"{"branch":"fix"}"#)
+            ),
+            ["push_branch"]
+        );
+        assert_eq!(
+            cls("PUT", api, "/repos/o/r/contents/a.txt", Some("not json")),
+            ["unscanned"]
+        );
+        assert_eq!(
+            cls("POST", api, "/repos/o/r/releases", Some("{}")),
+            ["push_tag"]
+        );
+        // GraphQL.
+        assert_eq!(
+            cls(
+                "POST",
+                api,
+                "/graphql",
+                Some(r#"{"query":"query { viewer { login } }"}"#)
+            ),
+            ["write"]
+        );
+        assert_eq!(
+            cls(
+                "POST",
+                api,
+                "/graphql",
+                Some(r#"{"query":"mutation { createRepository(input:{}) { x } }"}"#)
+            ),
+            ["create_repo"]
+        );
+        assert_eq!(
+            cls(
+                "POST",
+                api,
+                "/graphql",
+                Some(r#"{"query":"mutation { enablePullRequestAutoMerge(input:{}) { x } }"}"#)
+            ),
+            ["merge"]
+        );
+        assert_eq!(cls("POST", api, "/graphql", Some("{")), ["unscanned"]);
+    }
+
+    #[test]
+    fn pushes_are_classified_by_their_refs() {
+        let push = |path: &str, refs: &[&str]| {
+            let cmds: Vec<RefUpdate> = refs
+                .iter()
+                .map(|r| RefUpdate {
+                    old: A.into(),
+                    new: B.into(),
+                    name: (*r).into(),
+                })
+                .collect();
+            classify(
+                &Request {
+                    method: "POST",
+                    host: "github.com",
+                    path,
+                    body: None,
+                },
+                &job(),
+                Some(&cmds),
+            )
+        };
+        let p = "/o/r.git/git-receive-pack";
+        assert_eq!(push(p, &["refs/heads/fix"]), ["push_branch"]);
+        assert_eq!(
+            push(p, &["refs/heads/fix", "refs/heads/main"]),
+            ["push_branch", "push_default"]
+        );
+        assert_eq!(push(p, &["refs/heads/Release"]), ["push_protected"]);
+        assert_eq!(push(p, &["refs/tags/v1"]), ["push_tag"]);
+        assert_eq!(
+            push("/x/y.git/git-receive-pack", &["refs/heads/fix"]),
+            ["write_other_repo"]
+        );
+        let unread = classify(
+            &Request {
+                method: "POST",
+                host: "github.com",
+                path: p,
+                body: None,
+            },
+            &job(),
+            None,
+        );
+        assert_eq!(unread, ["unscanned"]);
     }
 
     #[test]
