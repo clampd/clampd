@@ -608,11 +608,12 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
             match text("event").as_str() {
                 "closed" => closed += 1,
                 _ => {
-                    let name = text("name");
-                    let dest = if name.is_empty() {
-                        text("dest")
-                    } else {
-                        format!("{name} ({})", text("dest"))
+                    let (name, dest) = (text("name"), text("dest"));
+                    let dest = match (name.is_empty(), dest.is_empty()) {
+                        (false, false) => format!("{name} ({dest})"),
+                        (false, true) => name,
+                        (true, false) => dest,
+                        (true, true) => "an unknown destination".to_owned(),
                     };
                     reset.push((dest, text("why")));
                 }

@@ -33,6 +33,10 @@ pub type Destination = dyn Fn(&TcpStream) -> io::Result<SocketAddr> + Send + Syn
 /// that name carries (rule `clampd.net.sni_mismatch`).
 pub const SNI_MISMATCH: &str = "net.sni_mismatch";
 
+/// Why a connection the policy refused was reset (its decision record
+/// names the rule).
+pub const REFUSED: &str = "refused by the policy";
+
 /// The ClientHello is read from at most this many bytes.
 const PEEK_MAX: usize = 16 * 1024;
 
@@ -125,6 +129,7 @@ impl Proxy {
         };
         let mut conn = Connection { name, dest };
         if !self.allowed(&conn, &checks).await {
+            checks.failed(Some(&conn), REFUSED);
             return reset(stream);
         }
         let upstream =
@@ -159,6 +164,7 @@ impl Proxy {
                         Some(First::Named(n)) => {
                             conn.name = Some(n);
                             if !self.allowed(&conn, &checks).await {
+                                checks.failed(Some(&conn), REFUSED);
                                 return reset(stream);
                             }
                         }

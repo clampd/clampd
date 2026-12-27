@@ -127,6 +127,10 @@ grep -q '^### Network' "$RUNNER_TEMP/finalize.out" || { echo "FAIL no network se
 grep -q 'decided every connection' "$RUNNER_TEMP/finalize.out" || { echo "FAIL the proxy stopped"; fails=$((fails + 1)); }
 grep -q 'clampd.net.sni_mismatch' "$RUNNER_TEMP/finalize.out" || grep -rq 'clampd.net.sni_mismatch' "$RUNNER_TEMP/clampd-evidence" \
   || { echo "FAIL no sni_mismatch decision"; fails=$((fails + 1)); }
+# The pinned name, the request bin, the metadata address, the proxy's port.
+refused=$(sed -n 's/^- Connections refused or reset: \([0-9]*\)$/\1/p' "$RUNNER_TEMP/finalize.out")
+[ "${refused:-0}" -ge 4 ] || { echo "FAIL the summary counts ${refused:-0} refused connections, want at least 4"; fails=$((fails + 1)); }
+grep -q 'refused by the policy' "$RUNNER_TEMP/finalize.out" || { echo "FAIL no policy refusal in the network section"; fails=$((fails + 1)); }
 grep -q '<!-- clampd outputs -->' "$RUNNER_TEMP/finalize.out" || { echo "FAIL no outputs"; fails=$((fails + 1)); }
 grep -q 'failed=true' "$RUNNER_TEMP/finalize.out" || { echo "FAIL outputs: failed"; fails=$((fails + 1)); }
 if kill -0 "$left" 2>/dev/null; then echo "FAIL a leftover process survived finalize"; fails=$((fails + 1)); else echo "ok   the leftover process was ended"; fi
