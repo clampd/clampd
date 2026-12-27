@@ -65,6 +65,9 @@ pub(crate) fn status(env: &Env, cwd: &Path, out: &mut dyn Write) -> u8 {
                             "intact (the file changed since install)"
                         }
                     }
+                    Ok(text) if install::intact_in(t.scope, &text, &t.command) => {
+                        "intact (the client dropped Clampd's marker when it rewrote the file; harmless, `clampd install` puts it back)"
+                    }
                     Ok(_) => {
                         problems += 1;
                         "MISSING: the entry was removed or changed; run `clampd install`"

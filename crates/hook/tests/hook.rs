@@ -1171,6 +1171,29 @@ fn a_removed_hook_entry_blocks_every_later_call() {
         None,
         "other hooks may change"
     );
+    // Claude Code rewrote the file to save a setting and dropped the keys it
+    // does not know, Clampd's marker among them (OI-124): still intact.
+    for g in ["PreToolUse", "PostToolUse", "UserPromptSubmit"] {
+        v["hooks"][g][0]["hooks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove(install::MARKER_KEY);
+    }
+    v["skipWorkflowUsageWarning"] = json!(true);
+    fs::write(&settings, v.to_string()).unwrap();
+    assert_eq!(
+        reason(&bash(&h, "git log")),
+        None,
+        "a dropped marker is not a removed entry"
+    );
+    // The same rewrite without `onFailure`: a broken hook would no longer
+    // block, so that is a changed entry.
+    v["hooks"]["PreToolUse"][0]["hooks"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("onFailure");
+    fs::write(&settings, v.to_string()).unwrap();
+    assert!(reason(&bash(&h, "ls -l")).is_some(), "onFailure dropped");
     // Clampd's entry removed: every call is refused.
     fs::write(&settings, "{\"hooks\": {}}").unwrap();
     let why = reason(&bash(&h, "ls")).expect("denied");
@@ -1179,7 +1202,7 @@ fn a_removed_hook_entry_blocks_every_later_call() {
         .into_iter()
         .filter(|r| r.kind == "fail_applied" && r.meta["failure"] == "hook_entry_changed")
         .collect();
-    assert_eq!(fails.len(), 1);
+    assert_eq!(fails.len(), 2);
     // The file gone: refused too.
     fs::remove_file(&settings).unwrap();
     assert!(reason(&bash(&h, "ls")).is_some());

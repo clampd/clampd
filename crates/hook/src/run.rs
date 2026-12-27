@@ -423,7 +423,7 @@ fn entry_changed(client: Client, env: &Env) -> Option<String> {
         .filter(|t| t.scope == scope)
         .find_map(|t| {
             let intact = std::fs::read_to_string(&t.path)
-                .is_ok_and(|text| crate::install::installed_in(t.scope, &text, Some(&t.command)));
+                .is_ok_and(|text| crate::install::intact_in(t.scope, &text, &t.command));
             (!intact).then(|| format!("its entry in {} was removed or changed", t.path.display()))
         })
 }

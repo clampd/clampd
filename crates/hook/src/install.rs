@@ -505,6 +505,48 @@ pub fn installed(text: &str, command: &str) -> bool {
     merge(text, command).is_ok_and(|t| t == text) && !text.trim().is_empty()
 }
 
+/// Whether every event still has our entry, with the marker key the only
+/// thing allowed to be missing (OI-124): Claude Code drops keys it does not
+/// know when it rewrites its settings (saving another setting), and that
+/// must not read as the entry being removed. The command, the timeout,
+/// `onFailure` and the matcher must all be as installed.
+#[must_use]
+pub fn intact(text: &str, command: &str) -> bool {
+    fn unmarked(mut g: Value) -> Value {
+        if let Some(hs) = g.get_mut("hooks").and_then(Value::as_array_mut) {
+            for h in hs {
+                if let Some(o) = h.as_object_mut() {
+                    o.remove(MARKER_KEY);
+                }
+            }
+        }
+        g
+    }
+    let Ok(m) = load_strict(text) else {
+        return false;
+    };
+    let Some(Value::Object(hooks)) = m.get("hooks") else {
+        return false;
+    };
+    CLAUDE_EVENTS.iter().all(|(event, fail_closed)| {
+        let want = unmarked(group(event, command, *fail_closed));
+        hooks
+            .get(*event)
+            .and_then(Value::as_array)
+            .is_some_and(|gs| gs.iter().any(|g| unmarked(g.clone()) == want))
+    })
+}
+
+/// [`intact`] in the scope's file format: Grok Build and Copilot entries
+/// carry no marker, so there it is [`installed_in`].
+#[must_use]
+pub fn intact_in(scope: Scope, text: &str, command: &str) -> bool {
+    match scope {
+        Scope::GrokBuild | Scope::Copilot => installed_in(scope, text, Some(command)),
+        _ => intact(text, command),
+    }
+}
+
 /// `sha256` of bytes, hex.
 #[must_use]
 pub fn hash(bytes: &[u8]) -> String {
@@ -812,6 +854,59 @@ mod tests {
         assert_eq!(v(&remove(&unmarked, CMD).unwrap()), v(other));
         // Nothing of ours: unchanged bytes.
         assert_eq!(remove(other, CMD).unwrap(), other);
+    }
+
+    /// OI-124: a client that rewrites its settings drops the marker; the
+    /// entry is still intact. Anything else changed is not.
+    #[test]
+    fn a_dropped_marker_is_intact_and_nothing_else_is() {
+        let other = r#"{"hooks": {"PreToolUse": [{"matcher": "", "hooks": [{"type": "command", "command": "other-tool"}]}]}, "theme": "dark"}"#;
+        let ours = merge(other, CMD).unwrap();
+        assert!(installed(&ours, CMD) && intact(&ours, CMD));
+        let strip = |f: &dyn Fn(&mut Map<String, Value>)| {
+            let mut u = v(&ours);
+            for (event, _) in CLAUDE_EVENTS {
+                for g in u["hooks"][event].as_array_mut().unwrap() {
+                    for h in g["hooks"].as_array_mut().unwrap() {
+                        if h["command"] == CMD {
+                            f(h.as_object_mut().unwrap());
+                        }
+                    }
+                }
+            }
+            u["skipWorkflowUsageWarning"] = json!(true);
+            serde_json::to_string_pretty(&u).unwrap()
+        };
+        let unmarked = strip(&|h| {
+            h.remove(MARKER_KEY);
+        });
+        assert!(!installed(&unmarked, CMD), "not exactly as installed");
+        assert!(intact(&unmarked, CMD), "{unmarked}");
+        assert!(intact_in(Scope::User, &unmarked, CMD));
+        // Install puts the marker back.
+        assert!(installed(&merge(&unmarked, CMD).unwrap(), CMD));
+        type Change = fn(&mut Map<String, Value>);
+        let changes: [(&str, Change); 3] = [
+            ("onFailure dropped", |h| {
+                h.remove(MARKER_KEY);
+                h.remove("onFailure");
+            }),
+            ("another command", |h| {
+                h.insert("command".into(), json!("/bin/true"));
+            }),
+            ("another timeout", |h| {
+                h.remove(MARKER_KEY);
+                h.insert("timeout".into(), json!(1));
+            }),
+        ];
+        for (what, f) in changes {
+            assert!(!intact(&strip(&f), CMD), "{what}");
+        }
+        // An event gone, or the file emptied.
+        let mut u = v(&unmarked);
+        u["hooks"].as_object_mut().unwrap().remove("PreToolUse");
+        assert!(!intact(&serde_json::to_string(&u).unwrap(), CMD));
+        assert!(!intact("", CMD) && !intact("{}", CMD) && !intact("{oops", CMD));
     }
 
     /// CODE-REVIEW §3 bug 9: unreadable settings are refused, never replaced.
