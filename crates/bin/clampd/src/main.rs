@@ -9,6 +9,7 @@
 mod approve;
 mod audit;
 mod ci;
+mod ci_network;
 mod hook;
 mod install;
 mod mcp;
@@ -107,6 +108,10 @@ enum Command {
         /// Where the resolver forwards the names it allows.
         #[arg(long, requires = "dns")]
         upstream: Option<std::net::SocketAddr>,
+        /// Started by `ci init --network`: the session and the checkout
+        /// come from the root-owned marker, not the environment.
+        #[arg(long)]
+        system: bool,
     },
     /// Check, test and simulate policy (doc 09).
     #[command(subcommand)]
@@ -242,10 +247,11 @@ fn run() -> ExitCode {
         to,
         dns,
         upstream,
+        system,
     } = &cli.command
     {
         let dns = dns.zip(*upstream);
-        return ExitCode::from(proxy::run(*listen, *to, dns));
+        return ExitCode::from(proxy::run(*listen, *to, dns, *system));
     }
     let out = std::io::stdout();
     let mut out = out.lock();

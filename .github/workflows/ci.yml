@@ -65,6 +65,33 @@ jobs:
       - run: cargo build --locked -p clampd
       - run: tools/ci/ci-system.sh target/debug/clampd
 
+  ci-network:
+    # clampd ci init --system --network on a real runner (doc 16 §10): the
+    # job user's ways out and up must fail, then the runner's own uploads
+    # still work through the proxy.
+    name: CI mode, network (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked -p clampd
+      - run: tools/ci/ci-network.sh target/debug/clampd
+      - name: The runner's own upload, through the proxy
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-network-evidence-${{ matrix.os }}
+          path: ${{ runner.temp }}/clampd-evidence
+          retention-days: 1
+
   container:
     # The container recipe (docs/guide/containers.md): builds the example
     # image, which downloads and checks the release binary, swaps in this

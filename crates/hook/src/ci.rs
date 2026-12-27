@@ -19,6 +19,9 @@ pub const SYSTEM_STATE: &str = "/var/lib/clampd/state";
 pub const SYSTEM_CONFIG: &str = "/etc/clampd/config";
 /// The marker's name in the state directory, without `sudo`.
 pub const FILE: &str = "ci-run.json";
+/// Root-owned files of `ci init --network` (doc 16 §10): the processes
+/// recorded before the agent, the proxy's pid and log, the sudoers backup.
+pub const SYSTEM_LIB: &str = "/var/lib/clampd";
 
 /// What `ci init` recorded about the run. Every field is optional on read:
 /// a marker that is present but unreadable or malformed still means CI, so
@@ -56,6 +59,25 @@ pub struct CiRun {
     pub trust: String,
     /// What `ci init` warned about, for the summary.
     pub warnings: Vec<String>,
+    /// `ci init --network` (doc 16): the proxy decides every connection,
+    /// and the root commands take the job's values from this marker, never
+    /// from their environment (doc 16 §10.1).
+    pub network: bool,
+    /// The job user's name and uid (`--network`).
+    pub user: String,
+    /// The job user's uid.
+    pub uid: u32,
+    /// The job user's home (`--network`).
+    pub home: String,
+    /// The checkout (`--network`).
+    pub workspace: String,
+    /// The runner's temporary folder (`--network`).
+    pub temp: String,
+    /// When `ci init` finished (ms): the proxy's records before it are its
+    /// own self-test, not the agent's.
+    pub agent_from: i64,
+    /// The action's `fail-on` (`--network`: finalize reads no variable).
+    pub fail_on: String,
 }
 
 /// Which commit's `.clampd/` a run trusts (doc 11 §7).

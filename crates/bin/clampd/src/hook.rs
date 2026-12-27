@@ -10,8 +10,12 @@ use clampd_hook::{Client, Env, guard};
 
 /// Temp directories, as named and as the real path (as in `simulate`).
 fn tmp_roots() -> Vec<String> {
+    roots_of([std::env::temp_dir(), PathBuf::from("/tmp")])
+}
+
+fn roots_of(dirs: [PathBuf; 2]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for t in [std::env::temp_dir(), PathBuf::from("/tmp")] {
+    for t in dirs {
         for p in [Some(t.clone()), std::fs::canonicalize(&t).ok()]
             .into_iter()
             .flatten()
@@ -26,6 +30,26 @@ fn tmp_roots() -> Vec<String> {
 }
 
 pub(crate) fn env() -> Option<Env> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    // `ci init --network` (doc 16 §10.1): run through `sudo`, which passes
+    // the agent's variables through, so nothing comes from the environment:
+    // the job's values are the root-owned marker's.
+    if let Some(run) =
+        clampd_hook::ci::CiRun::load(&[clampd_hook::ci::SYSTEM_MARKER.into()]).filter(|r| r.network)
+    {
+        return Some(Env {
+            state_dir: PathBuf::from(clampd_hook::ci::SYSTEM_STATE),
+            config_dir: PathBuf::from(clampd_hook::ci::SYSTEM_CONFIG),
+            home: PathBuf::from(&run.home),
+            tmp_roots: roots_of([PathBuf::from(&run.temp), PathBuf::from("/tmp")]),
+            now,
+            attended: Some(false),
+            ci: Some(run),
+            client_env: clampd_hook::run::ClientEnv::default(),
+        });
+    }
     let home = PathBuf::from(std::env::var_os("HOME").filter(|h| !h.is_empty())?);
     // A `ci init --system` run: state and the user policy are root-owned
     // (doc 11 §6). Only root can create the marker, so no variable an agent
@@ -44,9 +68,6 @@ pub(crate) fn env() -> Option<Env> {
     } else {
         home.join(".clampd")
     };
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
     let ci = clampd_hook::ci::CiRun::load(&clampd_hook::ci::CiRun::paths(&state_dir));
     Some(Env {
         state_dir,

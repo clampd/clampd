@@ -21,6 +21,9 @@ use serde_json::{Value, json};
 /// The self-test's session: its two calls are left out of the report.
 const SELF_TEST_SESSION: &str = "clampd-ci-selftest";
 const DAY_MS: i64 = 86_400_000;
+/// With `--network`, finalize prints its outputs after this line, for the
+/// action to write to its own output file (doc 16 §10.1).
+pub(crate) const OUTPUTS_MARK: &str = "<!-- clampd outputs -->";
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Command {
@@ -30,6 +33,10 @@ pub(crate) enum Command {
         /// Root-owned settings, state and policy (run through sudo).
         #[arg(long)]
         system: bool,
+        /// Also decide every connection and DNS lookup of the job's user,
+        /// and leave it root for Clampd's own two commands only (doc 16).
+        #[arg(long, requires = "system")]
+        network: bool,
     },
     /// After the agent: verify the evidence, write the job summary, prepare
     /// the evidence folder; exit 1 when the job should fail.
@@ -52,6 +59,7 @@ pub(crate) struct Inputs {
     pub head_sha: String,
     pub mode: String,
     pub fail_on: FailOn,
+    pub fail_on_text: String,
     pub trust_ref: Option<String>,
     pub summary_file: Option<PathBuf>,
     pub output_file: Option<PathBuf>,
@@ -88,6 +96,7 @@ impl Inputs {
                 _ => "enforce".into(),
             },
             fail_on: FailOn::parse(&s("CLAMPD_FAIL_ON")),
+            fail_on_text: s("CLAMPD_FAIL_ON"),
             trust_ref: var("CLAMPD_TRUST_REF"),
             summary_file: var("GITHUB_STEP_SUMMARY").map(PathBuf::from),
             output_file: var("GITHUB_OUTPUT").map(PathBuf::from),
@@ -97,6 +106,34 @@ impl Inputs {
             home,
             now,
         })
+    }
+
+    /// The job's values as `ci init --network` recorded them; nothing from
+    /// the environment. The summary and outputs go to stdout.
+    pub(crate) fn from_marker(run: &CiRun, now: i64) -> Self {
+        Self {
+            home: PathBuf::from(&run.home),
+            workspace: PathBuf::from(&run.workspace),
+            event: run.event.clone(),
+            payload: Value::Null,
+            repository: run.repository.clone(),
+            workflow: run.workflow.clone(),
+            run_id: run.run_id.clone(),
+            run_attempt: run.run_attempt.clone(),
+            job: run.job.clone(),
+            actor: run.actor.clone(),
+            head_sha: run.head_sha.clone(),
+            mode: run.mode.clone(),
+            fail_on: FailOn::parse(&run.fail_on),
+            fail_on_text: run.fail_on.clone(),
+            trust_ref: None,
+            summary_file: None,
+            output_file: None,
+            temp: PathBuf::from(&run.temp),
+            agent_shell: false,
+            exe: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("clampd")),
+            now,
+        }
     }
 }
 
@@ -160,25 +197,51 @@ pub(crate) fn run(cmd: Command, out: &mut dyn Write) -> u8 {
         return 2;
     };
     match cmd {
-        Command::Init { system } => init(
-            &inputs,
-            &Layout::new(system, Path::new("/"), &inputs.home),
-            out,
-        ),
-        Command::Finalize => {
-            let system = Path::new(ci::SYSTEM_MARKER).exists();
-            finalize(
+        Command::Init { system, network } => {
+            let user = if network {
+                match crate::ci_network::job_user(&var) {
+                    Ok(u) => Some(u),
+                    Err(e) => {
+                        let _ = writeln!(out, "clampd ci init: {e}");
+                        return 2;
+                    }
+                }
+            } else {
+                None
+            };
+            init(
                 &inputs,
                 &Layout::new(system, Path::new("/"), &inputs.home),
+                user.as_ref(),
                 out,
             )
+        }
+        Command::Finalize => {
+            let system = Path::new(ci::SYSTEM_MARKER).exists();
+            let layout = Layout::new(system, Path::new("/"), &inputs.home);
+            // With --network the job's values come from the root-owned
+            // marker: finalize runs through sudo, which passes the agent's
+            // variables through (doc 16 §10.1, S8c 4).
+            match CiRun::load(std::slice::from_ref(&layout.marker)).filter(|r| r.network) {
+                Some(run) => {
+                    let marked = Inputs::from_marker(&run, now);
+                    let layout = Layout::new(true, Path::new("/"), &marked.home);
+                    finalize(&marked, &layout, out)
+                }
+                None => finalize(&inputs, &layout, out),
+            }
         }
     }
 }
 
 // ------------------------------------------------------------------ init
 
-pub(crate) fn init(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
+pub(crate) fn init(
+    i: &Inputs,
+    l: &Layout,
+    network: Option<&crate::ci_network::JobUser>,
+    out: &mut dyn Write,
+) -> u8 {
     if i.agent_shell {
         let _ = writeln!(
             out,
@@ -194,7 +257,7 @@ pub(crate) fn init(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
         );
         return 1;
     }
-    match prepare(i, l, out) {
+    match prepare(i, l, network, out) {
         Ok(()) => 0,
         Err(e) => {
             let _ = writeln!(out, "clampd ci init: {e}");
@@ -203,7 +266,12 @@ pub(crate) fn init(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
     }
 }
 
-fn prepare(i: &Inputs, l: &Layout, out: &mut dyn Write) -> Result<(), String> {
+fn prepare(
+    i: &Inputs,
+    l: &Layout,
+    network: Option<&crate::ci_network::JobUser>,
+    out: &mut dyn Write,
+) -> Result<(), String> {
     let root = workspace::root_of(&i.workspace);
     for (dir, mode) in [(&l.state, 0o700), (&l.config, 0o755)] {
         mkdir(dir, mode)?;
@@ -238,13 +306,22 @@ fn prepare(i: &Inputs, l: &Layout, out: &mut dyn Write) -> Result<(), String> {
             std::fs::copy(&i.exe, bin)
                 .map_err(|e| format!("copy the binary to {}: {e}", bin.display()))?;
             chmod(bin, 0o755)?;
-            // As root, with the job user's home for `~` in paths; the
-            // state and policy come from the root-owned marker's folders.
-            format!(
-                "sudo -n /usr/bin/env HOME={} {} hook claude-code",
-                quote(&i.home.display().to_string()),
-                quote(&bin.display().to_string())
-            )
+            if network.is_some() {
+                // Exactly the sudoers line (doc 16 §10.1): the job's home
+                // and everything else come from the marker.
+                format!(
+                    "sudo -n {} hook claude-code",
+                    quote(&bin.display().to_string())
+                )
+            } else {
+                // As root, with the job user's home for `~` in paths; the
+                // state and policy come from the root-owned marker's folders.
+                format!(
+                    "sudo -n /usr/bin/env HOME={} {} hook claude-code",
+                    quote(&i.home.display().to_string()),
+                    quote(&bin.display().to_string())
+                )
+            }
         }
         None => install::command(&i.exe),
     };
@@ -261,7 +338,7 @@ fn prepare(i: &Inputs, l: &Layout, out: &mut dyn Write) -> Result<(), String> {
     write(&l.settings, text.as_bytes(), 0o644)?;
 
     // The marker: from here on, calls are decided as a CI run.
-    let run = CiRun {
+    let mut run = CiRun {
         provider: "github".into(),
         repository: i.repository.clone(),
         workflow: i.workflow.clone(),
@@ -281,6 +358,14 @@ fn prepare(i: &Inputs, l: &Layout, out: &mut dyn Write) -> Result<(), String> {
         system: l.system,
         trust,
         warnings,
+        network: network.is_some(),
+        user: network.map(|u| u.name.clone()).unwrap_or_default(),
+        uid: network.map_or(0, |u| u.uid),
+        home: i.home.display().to_string(),
+        workspace: i.workspace.display().to_string(),
+        temp: i.temp.display().to_string(),
+        agent_from: 0,
+        fail_on: i.fail_on_text.clone(),
     };
     if let Some(dir) = l.marker.parent() {
         mkdir(dir, 0o755)?;
@@ -289,6 +374,15 @@ fn prepare(i: &Inputs, l: &Layout, out: &mut dyn Write) -> Result<(), String> {
     write(&l.marker, &bytes, 0o644)?;
 
     self_test(&command, &root)?;
+    if let (Some(user), Some(bin)) = (network, &l.bin) {
+        crate::ci_network::init(user, bin, &crate::ci_network::Paths::system(), out)?;
+        // From here on the records are the agent's (the self-test's are not).
+        run.agent_from = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(i.now, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        let bytes = serde_json::to_vec_pretty(&run).map_err(|e| e.to_string())?;
+        write(&l.marker, &bytes, 0o644)?;
+    }
     let _ = writeln!(
         out,
         "Clampd is on for {} ({}): {}.",
@@ -458,6 +552,14 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
         );
         return 2;
     };
+    // First, before anything else runs: end what the agent left behind, so
+    // nothing of it sees the evidence upload's token (doc 16 §10.3).
+    let paths = crate::ci_network::Paths::system();
+    let ended = if run.network {
+        crate::ci_network::reap(&paths, &run.user)
+    } else {
+        Vec::new()
+    };
     let dir = l.state.join("evidence");
     let store = Store::open(&l.state.join("state.db")).ok();
     let (intact, chain) = match evidence::verify(&dir, None, store.as_ref()) {
@@ -487,7 +589,36 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
     let run_ref = run.run_ref();
     let mut report = Report::default();
     let mut bodies = String::new();
+    let session = format!("gha:{}:{}", run.run_id, run.run_attempt);
+    let (mut closed, mut reset) = (0u64, Vec::new());
     for r in &records {
+        // `ci init`'s own network self-test is not the agent's.
+        if r.at < run.agent_from {
+            continue;
+        }
+        if r.kind == "connection" && r.meta.get("session").and_then(Value::as_str) == Some(&session)
+        {
+            let text = |k: &str| {
+                r.meta
+                    .get(k)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            match text("event").as_str() {
+                "closed" => closed += 1,
+                _ => {
+                    let name = text("name");
+                    let dest = if name.is_empty() {
+                        text("dest")
+                    } else {
+                        format!("{name} ({})", text("dest"))
+                    };
+                    reset.push((dest, text("why")));
+                }
+            }
+            continue;
+        }
         if r.kind != "decision"
             || r.meta.get("ci").and_then(Value::as_str) != Some(run_ref.as_str())
             || r.meta.get("ses").and_then(Value::as_str) == Some(self_test.as_str())
@@ -516,22 +647,32 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
     };
     let created = changes::date(i.now);
     let expires = changes::date(i.now + 30 * DAY_MS);
-    let md = ci::markdown(&run, &report, &chain, &manifest, &created, &expires);
+    let mut md = ci::markdown(&run, &report, &chain, &manifest, &created, &expires);
+    if run.network {
+        md.push_str(&crate::ci_network::summary(
+            crate::ci_network::proxy_running(&paths),
+            closed,
+            &reset,
+            &ended,
+        ));
+    }
     let _ = write!(out, "{md}");
     if let Some(f) = &i.summary_file {
         append(f, md.as_bytes());
     }
     let fails = !intact || report.fails(i.fail_on);
-    if let Some(f) = &i.output_file {
-        append(
-            f,
-            format!(
-                "evidence-dir={}\nmanifest={}\nfailed={fails}\n",
-                folder.display(),
-                folder.join("manifest.json").display()
-            )
-            .as_bytes(),
-        );
+    let outputs = format!(
+        "evidence-dir={}\nmanifest={}\nfailed={fails}\n",
+        folder.display(),
+        folder.join("manifest.json").display()
+    );
+    match &i.output_file {
+        Some(f) => append(f, outputs.as_bytes()),
+        // `--network`: the action writes them to its own output file.
+        None if run.network => {
+            let _ = write!(out, "\n{OUTPUTS_MARK}\n{outputs}");
+        }
+        None => {}
     }
     u8::from(fails)
 }

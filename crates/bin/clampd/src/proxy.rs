@@ -36,7 +36,20 @@ pub(crate) fn run(
     listen: SocketAddr,
     to: Option<SocketAddr>,
     dns: Option<(SocketAddr, SocketAddr)>,
+    system: bool,
 ) -> u8 {
+    // `--system`: the job as `ci init --network` recorded it.
+    let marked = if system {
+        match clampd_hook::ci::CiRun::load(&[clampd_hook::ci::SYSTEM_MARKER.into()]) {
+            Some(r) if r.network => Some(r),
+            _ => {
+                eprintln!("clampd proxy: --system needs the marker of `ci init --network`");
+                return 2;
+            }
+        }
+    } else {
+        None
+    };
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -56,8 +69,13 @@ pub(crate) fn run(
             }
         };
         let addr = listener.local_addr().unwrap_or(listen);
-        let session = session();
-        let cwd = std::env::var("GITHUB_WORKSPACE").ok();
+        let (session, cwd) = match &marked {
+            Some(r) => (
+                format!("gha:{}:{}", r.run_id, r.run_attempt),
+                Some(r.workspace.clone()),
+            ),
+            None => (session(), std::env::var("GITHUB_WORKSPACE").ok()),
+        };
         let checks = Arc::new(HookChecks::new(session.clone(), Box::new(crate::hook::env)));
         let resolved = match dns {
             Some((at, upstream)) => {
@@ -102,7 +120,17 @@ pub(crate) fn run(
         eprintln!("clampd proxy: listening on {addr}, session {session}");
         let dest: Box<clampd_proxy::relay::Destination> = match to {
             Some(fixed) => Box::new(move |_| Ok(fixed)),
-            None => Box::new(clampd_proxy::dest::original_destination),
+            None => Box::new(|s: &tokio::net::TcpStream| {
+                let d = clampd_proxy::dest::original_destination(s)?;
+                // Redirected traffic never goes to loopback (the rules let
+                // it through unredirected): a loopback destination is a
+                // connection straight to the proxy, which would relay to
+                // itself.
+                if d.ip().is_loopback() {
+                    return Err(std::io::Error::other("a connection to the proxy itself"));
+                }
+                Ok(d)
+            }),
         };
         let mut proxy = Proxy::new(session, cwd, dest);
         if let Some(r) = resolved {
