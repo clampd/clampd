@@ -13,6 +13,7 @@ mod hook;
 mod install;
 mod mcp;
 mod policy;
+mod proxy;
 mod status;
 
 use std::io::Write as _;
@@ -86,6 +87,18 @@ enum Command {
         /// The server's command and arguments, after --.
         #[arg(last = true)]
         command: Vec<std::ffi::OsString>,
+    },
+    /// The network proxy (doc 16): decides each connection the agent's
+    /// processes open. Started by `clampd ci init --network`, not by people.
+    #[command(hide = true)]
+    Proxy {
+        /// The address to listen on.
+        #[arg(long)]
+        listen: std::net::SocketAddr,
+        /// Send every connection here instead of its original destination
+        /// (for tests on a machine without the redirect rules).
+        #[arg(long)]
+        to: Option<std::net::SocketAddr>,
     },
     /// Check, test and simulate policy (doc 09).
     #[command(subcommand)]
@@ -215,6 +228,10 @@ fn run() -> ExitCode {
         };
         return ExitCode::from(mcp::run(name, command));
     }
+    // The proxy runs until stopped, and never writes stdout.
+    if let Command::Proxy { listen, to } = &cli.command {
+        return ExitCode::from(proxy::run(*listen, *to));
+    }
     let out = std::io::stdout();
     let mut out = out.lock();
     let code = match cli.command {
@@ -320,7 +337,7 @@ fn run() -> ExitCode {
             None => 2,
         },
         // The relay ran before stdout was locked (above).
-        Command::Mcp { action: None, .. } => 2,
+        Command::Mcp { action: None, .. } | Command::Proxy { .. } => 2,
         Command::Policy(cmd) => policy::run(cmd, &mut out),
     };
     let _ = out.flush();

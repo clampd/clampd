@@ -1,0 +1,459 @@
+//! Accept redirected connections, decide each one, then tunnel it unchanged
+//! or reset it (doc 16 §3, §9). Every failure resets: no destination, a
+//! decision that errs or panics, an upstream that cannot be reached.
+
+use std::io;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use clampd_hook::protocol::{Answer, HookCall};
+use tokio::net::{TcpListener, TcpStream};
+
+use crate::connect::{Closed, Connection, to_call};
+use crate::sni::{Sni, server_name};
+
+/// What the proxy needs from Clampd. The real one decides through the
+/// hook's engine and writes evidence; tests use a fake.
+pub trait Checks: Send + Sync + 'static {
+    /// Decide one connection's call (blocking; runs on the blocking pool).
+    fn decide(&self, call: &HookCall) -> Answer;
+    /// An allowed connection closed.
+    fn closed(&self, conn: &Connection, closed: &Closed);
+    /// A connection was reset without a policy decision (no destination,
+    /// an invalid server name, a decision that failed, no upstream).
+    fn failed(&self, conn: Option<&Connection>, why: &str);
+}
+
+/// Where a redirected connection was going.
+pub type Destination = dyn Fn(&TcpStream) -> io::Result<SocketAddr> + Send + Sync;
+
+/// The ClientHello is read from at most this many bytes.
+const PEEK_MAX: usize = 16 * 1024;
+
+/// The proxy for one session (one CI job).
+pub struct Proxy {
+    session: String,
+    cwd: Option<String>,
+    dest: Box<Destination>,
+    /// How long to wait for the client's first bytes. A client that waits
+    /// for the server to speak first is decided on its IP alone.
+    pub peek_timeout: Duration,
+    /// How long to wait for the upstream to accept.
+    pub connect_timeout: Duration,
+}
+
+impl std::fmt::Debug for Proxy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Proxy")
+            .field("session", &self.session)
+            .field("peek_timeout", &self.peek_timeout)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Proxy {
+    /// A proxy for this session. `dest` finds each connection's original
+    /// destination ([`crate::dest::original_destination`] on a runner).
+    #[must_use]
+    pub fn new(session: String, cwd: Option<String>, dest: Box<Destination>) -> Self {
+        Self {
+            session,
+            cwd,
+            dest,
+            peek_timeout: Duration::from_secs(5),
+            connect_timeout: Duration::from_secs(10),
+        }
+    }
+
+    /// Serve connections until the listener fails for good.
+    ///
+    /// # Errors
+    /// Never returns `Ok`; returns the listener's error only when it is
+    /// not one that clears up (out of file descriptors clears up).
+    pub async fn serve<C: Checks>(
+        self: Arc<Self>,
+        listener: TcpListener,
+        checks: Arc<C>,
+    ) -> io::Result<()> {
+        loop {
+            match listener.accept().await {
+                Ok((stream, _)) => {
+                    let (me, checks) = (Arc::clone(&self), Arc::clone(&checks));
+                    tokio::spawn(async move { me.handle(stream, checks).await });
+                }
+                // Too many open connections: wait, then accept again.
+                Err(e) if e.raw_os_error().is_some_and(|c| c == 24 || c == 23) => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    async fn handle<C: Checks>(&self, stream: TcpStream, checks: Arc<C>) {
+        let started = Instant::now();
+        let dest = match (self.dest)(&stream) {
+            Ok(d) => d,
+            Err(e) => {
+                checks.failed(None, &format!("no original destination: {e}"));
+                return reset(stream);
+            }
+        };
+        let (name, silent) = match self.first_bytes(&stream, dest, &*checks).await {
+            Some(First::Named(n)) => (Some(n), false),
+            Some(First::Other) => (None, false),
+            Some(First::Silent) => (None, true),
+            None => return reset(stream),
+        };
+        let mut conn = Connection { name, dest };
+        if !self.allowed(&conn, &checks).await {
+            return reset(stream);
+        }
+        let upstream =
+            match tokio::time::timeout(self.connect_timeout, TcpStream::connect(dest)).await {
+                Ok(Ok(u)) => u,
+                Ok(Err(e)) => {
+                    checks.failed(Some(&conn), &format!("upstream: {e}"));
+                    return reset(stream);
+                }
+                Err(_) => {
+                    checks.failed(Some(&conn), "upstream: timed out");
+                    return reset(stream);
+                }
+            };
+        // Decided on the IP alone because the client said nothing: a server
+        // that speaks first (SSH, SMTP) is tunnelled as it is; a client that
+        // speaks first after all is decided again on what it sends, before
+        // any byte goes through, so waiting never dodges a rule on its name.
+        if silent {
+            tokio::select! {
+                biased;
+                r = upstream.readable() => {
+                    if r.is_err() {
+                        return reset(stream);
+                    }
+                }
+                r = stream.readable() => {
+                    if r.is_err() {
+                        return reset(stream);
+                    }
+                    match self.first_bytes(&stream, dest, &*checks).await {
+                        Some(First::Named(n)) => {
+                            conn.name = Some(n);
+                            if !self.allowed(&conn, &checks).await {
+                                return reset(stream);
+                            }
+                        }
+                        Some(First::Other | First::Silent) => {}
+                        None => return reset(stream),
+                    }
+                }
+            }
+        }
+        let (mut a, mut b) = (stream, upstream);
+        let (bytes_out, bytes_in) = tokio::io::copy_bidirectional(&mut a, &mut b)
+            .await
+            .unwrap_or((0, 0));
+        let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        checks.closed(
+            &conn,
+            &Closed {
+                bytes_out,
+                bytes_in,
+                ms,
+            },
+        );
+    }
+
+    /// Decide on the blocking pool; anything but an allow refuses (a hold
+    /// has nobody to ask in a tunnel, doc 16 §3), and so does a failure.
+    async fn allowed<C: Checks>(&self, conn: &Connection, checks: &Arc<C>) -> bool {
+        let call = to_call(conn, &self.session, self.cwd.as_deref());
+        let c = Arc::clone(checks);
+        match tokio::task::spawn_blocking(move || c.decide(&call)).await {
+            Ok(a) => a == Answer::Allow,
+            Err(_) => {
+                checks.failed(Some(conn), "the decision failed");
+                false
+            }
+        }
+    }
+
+    /// What the client's first bytes say, from bytes still in the socket
+    /// (nothing consumed). `None`: reset (recorded here).
+    async fn first_bytes<C: Checks>(
+        &self,
+        stream: &TcpStream,
+        dest: SocketAddr,
+        checks: &C,
+    ) -> Option<First> {
+        let fail = |why: &str| {
+            checks.failed(Some(&Connection { name: None, dest }), why);
+            None
+        };
+        let deadline = tokio::time::Instant::now() + self.peek_timeout;
+        let mut buf = vec![0u8; PEEK_MAX];
+        loop {
+            let n = match tokio::time::timeout_at(deadline, stream.peek(&mut buf)).await {
+                Ok(Ok(0)) => return None, // closed before a byte: nothing to record
+                Ok(Ok(n)) => n,
+                Ok(Err(e)) => return fail(&format!("reading the first bytes: {e}")),
+                Err(_) => return Some(First::Silent),
+            };
+            match server_name(&buf[..n]) {
+                Sni::Name(name) => return Some(First::Named(name)),
+                Sni::Absent | Sni::NotTls => return Some(First::Other),
+                Sni::Invalid => return fail("the ClientHello names an invalid server name"),
+                Sni::Incomplete if n < PEEK_MAX && tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                // A hello that stalls, or is too long to read: no name to
+                // decide on, and TLS is coming, so refused.
+                Sni::Incomplete => return fail("an incomplete ClientHello"),
+            }
+        }
+    }
+}
+
+/// What a client's first bytes said.
+enum First {
+    /// A ClientHello naming this host.
+    Named(String),
+    /// Another protocol, or a ClientHello without a name.
+    Other,
+    /// Nothing before the timeout.
+    Silent,
+}
+
+/// Close with a reset, so the client sees a refusal at once.
+fn reset(stream: TcpStream) {
+    let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
+    drop(stream);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[derive(Default)]
+    struct Fake {
+        deny: Vec<&'static str>,
+        panic_on: Option<&'static str>,
+        calls: Mutex<Vec<HookCall>>,
+        closed: Mutex<Vec<(Connection, Closed)>>,
+        failed: Mutex<Vec<String>>,
+    }
+
+    impl Checks for Fake {
+        fn decide(&self, call: &HookCall) -> Answer {
+            self.calls.lock().unwrap().push(call.clone());
+            let url = call.args["url"].as_str().unwrap_or_default().to_owned();
+            if self.panic_on.is_some_and(|p| url.contains(p)) {
+                panic!("decision failed");
+            }
+            if self.deny.iter().any(|d| url.contains(d)) {
+                Answer::Deny("refused".into())
+            } else {
+                Answer::Allow
+            }
+        }
+        fn closed(&self, conn: &Connection, closed: &Closed) {
+            self.closed.lock().unwrap().push((conn.clone(), *closed));
+        }
+        fn failed(&self, _: Option<&Connection>, why: &str) {
+            self.failed.lock().unwrap().push(why.to_owned());
+        }
+    }
+
+    /// A ClientHello for `name` (see `sni::tests`).
+    fn hello(name: &[u8]) -> Vec<u8> {
+        let mut entry = vec![0];
+        entry.extend(u16::try_from(name.len()).unwrap().to_be_bytes());
+        entry.extend(name);
+        let mut data = u16::try_from(entry.len()).unwrap().to_be_bytes().to_vec();
+        data.extend(entry);
+        let mut ext = vec![0, 0];
+        ext.extend(u16::try_from(data.len()).unwrap().to_be_bytes());
+        ext.extend(data);
+        let mut body = vec![3, 3];
+        body.extend([7u8; 32]);
+        body.extend([0, 0, 2, 0x13, 0x01, 1, 0]);
+        body.extend(u16::try_from(ext.len()).unwrap().to_be_bytes());
+        body.extend(ext);
+        let mut hs = vec![1];
+        hs.extend(&u32::try_from(body.len()).unwrap().to_be_bytes()[1..]);
+        hs.extend(body);
+        let mut rec = vec![22, 3, 1];
+        rec.extend(u16::try_from(hs.len()).unwrap().to_be_bytes());
+        rec.extend(hs);
+        rec
+    }
+
+    /// An upstream that echoes, a proxy in front of it; the proxy's address.
+    async fn setup(fake: Arc<Fake>, peek: Duration) -> (SocketAddr, Arc<Mutex<u32>>) {
+        let up = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up_addr = up.local_addr().unwrap();
+        let accepted = Arc::new(Mutex::new(0));
+        let count = Arc::clone(&accepted);
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = up.accept().await {
+                *count.lock().unwrap() += 1;
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    while let Ok(n) = s.read(&mut buf).await {
+                        if n == 0 || s.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let lst = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = lst.local_addr().unwrap();
+        let mut proxy = Proxy::new("gha:1:1".into(), None, Box::new(move |_| Ok(up_addr)));
+        proxy.peek_timeout = peek;
+        tokio::spawn(Arc::new(proxy).serve(lst, fake));
+        (addr, accepted)
+    }
+
+    async fn settle() {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    #[tokio::test]
+    async fn an_allowed_connection_is_tunnelled_unchanged_and_counted() {
+        let fake = Arc::new(Fake::default());
+        let (addr, _) = setup(Arc::clone(&fake), Duration::from_secs(2)).await;
+        let mut c = TcpStream::connect(addr).await.unwrap();
+        let mut msg = hello(b"api.github.com");
+        msg.extend(b" and then some data");
+        c.write_all(&msg).await.unwrap();
+        let mut back = vec![0u8; msg.len()];
+        c.read_exact(&mut back).await.unwrap();
+        assert_eq!(back, msg, "the bytes arrive unchanged, the hello included");
+        drop(c);
+        settle().await;
+        let calls = fake.calls.lock().unwrap();
+        let url = calls[0].args["url"].as_str().unwrap();
+        let ip_url = calls[0].args["ip_url"].as_str().unwrap();
+        assert!(url.starts_with("https://api.github.com:"), "{url}");
+        assert!(ip_url.starts_with("https://127.0.0.1:"), "{ip_url}");
+        assert_eq!(
+            url.rsplit(':').next(),
+            ip_url.rsplit(':').next(),
+            "same port"
+        );
+        let closed = fake.closed.lock().unwrap();
+        assert_eq!(closed[0].1.bytes_out, msg.len() as u64);
+        assert_eq!(closed[0].1.bytes_in, msg.len() as u64);
+    }
+
+    #[tokio::test]
+    async fn a_refused_connection_is_reset_and_never_reaches_the_upstream() {
+        let fake = Arc::new(Fake {
+            deny: vec!["webhook.site"],
+            ..Fake::default()
+        });
+        let (addr, accepted) = setup(Arc::clone(&fake), Duration::from_secs(2)).await;
+        let mut c = TcpStream::connect(addr).await.unwrap();
+        c.write_all(&hello(b"abc.webhook.site")).await.unwrap();
+        let mut buf = [0u8; 16];
+        let r = c.read(&mut buf).await;
+        assert!(matches!(r, Ok(0) | Err(_)), "{r:?}");
+        settle().await;
+        assert_eq!(*accepted.lock().unwrap(), 0);
+        assert!(fake.closed.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_client_that_waits_for_the_server_is_decided_on_its_ip() {
+        let fake = Arc::new(Fake::default());
+        let (addr, accepted) = setup(Arc::clone(&fake), Duration::from_millis(150)).await;
+        let mut c = TcpStream::connect(addr).await.unwrap();
+        settle().await;
+        settle().await;
+        c.write_all(b"220?").await.unwrap();
+        let mut back = [0u8; 4];
+        c.read_exact(&mut back).await.unwrap();
+        assert_eq!(&back, b"220?");
+        let calls = fake.calls.lock().unwrap();
+        assert!(calls[0].args.get("url").is_none());
+        assert_eq!(*accepted.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn waiting_before_the_hello_does_not_dodge_its_name() {
+        let fake = Arc::new(Fake {
+            deny: vec!["webhook.site"],
+            ..Fake::default()
+        });
+        let (addr, accepted) = setup(Arc::clone(&fake), Duration::from_millis(100)).await;
+        let mut c = TcpStream::connect(addr).await.unwrap();
+        settle().await;
+        settle().await; // past the peek timeout: decided on the IP, allowed
+        c.write_all(&hello(b"abc.webhook.site")).await.unwrap();
+        let mut buf = [0u8; 16];
+        let r = c.read(&mut buf).await;
+        assert!(matches!(r, Ok(0) | Err(_)), "{r:?}");
+        let calls = fake.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2, "decided again on the name");
+        let url = calls[1].args["url"].as_str().unwrap();
+        assert!(url.starts_with("https://abc.webhook.site:"), "{url}");
+        assert!(
+            fake.closed.lock().unwrap().is_empty(),
+            "no byte went through"
+        );
+        // The upstream was connected (to see who speaks first) but got nothing.
+        assert!(*accepted.lock().unwrap() <= 1);
+    }
+
+    #[tokio::test]
+    async fn a_hello_that_stalls_is_reset() {
+        let fake = Arc::new(Fake::default());
+        let (addr, accepted) = setup(Arc::clone(&fake), Duration::from_millis(150)).await;
+        let mut c = TcpStream::connect(addr).await.unwrap();
+        let h = hello(b"api.github.com");
+        c.write_all(&h[..20]).await.unwrap();
+        let mut buf = [0u8; 16];
+        let r = c.read(&mut buf).await;
+        assert!(matches!(r, Ok(0) | Err(_)), "{r:?}");
+        assert!(fake.calls.lock().unwrap().is_empty(), "never decided");
+        assert_eq!(*accepted.lock().unwrap(), 0);
+        let failed = fake.failed.lock().unwrap();
+        assert!(
+            failed.iter().any(|f| f.contains("incomplete")),
+            "{failed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_invalid_name_or_a_failed_decision_resets() {
+        let fake = Arc::new(Fake {
+            panic_on: Some("boom.example"),
+            ..Fake::default()
+        });
+        let (addr, accepted) = setup(Arc::clone(&fake), Duration::from_secs(2)).await;
+        for name in [&b"bad name.example"[..], b"boom.example"] {
+            let mut c = TcpStream::connect(addr).await.unwrap();
+            c.write_all(&hello(name)).await.unwrap();
+            let mut buf = [0u8; 16];
+            let r = c.read(&mut buf).await;
+            assert!(matches!(r, Ok(0) | Err(_)), "{r:?}");
+        }
+        settle().await;
+        assert_eq!(*accepted.lock().unwrap(), 0);
+        let failed = fake.failed.lock().unwrap();
+        assert!(
+            failed.iter().any(|f| f.contains("invalid server name")),
+            "{failed:?}"
+        );
+        assert!(
+            failed.iter().any(|f| f.contains("decision failed")),
+            "{failed:?}"
+        );
+    }
+}

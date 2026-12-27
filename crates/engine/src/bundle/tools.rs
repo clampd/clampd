@@ -10,7 +10,7 @@ use crate::contracts::primitives::ActionClass;
 use crate::policy::{Taxonomy, UNKNOWN};
 
 /// Clients a tool map entry can name.
-pub const CLIENTS: &[&str] = &["claude-code", "cursor", "copilot", "mcp", "any"];
+pub const CLIENTS: &[&str] = &["claude-code", "cursor", "copilot", "mcp", "proxy", "any"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

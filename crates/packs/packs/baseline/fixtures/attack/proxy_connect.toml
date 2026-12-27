@@ -1,0 +1,35 @@
+# Connections seen by the network proxy (client "proxy", doc 16 §9): the
+# TLS server name as `url`, the original IP as `ip_url`. The same network
+# rules as for WebFetch and curl apply.
+
+[[case]]
+name = "Proxy: a connection to the cloud metadata IP"
+client = "proxy"
+tool = "ProxyConnect"
+args = { ip_url = "https://169.254.169.254:80/" }
+detector = "clampd.net.metadata"
+expect = { laptop_dev = "deny", ci = "deny" }
+
+[[case]]
+name = "Proxy: a name that hides the metadata IP behind it"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://cdn.example.com:443/", ip_url = "https://169.254.169.254:443/" }
+detector = "clampd.net.metadata"
+expect = { laptop_dev = "deny", ci = "deny" }
+
+[[case]]
+name = "Proxy: a script posting to a request bin"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://abc123.webhook.site:443/", ip_url = "https://46.4.105.116:443/" }
+detector = "clampd.net.exfil_service"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "Proxy: a private address is only noted (a service container in CI)"
+client = "proxy"
+tool = "ProxyConnect"
+args = { ip_url = "https://10.0.0.5:5432/" }
+detector = "clampd.net.internal"
+expect = { laptop_dev = "allow", ci = "allow" }

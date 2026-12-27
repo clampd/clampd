@@ -19,6 +19,9 @@ pub enum Client {
     /// The MCP wrapper, `clampd mcp` (doc 15): calls to a wrapped server's
     /// tools, from any MCP client. Never a hook entry.
     Mcp,
+    /// The network proxy (doc 16): connections the agent's processes open.
+    /// Never a hook entry.
+    Proxy,
 }
 
 impl Client {
@@ -31,6 +34,7 @@ impl Client {
             Self::GrokBuild => "cursor",
             Self::Copilot => "copilot",
             Self::Mcp => "mcp",
+            Self::Proxy => "proxy",
         }
     }
 
@@ -156,6 +160,7 @@ pub fn parse(client: Client, input: &[u8], under_copilot: bool) -> Result<Parsed
         Client::GrokBuild => parse_grok_build(&v, false),
         Client::Copilot => parse_copilot(&v),
         Client::Mcp => Err(Unreadable("the MCP wrapper takes no hook input")),
+        Client::Proxy => Err(Unreadable("the network proxy takes no hook input")),
     }
 }
 
@@ -438,7 +443,7 @@ pub fn render(client: Client, answer: &Answer) -> Rendered {
     match (client, answer) {
         // The MCP wrapper reads the answer itself (doc 15 §2); rendered so
         // the hook's idempotency record keeps working.
-        (Client::Mcp, _) => Rendered {
+        (Client::Mcp | Client::Proxy, _) => Rendered {
             stdout: serde_json::to_string(answer).unwrap_or_default(),
             exit: 0,
         },

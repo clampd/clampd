@@ -188,6 +188,18 @@ impl Local {
     }
 }
 
+/// Append a `connection` record for the network proxy (doc 16 §9): a
+/// connection it closed or reset. `meta` holds where it went and what
+/// happened; the client and session are added here.
+pub fn record_connection(env: &Env, session: &str, mut meta: Map<String, Value>) {
+    let managed = user_mode_is_managed(&env.config_dir);
+    let mut fails = Vec::new();
+    let local = Local::open(env, managed, &mut fails);
+    meta.insert("client".into(), Value::from(Client::Proxy.name()));
+    meta.insert("session".into(), Value::from(session));
+    local.append(Kind::Connection, env.now, meta, b"");
+}
+
 /// The declared mode of the user's profile: `managed` makes every failure a
 /// deny. Read without the store, so it also works when nothing else does.
 #[must_use]
@@ -400,7 +412,7 @@ fn entry_changed(client: Client, env: &Env) -> Option<String> {
         Client::ClaudeCode => Scope::User,
         Client::GrokBuild => Scope::GrokBuild,
         Client::Copilot => Scope::Copilot,
-        Client::Mcp => return None,
+        Client::Mcp | Client::Proxy => return None,
     };
     // An unreadable state folder is not a reason to stop work on a laptop
     // (as for the state database): nothing to compare, so no check.
@@ -651,6 +663,7 @@ fn surface(client: Client) -> Surface {
             tool: HookTool::Copilot,
         },
         Client::Mcp => Surface::Mcp,
+        Client::Proxy => Surface::Proxy,
     }
 }
 

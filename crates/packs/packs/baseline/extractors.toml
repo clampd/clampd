@@ -67,6 +67,12 @@ bind = [{ pointer = "/path", parser = "path" }]
 tool = "WebFetch"
 bind = [{ pointer = "/url", parser = "url" }]
 
+# The proxy's connections (doc 16 §9): by name (when the ClientHello has one)
+# and by the original IP, so url.host has both and url.ip the IP.
+[[extractor]]
+tool = "ProxyConnect"
+bind = [{ pointer = "/url", parser = "url" }, { pointer = "/ip_url", parser = "url" }]
+
 # Monitor runs a command with Bash's permission rules, or opens a WebSocket.
 [[extractor]]
 tool = "Monitor"

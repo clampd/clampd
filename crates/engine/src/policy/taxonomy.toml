@@ -32,6 +32,10 @@ id = "net.http"
 description = "Make an HTTP request"
 
 [[class]]
+id = "net.connect"
+description = "A network connection a process opened, seen by the proxy (doc 16)"
+
+[[class]]
 id = "net.search"
 description = "Search the web; results are untrusted input"
 

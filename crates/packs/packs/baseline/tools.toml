@@ -1054,3 +1054,10 @@ action = "agent.plan"
 client = "copilot"
 name = "task"
 action = "agent.unchecked"
+
+# The network proxy (doc 16): one call per connection an agent's process
+# opens, named by its TLS server name and its original IP.
+[[tool]]
+client = "proxy"
+name = "ProxyConnect"
+action = "net.connect"

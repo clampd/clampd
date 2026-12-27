@@ -37,6 +37,7 @@ fuzz_target!(|data: &[u8]| {
                     assert_eq!(out["permissionDecisionReason"], c.tool.as_str());
                 }
                 Client::Mcp => unreachable!("no hook input parses as the MCP wrapper"),
+                Client::Proxy => unreachable!("no hook input parses as the network proxy"),
             }
             assert_eq!(r.exit, 0);
         }

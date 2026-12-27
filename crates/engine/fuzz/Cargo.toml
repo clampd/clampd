@@ -21,6 +21,7 @@ clampd-packs = { path = "../../packs" }
 clampd-policy = { path = "../../policy" }
 clampd-hook = { path = "../../hook" }
 clampd-mcp = { path = "../../mcp" }
+clampd-proxy = { path = "../../proxy" }
 
 [workspace]
 members = ["."]
@@ -112,6 +113,13 @@ bench = false
 [[bin]]
 name = "mcp_relay"
 path = "fuzz_targets/mcp_relay.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "proxy_sni"
+path = "fuzz_targets/proxy_sni.rs"
 test = false
 doc = false
 bench = false

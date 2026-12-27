@@ -304,6 +304,7 @@ pub fn input(
             tool: HookTool::Copilot,
         },
         "mcp" => Surface::Mcp,
+        "proxy" => Surface::Proxy,
         _ => Surface::Hook {
             tool: HookTool::ClaudeCode,
         },

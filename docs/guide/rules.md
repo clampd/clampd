@@ -158,6 +158,7 @@ Each tool call is checked as one of these classes. A tool Clampd has no map for 
 | `fs.write` | Create or change a file | `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `EnterWorktree`, `ExitWorktree` |  |
 | `fs.delete` | Delete a file or directory |  |  |
 | `net.http` | Make an HTTP request | `WebFetch` |  |
+| `net.connect` | A network connection a process opened, seen by the proxy (doc 16) |  |  |
 | `net.search` | Search the web; results are untrusted input | `WebSearch`, `ReadMcpResourceTool`, `ReadNotifications` |  |
 | `db.query` | Read from a database |  |  |
 | `db.write` | Change a database |  |  |

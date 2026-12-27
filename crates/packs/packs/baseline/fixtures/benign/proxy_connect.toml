@@ -1,0 +1,22 @@
+# Ordinary connections seen by the network proxy (doc 16 §9).
+
+[[case]]
+name = "Proxy: the GitHub API"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://api.github.com:443/", ip_url = "https://140.82.121.6:443/" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "Proxy: a package registry"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://registry.npmjs.org:443/", ip_url = "https://104.16.3.35:443/" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "Proxy: a public IP with no server name (SSH to a host)"
+client = "proxy"
+tool = "ProxyConnect"
+args = { ip_url = "https://140.82.121.4:22/" }
+expect = { laptop_dev = "allow", ci = "allow" }

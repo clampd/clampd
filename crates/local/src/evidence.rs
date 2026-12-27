@@ -69,6 +69,9 @@ pub enum Kind {
     /// Secrets were masked in a tool's output, or a prompt with a secret
     /// was blocked (doc 12 §6). Kinds of secret only, never values.
     Redacted,
+    /// The network proxy closed or reset a connection (doc 16): where it
+    /// went, bytes each way, or why it was reset. Never its content.
+    Connection,
 }
 
 impl Kind {
@@ -84,6 +87,7 @@ impl Kind {
             Self::Recovered => "recovered",
             Self::PolicyChanged => "policy_changed",
             Self::Redacted => "redacted",
+            Self::Connection => "connection",
         }
     }
 }
