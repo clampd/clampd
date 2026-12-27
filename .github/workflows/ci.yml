@@ -85,6 +85,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --locked -p clampd
       - run: tools/ci/ci-network.sh target/debug/clampd
+      - name: What the watchdog saw (only if the script hung)
+        if: always()
+        run: cat /tmp/clampd-ci-network-diag.txt 2>/dev/null || echo "the script finished; no watchdog report"
       - name: The runner's own upload, through the proxy
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

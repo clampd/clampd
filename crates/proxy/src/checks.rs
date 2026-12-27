@@ -10,6 +10,12 @@ use serde_json::{Map, Value, json};
 use crate::connect::{Closed, Connection};
 use crate::relay::Checks;
 
+/// A line on stderr (the proxy's log); never panics if stderr is gone.
+fn log(line: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "clampd proxy: {line}");
+}
+
 /// The checks of the hook.
 pub struct HookChecks {
     env: Box<dyn Fn() -> Option<Env> + Send + Sync>,
@@ -48,10 +54,24 @@ impl Checks for HookChecks {
             return Answer::Deny("HOME is not set".into());
         };
         // A panic in a check must not stop the proxy: the connection is refused.
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             clampd_hook::run::decide(call, &env)
         }))
-        .unwrap_or_else(|_| Answer::Deny("internal error".into()))
+        .unwrap_or_else(|_| Answer::Deny("internal error".into()));
+        if answer != Answer::Allow {
+            // One line per refusal in the proxy's root-only log, for the
+            // operator; the decision record is the evidence.
+            log(&format!(
+                "refused {} {} {}: {answer:?}",
+                call.tool,
+                call.args.get("url").and_then(Value::as_str).unwrap_or("-"),
+                call.args
+                    .get("ip_url")
+                    .and_then(Value::as_str)
+                    .unwrap_or("-"),
+            ));
+        }
+        answer
     }
 
     fn closed(&self, conn: &Connection, closed: &Closed) {
@@ -64,6 +84,11 @@ impl Checks for HookChecks {
     }
 
     fn failed(&self, conn: Option<&Connection>, why: &str) {
+        log(&format!(
+            "reset {} {}: {why}",
+            conn.map_or_else(|| "-".to_owned(), |c| c.dest.to_string()),
+            conn.and_then(|c| c.name.as_deref()).unwrap_or("-"),
+        ));
         let mut meta = Map::new();
         meta.insert("event".into(), json!("reset"));
         meta.insert("why".into(), json!(why));

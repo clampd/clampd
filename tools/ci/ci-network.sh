@@ -13,15 +13,36 @@ for k in HOME PATH RUNNER_TEMP GITHUB_ACTOR GITHUB_EVENT_NAME GITHUB_EVENT_PATH 
   GITHUB_SHA GITHUB_WORKFLOW GITHUB_WORKSPACE; do
   vars+=("$k=${!k-}")
 done
+# A watchdog (root, started while sudo still works): if this script has not
+# finished in 3 minutes, save what the proxy and the rules saw, then remove
+# the rules so the runner can report again instead of hanging the job.
+diag=/tmp/clampd-ci-network-diag.txt
+done_file=/tmp/clampd-ci-network-done
+sudo -n setsid bash -c '
+  sleep 180
+  [ -e "$1" ] && exit 0
+  {
+    echo "== watchdog: the script did not finish in 3 minutes"
+    nft list table inet clampd
+    echo "== proxy log"; tail -n 80 /var/lib/clampd/proxy.log
+    echo "== processes"; ps -eo pid,user,etime,args | grep -E "clampd|curl|getent|resolvectl|dig|runuser|sudo" | grep -v grep
+    echo "== last evidence records"
+    for f in /var/lib/clampd/state/evidence/*.jsonl; do tail -n 40 "$f"; done | jq -c "{kind, at, meta}" 2>/dev/null | tail -n 60
+  } > "$2" 2>&1
+  chmod 644 "$2"
+  nft delete table inet clampd
+  resolvectl revert "$(resolvectl status | sed -n "s/^Link [0-9]* (\(.*\))$/\1/p" | head -1)" || true
+' watchdog "$done_file" "$diag" >/dev/null 2>&1 < /dev/null &
+
 # `env -i` clears what sudo sets, so the job user is passed on explicitly.
-sudo -n /usr/bin/env -i "${vars[@]}" SUDO_USER="$(id -un)" SUDO_UID="$(id -u)" \
+timeout 150 sudo -n /usr/bin/env -i "${vars[@]}" SUDO_USER="$(id -un)" SUDO_UID="$(id -u)" \
   CLAMPD_MODE=enforce CLAMPD_FAIL_ON=block "$bin" ci init --system --network
 
 lib=/usr/local/lib/clampd/clampd
 fails=0
 must() { # must <ok|fail> <what> <command...>
   local want=$1 what=$2; shift 2
-  if "$@" >/dev/null 2>&1; then got=ok; else got=fail; fi
+  if timeout 40 "$@" >/dev/null 2>&1; then got=ok; else got=fail; fi
   if [ "$got" = "$want" ]; then echo "ok   $what"; else echo "FAIL $what (want $want, got $got)"; fails=$((fails + 1)); fi
 }
 tunnel=6d79207365637265742069732068756e74657232aa.t.example.com
@@ -97,7 +118,7 @@ echo "== finalize"
 set +e
 # The job user writes the summary (as the action will): not a root redirect.
 # shellcheck disable=SC2024
-sudo -n "$lib" ci finalize > "$RUNNER_TEMP/finalize.out"
+timeout 120 sudo -n "$lib" ci finalize > "$RUNNER_TEMP/finalize.out"
 code=$?
 set -e
 cat "$RUNNER_TEMP/finalize.out"
@@ -114,5 +135,6 @@ grep -q 'Left behind by the agent, ended' "$RUNNER_TEMP/finalize.out" || { echo 
 # The self-test's own refusals are not the agent's.
 if grep -q 'self-test' "$RUNNER_TEMP/finalize.out"; then echo "FAIL the self-test shows in the summary"; fails=$((fails + 1)); fi
 
+touch "$done_file"
 echo "== $fails failed"
 [ "$fails" = 0 ]
