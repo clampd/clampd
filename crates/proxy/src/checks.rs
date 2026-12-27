@@ -53,22 +53,34 @@ impl Checks for HookChecks {
         let Some(env) = (self.env)() else {
             return Answer::Deny("HOME is not set".into());
         };
+        let started = std::time::Instant::now();
         // A panic in a check must not stop the proxy: the connection is refused.
         let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             clampd_hook::run::decide(call, &env)
         }))
         .unwrap_or_else(|_| Answer::Deny("internal error".into()));
-        if answer != Answer::Allow {
-            // One line per refusal in the proxy's root-only log, for the
-            // operator; the decision record is the evidence.
+        // One line per decision in the proxy's root-only log, for the
+        // operator (names and addresses only); the decision record is the
+        // evidence.
+        log(&format!(
+            "{} {} {} {} in {} ms",
+            if answer == Answer::Allow {
+                "allowed"
+            } else {
+                "refused"
+            },
+            call.tool,
+            call.args.get("url").and_then(Value::as_str).unwrap_or("-"),
+            call.args
+                .get("ip_url")
+                .and_then(Value::as_str)
+                .unwrap_or("-"),
+            started.elapsed().as_millis(),
+        ));
+        if let Answer::Deny(why) | Answer::Ask(why) = &answer {
             log(&format!(
-                "refused {} {} {}: {answer:?}",
-                call.tool,
-                call.args.get("url").and_then(Value::as_str).unwrap_or("-"),
-                call.args
-                    .get("ip_url")
-                    .and_then(Value::as_str)
-                    .unwrap_or("-"),
+                "  because: {}",
+                why.lines().next().unwrap_or_default()
             ));
         }
         answer

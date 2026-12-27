@@ -94,6 +94,12 @@ fn canonical(ip: IpAddr) -> IpAddr {
     }
 }
 
+/// A line in the proxy's log (stderr); never panics.
+fn log(line: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "clampd proxy: {line}");
+}
+
 /// The text of a record type for the call (`A`, `TXT`, or its number).
 fn type_text(t: u16) -> String {
     match t {
@@ -256,12 +262,31 @@ impl Resolver {
         if !allowed {
             return Some(dns::refused(packet, &q));
         }
-        match self.forward(packet, &q, tcp).await {
+        let started = std::time::Instant::now();
+        let forwarded = self.forward(packet, &q, tcp).await;
+        let ms = started.elapsed().as_millis();
+        match forwarded {
             Some((reply, a)) => {
+                if ms > 500 {
+                    log(&format!(
+                        "dns {} {}: upstream took {ms} ms",
+                        q.name,
+                        type_text(q.qtype)
+                    ));
+                }
                 self.resolved.remember(&q.name, &a.ips);
                 Some(reply)
             }
-            None => Some(dns::servfail(packet, &q)),
+            None => {
+                log(&format!(
+                    "dns {} {}: no answer from {} in {ms} ms ({})",
+                    q.name,
+                    type_text(q.qtype),
+                    self.upstream,
+                    if tcp { "tcp" } else { "udp" }
+                ));
+                Some(dns::servfail(packet, &q))
+            }
         }
     }
 

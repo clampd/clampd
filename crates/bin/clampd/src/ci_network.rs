@@ -503,7 +503,7 @@ mod linux {
         }
 
         // 7. The self-test, as the job user.
-        self_test(user)?;
+        self_test(user).map_err(|e| format!("{e}\nthe proxy's log:\n{}", log_tail(paths)))?;
         let _ = writeln!(
             out,
             "Network: on. Every connection and name of {} is decided; root is Clampd's two commands only.",
@@ -512,16 +512,29 @@ mod linux {
         Ok(())
     }
 
-    /// Runs `args` as the job user; whether it succeeded.
-    fn as_user(user: &JobUser, args: &[&str]) -> bool {
-        Command::new("runuser")
+    /// Runs `args` as the job user: whether it succeeded, and its stderr.
+    fn as_user(user: &JobUser, args: &[&str]) -> (bool, String) {
+        match Command::new("runuser")
             .args(["-u", &user.name, "--"])
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
+            .stderr(Stdio::piped())
+            .output()
+        {
+            Ok(o) => (
+                o.status.success(),
+                String::from_utf8_lossy(&o.stderr).trim().to_owned(),
+            ),
+            Err(e) => (false, e.to_string()),
+        }
+    }
+
+    /// The last lines of the proxy's log, for an error message.
+    fn log_tail(paths: &Paths) -> String {
+        let log = std::fs::read_to_string(paths.proxy_log()).unwrap_or_default();
+        let lines: Vec<&str> = log.lines().collect();
+        lines[lines.len().saturating_sub(40)..].join("\n")
     }
 
     /// One name and connection allowed, one of each refused, and no root.
@@ -571,10 +584,13 @@ mod linux {
             ("root through sudo", &["sudo", "-n", "true"], false),
         ];
         for (what, args, want) in checks {
-            if as_user(user, args) != want {
+            let started = Instant::now();
+            let (ok, err) = as_user(user, args);
+            if ok != want {
                 return Err(format!(
-                    "network self-test: {what} {}",
-                    if want { "failed" } else { "was not refused" }
+                    "network self-test: {what} {} after {} ms: {err}",
+                    if want { "failed" } else { "was not refused" },
+                    started.elapsed().as_millis()
                 ));
             }
         }
