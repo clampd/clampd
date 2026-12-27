@@ -1061,3 +1061,9 @@ action = "agent.unchecked"
 client = "proxy"
 name = "ProxyConnect"
 action = "net.connect"
+
+# The job's resolver (doc 16 §10.2): one call per name a process looks up.
+[[tool]]
+client = "proxy"
+name = "ProxyResolve"
+action = "net.resolve"

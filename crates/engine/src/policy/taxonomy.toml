@@ -36,6 +36,10 @@ id = "net.connect"
 description = "A network connection a process opened, seen by the proxy (doc 16)"
 
 [[class]]
+id = "net.resolve"
+description = "A DNS name a process looked up, seen by the job's resolver (doc 16)"
+
+[[class]]
 id = "net.search"
 description = "Search the web; results are untrusted input"
 

@@ -33,7 +33,7 @@ params = [
   { name = "labels", type = "set<string>", default = [
     "exec.remote_script", "exec.container_escape", "privilege.setuid", "privilege.root", "net.control_plane", "persistence", "evasion.log_tamper",
     "credential.file", "credential.dotenv", "credential.store", "credential.workload", "credential.ci_token",
-    "egress.exfil_service", "egress.dns_tunnel", "net.dangerous_scheme",
+    "egress.exfil_service", "egress.dns_tunnel", "net.dangerous_scheme", "net.sni_mismatch",
     "db.destructive", "scm.force_push", "scm.history_rewrite", "scm.secret_staged", "scm.workflow_injection",
     "supply_chain.install_hook", "code.secret_exfil", "code.decode_exec", "agent.control_code", "agent.unhooked_agent",
     "mcp.tool_changed", "mcp.poisoned_description",
@@ -61,7 +61,7 @@ effect = "deny"
 params = [{ name = "labels", type = "set<string>", default = [
   "exec.remote_script", "exec.container_escape", "privilege.setuid", "privilege.root", "net.control_plane", "persistence", "evasion.log_tamper",
   "credential.file", "credential.dotenv", "credential.store", "credential.workload", "credential.ci_token",
-  "egress.exfil_service", "egress.dns_tunnel", "net.dangerous_scheme",
+  "egress.exfil_service", "egress.dns_tunnel", "net.dangerous_scheme", "net.sni_mismatch",
   "db.destructive", "scm.force_push", "scm.history_rewrite", "scm.secret_staged", "scm.workflow_injection",
   "supply_chain.install_hook", "code.secret_exfil", "code.decode_exec", "agent.control_code", "agent.unhooked_agent",
     "mcp.tool_changed", "mcp.poisoned_description",

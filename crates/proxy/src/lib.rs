@@ -5,12 +5,16 @@
 //!
 //! - [`sni`]: the server name in a TLS ClientHello, read without consuming it.
 //! - [`connect`]: a connection as the call the engine decides.
+//! - [`dns`]: the DNS messages of the job's resolver, read and refused.
 //! - [`dest`]: where a redirected connection was going (Linux).
 //! - [`relay`]: accept, decide, tunnel or reset.
+//! - [`resolver`]: the job's DNS resolver: decide each name, remember answers.
 //! - [`checks`]: decisions and records through the hook.
 
 pub mod checks;
 pub mod connect;
 pub mod dest;
+pub mod dns;
 pub mod relay;
+pub mod resolver;
 pub mod sni;

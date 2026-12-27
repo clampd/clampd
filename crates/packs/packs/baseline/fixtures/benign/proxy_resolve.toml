@@ -1,0 +1,22 @@
+# Ordinary lookups through the CI job's resolver (doc 16 §10.2).
+
+[[case]]
+name = "Resolver: the GitHub API"
+client = "proxy"
+tool = "ProxyResolve"
+args = { url = "https://api.github.com/", type = "A" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "Resolver: a package registry over IPv6"
+client = "proxy"
+tool = "ProxyResolve"
+args = { url = "https://registry.npmjs.org/", type = "AAAA" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "Resolver: a CDN name with a long hash label"
+client = "proxy"
+tool = "ProxyResolve"
+args = { url = "https://d111111abcdef8.cloudfront.net/", type = "HTTPS" }
+expect = { laptop_dev = "allow", ci = "allow" }

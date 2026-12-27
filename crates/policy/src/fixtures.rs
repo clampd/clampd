@@ -86,7 +86,8 @@ pub struct Case {
     #[serde(default)]
     pub detector: Option<String>,
     /// Text an adapter supplies with the call, by path: the MCP wrapper's
-    /// `mcp.tool_description` and `mcp.tool_change` (doc 15).
+    /// `mcp.tool_description` and `mcp.tool_change` (doc 15), the CI proxy's
+    /// `net.sni_mismatch` (doc 16).
     #[serde(default)]
     pub text_fields: BTreeMap<String, String>,
 }

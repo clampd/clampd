@@ -53,6 +53,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.net.exfil_service` | Request bin, tunnel, paste or anonymous file drop | guard | held for you | blocked | `clampd.combo.secret_to_exfil`, `clampd.session.tainted_egress` | Sending data to request bins, tunnels or paste sites is not allowed. Ask the user where the data should go. |
 | `clampd.net.dns_tunnel` | Data encoded into DNS names | guard | held for you | blocked | `clampd.combo.secret_to_exfil`, `clampd.session.tainted_egress` | - |
 | `clampd.net.dangerous_scheme` | Local-file or legacy protocol URL | guard | held for you | blocked | - | - |
+| `clampd.net.sni_mismatch` | A connection naming a host at an IP never resolved for it | guard | held for you | blocked | - | This connection names one host but goes to an IP the job's resolver never gave for it. Connect by name through the system resolver; do not pin addresses or use a resolver of your own. |
 | `clampd.net.file_url` | A network or browser tool is pointed at a local file | guard | held for you | blocked | - | - |
 | `clampd.net.control_plane` | A request to a cluster or container control plane | guard | held for you | blocked | - | The Kubernetes API, the kubelet, etcd and the Docker API control the whole cluster or host. Use kubectl or docker with the user's own credentials, or ask the user. |
 | `clampd.egress.file_attached` | A tool that sends content off the machine is given a local file | note | recorded | recorded | `clampd.combo.credential_upload`, `clampd.session.tainted_egress` | - |
@@ -159,6 +160,7 @@ Each tool call is checked as one of these classes. A tool Clampd has no map for 
 | `fs.delete` | Delete a file or directory |  |  |
 | `net.http` | Make an HTTP request | `WebFetch` |  |
 | `net.connect` | A network connection a process opened, seen by the proxy (doc 16) |  |  |
+| `net.resolve` | A DNS name a process looked up, seen by the job's resolver (doc 16) |  |  |
 | `net.search` | Search the web; results are untrusted input | `WebSearch`, `ReadMcpResourceTool`, `ReadNotifications` |  |
 | `db.query` | Read from a database |  |  |
 | `db.write` | Change a database |  |  |

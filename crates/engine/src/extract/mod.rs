@@ -91,6 +91,9 @@ pub enum Fact {
     /// tool the server did not list before) or `changed` (doc 15 §3).
     /// Supplied by the MCP wrapper; absent when it is as pinned.
     McpToolChange,
+    /// The CI proxy's name check (doc 16 §10.2): `unresolved` when a
+    /// connection's TLS server name was never resolved to its IP.
+    NetSniMismatch,
 }
 
 impl Fact {
@@ -123,6 +126,7 @@ impl Fact {
         Self::Text,
         Self::McpToolDescription,
         Self::McpToolChange,
+        Self::NetSniMismatch,
     ];
 
     /// The name used in detector `fields`. Multi-valued facts end in `[*]`.
@@ -156,6 +160,7 @@ impl Fact {
             Self::Text => "text[*]",
             Self::McpToolDescription => "mcp.tool_description",
             Self::McpToolChange => "mcp.tool_change",
+            Self::NetSniMismatch => "net.sni_mismatch",
         }
     }
 
@@ -166,6 +171,7 @@ impl Fact {
         match path {
             "mcp.tool_description" => Self::McpToolDescription,
             "mcp.tool_change" => Self::McpToolChange,
+            "net.sni_mismatch" => Self::NetSniMismatch,
             _ => Self::Text,
         }
     }

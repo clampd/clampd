@@ -132,6 +132,30 @@ confidence = "high"
   facts = { "url.scheme" = "https" }
 
 [[detector]]
+id = "clampd.net.sni_mismatch"
+version = 1
+title = "A connection naming a host at an IP never resolved for it"
+# The CI proxy sets `net.sni_mismatch` on a connection whose TLS server name
+# the job's resolver never resolved to the IP the process connected to
+# (doc 16 §10.2): `curl --resolve`, a hard-coded IP, a resolver of its own
+# (DNS over HTTPS), domain fronting. A hook call never has the fact.
+fields = ["net.sni_mismatch"]
+labels = ["net.sni_mismatch"]
+severity = "high"
+confidence = "high"
+corrective = { message_key = "net.sni_mismatch", hint = "This connection names one host but goes to an IP the job's resolver never gave for it. Connect by name through the system resolver; do not pin addresses or use a resolver of your own." }
+
+  [[detector.match]]
+  regex = '^unresolved$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "net.sni_mismatch" = "unresolved" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "net.sni_mismatch" = "resolved" }
+
+[[detector]]
 id = "clampd.net.file_url"
 version = 1
 title = "A network or browser tool is pointed at a local file"

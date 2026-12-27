@@ -11,6 +11,7 @@ use clampd_hook::protocol::{Answer, HookCall};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::connect::{Closed, Connection, to_call};
+use crate::resolver::Resolved;
 use crate::sni::{Sni, server_name};
 
 /// What the proxy needs from Clampd. The real one decides through the
@@ -28,6 +29,10 @@ pub trait Checks: Send + Sync + 'static {
 /// Where a redirected connection was going.
 pub type Destination = dyn Fn(&TcpStream) -> io::Result<SocketAddr> + Send + Sync;
 
+/// The fact a named connection to an IP the job resolver never gave for
+/// that name carries (rule `clampd.net.sni_mismatch`).
+pub const SNI_MISMATCH: &str = "net.sni_mismatch";
+
 /// The ClientHello is read from at most this many bytes.
 const PEEK_MAX: usize = 16 * 1024;
 
@@ -36,6 +41,9 @@ pub struct Proxy {
     session: String,
     cwd: Option<String>,
     dest: Box<Destination>,
+    /// The job resolver's answers: a connection naming a host must go to an
+    /// IP it gave for that host (doc 16 §10.2). `None`: no name check.
+    resolved: Option<Arc<Resolved>>,
     /// How long to wait for the client's first bytes. A client that waits
     /// for the server to speak first is decided on its IP alone.
     pub peek_timeout: Duration,
@@ -61,9 +69,17 @@ impl Proxy {
             session,
             cwd,
             dest,
+            resolved: None,
             peek_timeout: Duration::from_secs(5),
             connect_timeout: Duration::from_secs(10),
         }
+    }
+
+    /// Check each named connection against the job resolver's answers.
+    #[must_use]
+    pub fn with_resolved(mut self, resolved: Arc<Resolved>) -> Self {
+        self.resolved = Some(resolved);
+        self
     }
 
     /// Serve connections until the listener fails for good.
@@ -170,7 +186,15 @@ impl Proxy {
     /// Decide on the blocking pool; anything but an allow refuses (a hold
     /// has nobody to ask in a tunnel, doc 16 §3), and so does a failure.
     async fn allowed<C: Checks>(&self, conn: &Connection, checks: &Arc<C>) -> bool {
-        let call = to_call(conn, &self.session, self.cwd.as_deref());
+        let mut call = to_call(conn, &self.session, self.cwd.as_deref());
+        if let (Some(r), Some(name)) = (&self.resolved, &conn.name)
+            && !r.gave(name, conn.dest.ip())
+        {
+            // `curl --resolve`, a hard-coded IP, a resolver of its own
+            // (DNS over HTTPS), domain fronting: the name says one host,
+            // the IP was never given for it here.
+            call.facts.push((SNI_MISMATCH.into(), "unresolved".into()));
+        }
         let c = Arc::clone(checks);
         match tokio::task::spawn_blocking(move || c.decide(&call)).await {
             Ok(a) => a == Answer::Allow,
@@ -295,6 +319,14 @@ mod tests {
 
     /// An upstream that echoes, a proxy in front of it; the proxy's address.
     async fn setup(fake: Arc<Fake>, peek: Duration) -> (SocketAddr, Arc<Mutex<u32>>) {
+        setup_with(fake, peek, None).await
+    }
+
+    async fn setup_with(
+        fake: Arc<Fake>,
+        peek: Duration,
+        resolved: Option<Arc<Resolved>>,
+    ) -> (SocketAddr, Arc<Mutex<u32>>) {
         let up = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let up_addr = up.local_addr().unwrap();
         let accepted = Arc::new(Mutex::new(0));
@@ -316,12 +348,41 @@ mod tests {
         let addr = lst.local_addr().unwrap();
         let mut proxy = Proxy::new("gha:1:1".into(), None, Box::new(move |_| Ok(up_addr)));
         proxy.peek_timeout = peek;
+        if let Some(r) = resolved {
+            proxy = proxy.with_resolved(r);
+        }
         tokio::spawn(Arc::new(proxy).serve(lst, fake));
         (addr, accepted)
     }
 
     async fn settle() {
         tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    #[tokio::test]
+    async fn a_name_the_resolver_never_gave_for_this_ip_is_flagged() {
+        let fake = Arc::new(Fake::default());
+        let resolved = Arc::new(Resolved::default());
+        resolved.remember("api.github.com", &["127.0.0.1".parse().unwrap()]);
+        resolved.remember("evil.example", &["192.0.2.9".parse().unwrap()]);
+        let (addr, _) = setup_with(Arc::clone(&fake), Duration::from_secs(2), Some(resolved)).await;
+        for name in ["api.github.com", "evil.example", "never.example"] {
+            let mut c = TcpStream::connect(addr).await.unwrap();
+            c.write_all(&hello(name.as_bytes())).await.unwrap();
+            let mut b = [0u8; 1];
+            let _ = c.read(&mut b).await;
+        }
+        settle().await;
+        let calls = fake.calls.lock().unwrap();
+        let flagged: Vec<bool> = calls
+            .iter()
+            .map(|c| {
+                c.facts
+                    .contains(&(SNI_MISMATCH.into(), "unresolved".into()))
+            })
+            .collect();
+        // Resolved to this IP; resolved, but elsewhere (fronting); never.
+        assert_eq!(flagged, [false, true, true]);
     }
 
     #[tokio::test]

@@ -73,6 +73,11 @@ bind = [{ pointer = "/url", parser = "url" }]
 tool = "ProxyConnect"
 bind = [{ pointer = "/url", parser = "url" }, { pointer = "/ip_url", parser = "url" }]
 
+# The job resolver's lookups (doc 16 §10.2): the name, so url.host has it.
+[[extractor]]
+tool = "ProxyResolve"
+bind = [{ pointer = "/url", parser = "url" }]
+
 # Monitor runs a command with Bash's permission rules, or opens a WebSocket.
 [[extractor]]
 tool = "Monitor"

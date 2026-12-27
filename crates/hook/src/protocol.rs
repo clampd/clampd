@@ -71,8 +71,8 @@ pub struct HookCall {
     /// settings (both run those hooks too).
     pub via_claude_settings: bool,
     /// Text an adapter supplies with the call, as `(path, text)`: the MCP
-    /// wrapper's `mcp.tool_description` and `mcp.tool_change` (doc 15).
-    /// Empty for hook input.
+    /// wrapper's `mcp.tool_description` and `mcp.tool_change` (doc 15), the
+    /// CI proxy's `net.sni_mismatch` (doc 16). Empty for hook input.
     pub facts: Vec<(String, String)>,
 }
 

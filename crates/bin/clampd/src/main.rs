@@ -99,6 +99,14 @@ enum Command {
         /// (for tests on a machine without the redirect rules).
         #[arg(long)]
         to: Option<std::net::SocketAddr>,
+        /// Also run the job's DNS resolver here, UDP and TCP (doc 16 §10.2):
+        /// each name is decided, and connections are checked against its
+        /// answers.
+        #[arg(long, requires = "upstream")]
+        dns: Option<std::net::SocketAddr>,
+        /// Where the resolver forwards the names it allows.
+        #[arg(long, requires = "dns")]
+        upstream: Option<std::net::SocketAddr>,
     },
     /// Check, test and simulate policy (doc 09).
     #[command(subcommand)]
@@ -229,8 +237,15 @@ fn run() -> ExitCode {
         return ExitCode::from(mcp::run(name, command));
     }
     // The proxy runs until stopped, and never writes stdout.
-    if let Command::Proxy { listen, to } = &cli.command {
-        return ExitCode::from(proxy::run(*listen, *to));
+    if let Command::Proxy {
+        listen,
+        to,
+        dns,
+        upstream,
+    } = &cli.command
+    {
+        let dns = dns.zip(*upstream);
+        return ExitCode::from(proxy::run(*listen, *to, dns));
     }
     let out = std::io::stdout();
     let mut out = out.lock();

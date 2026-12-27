@@ -123,3 +123,10 @@ path = "fuzz_targets/proxy_sni.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "proxy_dns"
+path = "fuzz_targets/proxy_dns.rs"
+test = false
+doc = false
+bench = false
