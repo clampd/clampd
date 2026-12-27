@@ -381,12 +381,26 @@ fn completes(
     if !last.matches(action, labels) {
         return false;
     }
+    // The window counts the calls that could be a step of this sequence:
+    // harmless calls in between (a loop of connections, `ls`) do not push
+    // an earlier step out of it (OI-119).
     let window = s.calls.saturating_sub(1);
-    let skip = state.recent.len().saturating_sub(window);
+    let mut kept: Vec<&PatternEntry> = state
+        .recent
+        .iter()
+        .rev()
+        .filter(|e| {
+            s.steps
+                .iter()
+                .any(|m| m.matches_entry(&e.action, &e.labels))
+        })
+        .take(window)
+        .collect();
+    kept.reverse();
     let since =
         at.0.saturating_sub(i64::try_from(s.time_ms).unwrap_or(i64::MAX));
     let mut next = earlier.iter().peekable();
-    for e in state.recent.iter().skip(skip) {
+    for e in kept {
         let Some(step) = next.peek() else { break };
         if e.at.0 >= since
             && s.count.contains(&e.verdict.effective())
@@ -535,6 +549,16 @@ pub fn observe(
                     }
                 }
             }
+            // A call no sequence step can match is kept only until the
+            // next call (its response may still add labels), so harmless
+            // calls never fill the stored window either (OI-119).
+            if state
+                .recent
+                .last()
+                .is_some_and(|last| !relevant(rules, &last.action, &last.labels))
+            {
+                state.recent.pop();
+            }
             state.recent.push(PatternEntry {
                 action: event.action.clone(),
                 verdict,
@@ -570,6 +594,14 @@ pub fn observe(
         baseline,
         signals,
     }
+}
+
+/// Whether some step of some sequence matches this call.
+fn relevant(rules: &SessionRules, action: &ActionClass, labels: &[Label]) -> bool {
+    rules
+        .sequences
+        .iter()
+        .any(|s| s.steps.iter().any(|m| m.matches_entry(action, labels)))
 }
 
 fn kept_labels<'a>(rules: &SessionRules, labels: impl Iterator<Item = &'a Label>) -> Vec<Label> {

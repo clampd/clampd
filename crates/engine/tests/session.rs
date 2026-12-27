@@ -562,20 +562,32 @@ fn sequences_need_order_windows_and_executed_steps() {
         &sim.assess("scm.push", &[], T0 + 15 * MIN + 1),
         "sequence.read_secret_then_egress"
     ));
-    // Beyond the call window (8 calls including the current one).
+    // Harmless calls in between do not push a step out of the window
+    // (OI-119): 20 reads after the secret, the window is 8.
     let mut sim = Sim::new(RULES);
     sim.call("secret.read", &[], T0);
-    for i in 1..=6 {
+    for i in 1..=20 {
         sim.call("fs.read", &[], T0 + i);
     }
     assert!(has(
-        &sim.assess("scm.push", &[], T0 + 7),
+        &sim.assess("scm.push", &[], T0 + 21),
         "sequence.read_secret_then_egress"
     ));
-    sim.call("fs.read", &[], T0 + 7);
+    // Calls that could be a step do fill it: 16 calls including the current
+    // one for the recon sequence.
+    let mut sim = Sim::new(RULES);
+    sim.call("db.query", &["sql.schema"], T0);
+    for i in 1..=14 {
+        sim.call("db.query", &[], T0 + i);
+    }
+    assert!(has(
+        &sim.assess("net.http", &[], T0 + 15),
+        "sequence.recon_then_exfil"
+    ));
+    sim.call("db.query", &[], T0 + 15);
     assert!(!has(
-        &sim.assess("scm.push", &[], T0 + 8),
-        "sequence.read_secret_then_egress"
+        &sim.assess("net.http", &[], T0 + 16),
+        "sequence.recon_then_exfil"
     ));
     // A denied secret read is not a step.
     let mut sim = Sim::new(RULES);
@@ -654,15 +666,31 @@ fn a_sequence_signals_once_per_session_but_labels_every_time() {
 fn window_bounds_and_monotonic_time() {
     let mut sim = Sim::new(RULES);
     for i in 0..100 {
-        sim.call("fs.read", &[], T0 + i);
+        sim.call("db.query", &[], T0 + i);
     }
     assert_eq!(sim.state.recent.len(), MAX_PATTERN_WINDOW);
     assert_eq!(sim.state.recent.first().map(|e| e.at.0), Some(T0 + 36));
-    assert_eq!(sim.state.counters.get(&ac("fs.read")), Some(&100));
+    assert_eq!(sim.state.counters.get(&ac("db.query")), Some(&100));
+    // A call no sequence step matches is kept only until the next call
+    // (OI-119): harmless calls never fill the stored window.
+    for i in 0..5 {
+        sim.call("fs.read", &[], T0 + 100 + i);
+    }
+    assert_eq!(sim.state.recent.len(), MAX_PATTERN_WINDOW);
+    assert_eq!(sim.state.recent.first().map(|e| e.at.0), Some(T0 + 37));
+    assert_eq!(
+        sim.state
+            .recent
+            .iter()
+            .filter(|e| e.action == ac("fs.read"))
+            .count(),
+        1
+    );
+    assert_eq!(sim.state.counters.get(&ac("fs.read")), Some(&5));
     sim.call("fs.read", &[], T0 - DAY);
     assert_eq!(
         sim.state.recent.last().map(|e| e.at.0),
-        Some(T0 + 99),
+        Some(T0 + 104),
         "time never goes backwards"
     );
 }
