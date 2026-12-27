@@ -68,6 +68,17 @@ impl std::fmt::Debug for GitHub {
     }
 }
 
+/// A client configuration that trusts Mozilla's roots only (never the
+/// system store, where the job CA is installed).
+///
+/// # Errors
+/// The TLS configuration could not be built.
+pub fn web_config() -> Result<Arc<rustls::ClientConfig>, String> {
+    upstream_config(rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    })
+}
+
 fn upstream_config(roots: rustls::RootCertStore) -> Result<Arc<rustls::ClientConfig>, String> {
     let mut c = rustls::ClientConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()
@@ -128,6 +139,69 @@ impl GitHub {
     #[must_use]
     pub fn ca(&self) -> &JobCa {
         &self.ca
+    }
+}
+
+/// The most bytes of credentials read.
+pub const MAX_CREDENTIALS: usize = 1 << 20;
+
+/// The job's credentials as `ci init` gets them on its standard input and
+/// hands them to the proxy on its own: `{"token": "...", "secrets": ...}`,
+/// `secrets` a list of values or an object of them (`toJSON(secrets)`;
+/// non-text values are left out). Never printed.
+pub struct Credentials {
+    /// The real `GITHUB_TOKEN`.
+    pub token: String,
+    /// The job's secret values (the token among them).
+    pub secrets: Vec<String>,
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Credentials({} secrets)", self.secrets.len())
+    }
+}
+
+impl Credentials {
+    /// Read them.
+    ///
+    /// # Errors
+    /// Not that JSON, too long, or no token.
+    pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() > MAX_CREDENTIALS {
+            return Err("the credentials are longer than 1 MiB".into());
+        }
+        let v: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|_| "the credentials are not JSON".to_owned())?;
+        let token = v
+            .get("token")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .ok_or("the credentials have no token")?
+            .to_owned();
+        let mut secrets: Vec<String> = match v.get("secrets") {
+            Some(serde_json::Value::Array(a)) => a
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            Some(serde_json::Value::Object(o)) => o
+                .values()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            None | Some(serde_json::Value::Null) => Vec::new(),
+            Some(_) => return Err("`secrets` is not a list or an object".into()),
+        };
+        secrets.push(token.clone());
+        Ok(Self { token, secrets })
+    }
+
+    /// As one line of JSON, for the proxy's standard input.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        json!({ "token": self.token, "secrets": self.secrets }).to_string()
     }
 }
 
@@ -402,4 +476,37 @@ async fn send(
     let sender = slot.as_mut().ok_or("no connection")?;
     sender.ready().await.map_err(|e| e.to_string())?;
     sender.send_request(req).await.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credentials_read_as_a_list_or_as_secrets_json() {
+        let c = Credentials::parse(br#"{"token":" t0k ","secrets":["a","b"]}"#).unwrap();
+        assert_eq!((c.token.as_str(), c.secrets.len()), ("t0k", 3));
+        let c = Credentials::parse(
+            br#"{"token":"t","secrets":{"github_token":"t","API_KEY":"k","n":1}}"#,
+        )
+        .unwrap();
+        let mut s = c.secrets.clone();
+        s.sort();
+        assert_eq!(s, ["k", "t", "t"]);
+        assert_eq!(
+            Credentials::parse(br#"{"token":"t"}"#).unwrap().secrets,
+            ["t"]
+        );
+        for bad in [
+            &b"{}"[..],
+            br#"{"token":""}"#,
+            b"nope",
+            br#"{"token":"t","secrets":3}"#,
+        ] {
+            assert!(Credentials::parse(bad).is_err());
+        }
+        let back = Credentials::parse(c.to_json().as_bytes()).unwrap();
+        assert_eq!(back.token, "t");
+        assert_eq!(format!("{c:?}"), "Credentials(3 secrets)");
+    }
 }

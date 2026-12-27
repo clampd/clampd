@@ -84,7 +84,14 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --locked -p clampd
-      - run: tools/ci/ci-network.sh target/debug/clampd
+      # The token goes to `ci init` only; the checks run in a step without
+      # it, as the agent would (doc 16 §11.2).
+      - name: ci init --network --github
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tools/ci/ci-network.sh init target/debug/clampd
+      - name: The agent's ways out and up
+        run: tools/ci/ci-network.sh check target/debug/clampd
       - name: What the watchdog saw (only if the script hung)
         if: always()
         run: cat /tmp/clampd-ci-network-diag.txt 2>/dev/null || echo "the script finished; no watchdog report"

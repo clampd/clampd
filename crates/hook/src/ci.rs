@@ -78,6 +78,32 @@ pub struct CiRun {
     pub agent_from: i64,
     /// The action's `fail-on` (`--network`: finalize reads no variable).
     pub fail_on: String,
+    /// `ci init --network --github` (doc 16 §11): the proxy decrypts
+    /// GitHub's hosts and holds the real token; the agent holds
+    /// [`CiRun::placeholder`].
+    pub github: bool,
+    /// The agent's stand-in for `GITHUB_TOKEN` (not a secret: it works
+    /// only through this job's proxy).
+    pub placeholder: String,
+    /// The repository's default branch, from the event.
+    pub default_branch: String,
+}
+
+/// Where `ci init --github` puts the job CA's certificate for the system
+/// store (`update-ca-certificates` reads this folder).
+pub const JOB_CA_CERT: &str = "/usr/local/share/ca-certificates/clampd-job-ca.crt";
+
+/// The job CA's certificate as the proxy writes it (root's folder).
+pub const JOB_CA_PEM: &str = "/var/lib/clampd/job-ca.pem";
+
+/// The repository's default branch in an event's payload.
+#[must_use]
+pub fn default_branch(payload: &serde_json::Value) -> String {
+    payload
+        .pointer("/repository/default_branch")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// Which commit's `.clampd/` a run trusts (doc 11 §7).

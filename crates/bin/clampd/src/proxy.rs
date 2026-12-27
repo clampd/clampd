@@ -31,6 +31,79 @@ fn session() -> String {
     }
 }
 
+/// GitHub's hosts for this job (doc 16 §11): the credentials from the
+/// standard input (from `ci init`, once), the job CA, whose certificate is
+/// written for `ci init` to install, and the protected branches, read with
+/// the real token before the agent starts.
+async fn github(run: &clampd_hook::ci::CiRun) -> Result<clampd_proxy::intercept::GitHub, String> {
+    use clampd_proxy::github::{Job, Repo, Secrets};
+    use clampd_proxy::intercept::{Credentials, GitHub, MAX_CREDENTIALS, web_config};
+    use std::io::Read;
+    if run.placeholder.is_empty() {
+        return Err("the marker has no placeholder".into());
+    }
+    let repo = Repo::parse(&run.repository)
+        .ok_or_else(|| format!("{:?} is not owner/name", run.repository))?;
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .take(u64::try_from(MAX_CREDENTIALS).unwrap_or(u64::MAX) + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("reading the credentials: {e}"))?;
+    let creds = Credentials::parse(&bytes)?;
+    bytes.fill(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    let ca = clampd_proxy::ca::JobCa::new(now, &run.run_ref())?;
+    clampd_hook::install::write_atomic(
+        std::path::Path::new(clampd_hook::ci::JOB_CA_PEM),
+        ca.pem().as_bytes(),
+    )?;
+    let config = web_config()?;
+    let mut last = String::new();
+    let mut protected = None;
+    for attempt in 0..3 {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        match clampd_proxy::api::protected_branches(
+            std::sync::Arc::clone(&config),
+            "api.github.com:443",
+            &creds.token,
+            &repo,
+        )
+        .await
+        {
+            Ok(b) => {
+                protected = Some(b);
+                break;
+            }
+            Err(e) => last = e,
+        }
+    }
+    let protected = protected.ok_or_else(|| format!("reading the protected branches: {last}"))?;
+    eprintln!(
+        "clampd proxy: decrypting GitHub's hosts for {}; default branch {:?}, {} protected",
+        run.repository,
+        run.default_branch,
+        protected.len()
+    );
+    let job = Job {
+        repo: Some(repo),
+        default_branch: run.default_branch.clone(),
+        protected,
+    };
+    let secrets = Secrets::new(creds.secrets.iter().map(String::as_str));
+    GitHub::new(
+        ca,
+        creds.token,
+        run.placeholder.clone(),
+        job,
+        secrets,
+        clampd_hook::redact::builtin_redactor(),
+    )
+}
+
 /// `dns`: the resolver's address and its upstream.
 pub(crate) fn run(
     listen: SocketAddr,
@@ -135,6 +208,15 @@ pub(crate) fn run(
         let mut proxy = Proxy::new(session, cwd, dest);
         if let Some(r) = resolved {
             proxy = proxy.with_resolved(r);
+        }
+        if let Some(run) = marked.as_ref().filter(|r| r.github) {
+            match github(run).await {
+                Ok(gh) => proxy = proxy.with_github(Arc::new(gh)),
+                Err(e) => {
+                    eprintln!("clampd proxy: GitHub's hosts: {e}");
+                    return 1;
+                }
+            }
         }
         match Arc::new(proxy).serve(listener, checks).await {
             Ok(()) => 0,

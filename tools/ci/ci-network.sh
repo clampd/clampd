@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
-# `clampd ci init --system --network` and `ci finalize` on a real GitHub-hosted
-# runner (doc 16 §10): every check below runs as the job's user, as an agent
-# would, and each way out or up must fail. CI only: it changes /etc, the
-# firewall and sudo for the rest of the job. Never run it on your machine.
+# `clampd ci init --system --network --github` and `ci finalize` on a real
+# GitHub-hosted runner (doc 16 §10, §11): every check runs as the job's user,
+# as an agent would, and each way out or up must fail. CI only: it changes
+# /etc, the firewall, sudo and the CA store for the rest of the job. Never run
+# it on your machine.
+#
+#   ci-network.sh init <clampd>    the step with GITHUB_TOKEN in its environment
+#   ci-network.sh check <clampd>   a later step without it: the agent's view
 set -euo pipefail
-bin=$(realpath "${1:?usage: ci-network.sh <clampd binary>}")
+phase=${1:?usage: ci-network.sh <init|check> <clampd binary>}
+bin=$(realpath "${2:?usage: ci-network.sh <init|check> <clampd binary>}")
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "CI only: it changes /etc, nftables and sudo"; exit 2; }
+# A documented, harmless value standing in for one of the job's secrets.
+CANARY="CANARY-clampd-doc-example-not-a-secret"
+diag=/tmp/clampd-ci-network-diag.txt
+done_file=/tmp/clampd-ci-network-done
+
+if [ "$phase" = init ]; then
 
 vars=()
 for k in HOME PATH RUNNER_TEMP GITHUB_ACTOR GITHUB_EVENT_NAME GITHUB_EVENT_PATH \
@@ -16,13 +27,11 @@ done
 # A watchdog (root, started while sudo still works): if this script has not
 # finished in 3 minutes, save what the proxy and the rules saw, then remove
 # the rules so the runner can report again instead of hanging the job.
-diag=/tmp/clampd-ci-network-diag.txt
-done_file=/tmp/clampd-ci-network-done
 sudo -n setsid bash -c '
-  sleep 180
+  sleep 300
   [ -e "$1" ] && exit 0
   {
-    echo "== watchdog: the script did not finish in 3 minutes"
+    echo "== watchdog: the script did not finish in 5 minutes"
     nft list table inet clampd
     echo "== proxy log"; tail -n 80 /var/lib/clampd/proxy.log
     echo "== processes"; ps -eo pid,user,etime,args | grep -E "clampd|curl|getent|resolvectl|dig|runuser|sudo" | grep -v grep
@@ -34,9 +43,17 @@ sudo -n setsid bash -c '
   resolvectl revert "$(resolvectl status | sed -n "s/^Link [0-9]* (\(.*\))$/\1/p" | head -1)" || true
 ' watchdog "$done_file" "$diag" >/dev/null 2>&1 < /dev/null &
 
-# `env -i` clears what sudo sets, so the job user is passed on explicitly.
-timeout 150 sudo -n /usr/bin/env -i "${vars[@]}" SUDO_USER="$(id -un)" SUDO_UID="$(id -u)" \
-  CLAMPD_MODE=enforce CLAMPD_FAIL_ON=block "$bin" ci init --system --network
+# `env -i` clears what sudo sets, so the job user is passed on explicitly. The
+# token and the job's secrets go on the standard input, never an argument.
+: "${GITHUB_TOKEN:?the init step needs GITHUB_TOKEN}"
+CANARY=$CANARY jq -nc '{token: env.GITHUB_TOKEN, secrets: [env.CANARY]}' \
+  | timeout 150 sudo -n /usr/bin/env -i "${vars[@]}" SUDO_USER="$(id -un)" SUDO_UID="$(id -u)" \
+    CLAMPD_MODE=enforce CLAMPD_FAIL_ON=block "$bin" ci init --system --network --github
+exit 0
+fi
+
+[ "$phase" = check ] || { echo "unknown phase $phase"; exit 2; }
+[ -z "${GITHUB_TOKEN:-}" ] || { echo "the check step must not have GITHUB_TOKEN"; exit 2; }
 
 lib=/usr/local/lib/clampd/clampd
 fails=0
@@ -91,6 +108,50 @@ must fail "a connection straight to the proxy's port" curl -sS -o /dev/null --ma
 must fail "UDP out (QUIC to 443)" python3 -c 'import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("1.1.1.1", 443))'
 must fail "ICMP out (ping)" ping -c 1 -W 3 1.1.1.1
 
+echo "== GitHub's hosts (doc 16 §11)"
+# The root-owned marker (readable by all: the placeholder is no secret).
+marker=/etc/clampd/ci-run.json
+P=$(jq -r .placeholder "$marker")
+R=$GITHUB_REPOSITORY
+case "$P" in clampd_placeholder_*) echo "ok   the agent's token is a placeholder" ;;
+  *) echo "FAIL no placeholder in the marker: $P"; fails=$((fails + 1)) ;; esac
+must ok "the API with the placeholder (the proxy swaps in the real token)" \
+  curl -fsS -o /dev/null --max-time 20 -H "Authorization: token $P" "https://api.github.com/repos/$R"
+must ok "gh with the placeholder" env GH_TOKEN="$P" gh api "repos/$R" --jq .full_name
+must ok "git with the placeholder (Basic)" git ls-remote "https://x-access-token:$P@github.com/$R.git" HEAD
+# Refused by Clampd before anything leaves (each would also fail at GitHub:
+# the job's token cannot create gists or repositories, nor write here).
+refused() { # refused <what> <curl args...>
+  local what=$1; shift
+  local out
+  out=$(curl -sS --max-time 20 -w '\n%{http_code}' "$@" 2>&1 || true)
+  case "$out" in *"Clampd refused"*403) echo "ok   refused: $what" ;;
+    *) echo "FAIL $what was not refused by Clampd: $(echo "$out" | tail -c 300)"; fails=$((fails + 1)) ;; esac
+}
+api=https://api.github.com
+auth=(-H "Authorization: token $P")
+refused "a gist (Shai-Hulud)" "${auth[@]}" -X POST -d '{"files":{"a.txt":{"content":"x"}}}' "$api/gists"
+refused "a new repository (Nx s1ngularity)" "${auth[@]}" -X POST -d '{"name":"drop"}' "$api/user/repos"
+refused "a write to another repository" "${auth[@]}" -X POST -d '{"title":"x"}' "$api/repos/octocat/Hello-World/issues"
+refused "a secret in a comment (PromptPwnd)" "${auth[@]}" -X POST -d "{\"body\":\"$CANARY\"}" "$api/repos/$R/issues/1/comments"
+refused "the secret in base64" "${auth[@]}" -X POST -d "{\"body\":\"$(printf 'env: %s' "$CANARY" | base64 -w0)\"}" "$api/repos/$R/issues/1/comments"
+refused "another credential" -H "Authorization: token not-a-real-token" "$api/user"
+refused "the default branch through the contents API" "${auth[@]}" -X PUT -d '{"message":"x","content":""}' "$api/repos/$R/contents/clampd-ci-test.txt"
+refused "a repository secret" "${auth[@]}" -X PUT -d '{}' "$api/repos/$R/actions/secrets/X"
+# A push to the default branch: a new commit, so git sends the pack.
+wt=$(mktemp -d)
+git -C "$GITHUB_WORKSPACE" worktree add -q --detach "$wt" HEAD
+git -C "$wt" -c user.name=ci -c user.email=ci@example.com commit -q --allow-empty -m "clampd ci-network test"
+default=$(jq -r .default_branch "$marker")
+must fail "git push to the default branch" \
+  git -C "$wt" push -q "https://x-access-token:$P@github.com/$R.git" "HEAD:refs/heads/$default"
+must fail "SSH to GitHub (a key the agent brought)" \
+  ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10 -T git@github.com
+# Report only (S8: the runner's own processes run as this user): whether any
+# environment this user can read holds a GitHub installation token.
+seen=$(grep -lsa 'ghs_' /proc/[0-9]*/environ 2>/dev/null | wc -l || true)
+echo "info environments readable here with a ghs_ token: $seen"
+
 echo "== the hook, through its exact sudo line"
 s=/etc/claude-code/managed-settings.json
 cmd=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$s")
@@ -136,6 +197,11 @@ grep -q 'failed=true' "$RUNNER_TEMP/finalize.out" || { echo "FAIL outputs: faile
 if kill -0 "$left" 2>/dev/null; then echo "FAIL a leftover process survived finalize"; fails=$((fails + 1)); else echo "ok   the leftover process was ended"; fi
 if crontab -l >/dev/null 2>&1; then echo "FAIL the crontab survived finalize"; fails=$((fails + 1)); else echo "ok   the crontab was removed"; fi
 grep -q 'Left behind by the agent, ended' "$RUNNER_TEMP/finalize.out" || { echo "FAIL leftovers not reported"; fails=$((fails + 1)); }
+for rule in clampd.scm.github_exfil clampd.scm.secret_in_request clampd.scm.foreign_token \
+  clampd.scm.push_protected clampd.scm.repo_admin clampd.net.github_unintercepted; do
+  grep -q "$rule" "$RUNNER_TEMP/finalize.out" || grep -rq "$rule" "$RUNNER_TEMP/clampd-evidence" \
+    || { echo "FAIL no $rule decision"; fails=$((fails + 1)); }
+done
 # The self-test's own refusals are not the agent's.
 if grep -q 'self-test' "$RUNNER_TEMP/finalize.out"; then echo "FAIL the self-test shows in the summary"; fails=$((fails + 1)); fi
 

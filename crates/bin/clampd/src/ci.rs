@@ -37,6 +37,11 @@ pub(crate) enum Command {
         /// and leave it root for Clampd's own two commands only (doc 16).
         #[arg(long, requires = "system")]
         network: bool,
+        /// Also decrypt GitHub's hosts and hold the real `GITHUB_TOKEN` in
+        /// the proxy (doc 16 §11): reads `{"token": ..., "secrets": ...}`
+        /// on the standard input; the agent gets a placeholder.
+        #[arg(long, requires = "network")]
+        github: bool,
     },
     /// After the agent: verify the evidence, write the job summary, prepare
     /// the evidence folder; exit 1 when the job should fail.
@@ -197,7 +202,32 @@ pub(crate) fn run(cmd: Command, out: &mut dyn Write) -> u8 {
         return 2;
     };
     match cmd {
-        Command::Init { system, network } => {
+        Command::Init {
+            system,
+            network,
+            github,
+        } => {
+            let creds = if github {
+                use std::io::Read;
+                let mut bytes = Vec::new();
+                let cap =
+                    u64::try_from(clampd_proxy::intercept::MAX_CREDENTIALS).unwrap_or(u64::MAX) + 1;
+                if let Err(e) = std::io::stdin().take(cap).read_to_end(&mut bytes) {
+                    let _ = writeln!(out, "clampd ci init: reading the credentials: {e}");
+                    return 2;
+                }
+                let parsed = clampd_proxy::intercept::Credentials::parse(&bytes);
+                bytes.fill(0);
+                match parsed {
+                    Ok(c) => Some(c),
+                    Err(e) => {
+                        let _ = writeln!(out, "clampd ci init: {e}");
+                        return 2;
+                    }
+                }
+            } else {
+                None
+            };
             let user = if network {
                 match crate::ci_network::job_user(&var) {
                     Ok(u) => Some(u),
@@ -213,6 +243,7 @@ pub(crate) fn run(cmd: Command, out: &mut dyn Write) -> u8 {
                 &inputs,
                 &Layout::new(system, Path::new("/"), &inputs.home),
                 user.as_ref(),
+                creds.as_ref(),
                 out,
             )
         }
@@ -240,6 +271,7 @@ pub(crate) fn init(
     i: &Inputs,
     l: &Layout,
     network: Option<&crate::ci_network::JobUser>,
+    github: Option<&clampd_proxy::intercept::Credentials>,
     out: &mut dyn Write,
 ) -> u8 {
     if i.agent_shell {
@@ -257,7 +289,7 @@ pub(crate) fn init(
         );
         return 1;
     }
-    match prepare(i, l, network, out) {
+    match prepare(i, l, network, github, out) {
         Ok(()) => 0,
         Err(e) => {
             let _ = writeln!(out, "clampd ci init: {e}");
@@ -270,6 +302,7 @@ fn prepare(
     i: &Inputs,
     l: &Layout,
     network: Option<&crate::ci_network::JobUser>,
+    github: Option<&clampd_proxy::intercept::Credentials>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let root = workspace::root_of(&i.workspace);
@@ -366,6 +399,17 @@ fn prepare(
         temp: i.temp.display().to_string(),
         agent_from: 0,
         fail_on: i.fail_on_text.clone(),
+        github: github.is_some(),
+        placeholder: if github.is_some() {
+            let b: [u8; 16] = clampd_hook::ids::random(i.now);
+            format!(
+                "clampd_placeholder_{}",
+                b.iter().map(|x| format!("{x:02x}")).collect::<String>()
+            )
+        } else {
+            String::new()
+        },
+        default_branch: ci::default_branch(&i.payload),
     };
     if let Some(dir) = l.marker.parent() {
         mkdir(dir, 0o755)?;
@@ -375,7 +419,7 @@ fn prepare(
 
     self_test(&command, &root)?;
     if let (Some(user), Some(bin)) = (network, &l.bin) {
-        crate::ci_network::init(user, bin, &crate::ci_network::Paths::system(), out)?;
+        crate::ci_network::init(user, bin, &crate::ci_network::Paths::system(), github, out)?;
         // From here on the records are the agent's (the self-test's are not).
         run.agent_from = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -560,6 +604,7 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
     } else {
         Vec::new()
     };
+
     let dir = l.state.join("evidence");
     let store = Store::open(&l.state.join("state.db")).ok();
     let (intact, chain) = match evidence::verify(&dir, None, store.as_ref()) {

@@ -312,6 +312,7 @@ pub(crate) fn init(
     _: &JobUser,
     _: &Path,
     _: &Paths,
+    _: Option<&clampd_proxy::intercept::Credentials>,
     _: &mut dyn std::io::Write,
 ) -> Result<(), String> {
     Err("--network needs Linux (a GitHub-hosted Ubuntu runner)".into())
@@ -394,6 +395,7 @@ mod linux {
         user: &JobUser,
         bin: &Path,
         paths: &Paths,
+        github: Option<&clampd_proxy::intercept::Credentials>,
         out: &mut dyn Write,
     ) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
@@ -437,13 +439,27 @@ mod linux {
             .arg(SocketAddr::new(upstream, 53).to_string())
             .env_clear()
             .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
-            .stdin(Stdio::null())
+            .stdin(if github.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(log)
             .stderr(err)
             .spawn()
             .map_err(|e| format!("start the proxy: {e}"))?;
         write_root(&paths.proxy_pid(), child.id().to_string().as_bytes(), 0o600)?;
-        let ready = Instant::now() + Duration::from_secs(10);
+        // The credentials, on a pipe only the proxy reads (never an
+        // argument, a variable or a file, doc 16 §11.2).
+        let mut child = child;
+        if let (Some(creds), Some(mut stdin)) = (github, child.stdin.take()) {
+            stdin
+                .write_all(creds.to_json().as_bytes())
+                .map_err(|e| format!("hand the proxy its credentials: {e}"))?;
+        }
+        // With GitHub's hosts the proxy reads the protected branches first.
+        let wait = if github.is_some() { 60 } else { 10 };
+        let ready = Instant::now() + Duration::from_secs(wait);
         let addr: SocketAddr = ([127, 0, 0, 1], PROXY_PORT).into();
         while TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_err() {
             if Instant::now() > ready {
@@ -456,6 +472,25 @@ mod linux {
             out,
             "Network: the proxy is listening; names resolve through it, then {upstream} ({link})."
         );
+        // The job CA's certificate in the system store, so the agent's
+        // tools trust the proxy for GitHub's hosts (doc 16 §11.1). It stays
+        // until the runner is gone: the rules do too, so later steps still
+        // reach GitHub through the proxy; the key never left its memory and
+        // the certificate expires in hours.
+        if github.is_some() {
+            std::fs::copy(clampd_hook::ci::JOB_CA_PEM, clampd_hook::ci::JOB_CA_CERT)
+                .map_err(|e| format!("install the job CA: {e}"))?;
+            std::fs::set_permissions(
+                clampd_hook::ci::JOB_CA_CERT,
+                std::fs::Permissions::from_mode(0o644),
+            )
+            .map_err(|e| e.to_string())?;
+            run("update-ca-certificates", &[], None)?;
+            let _ = writeln!(
+                out,
+                "GitHub: requests to GitHub's hosts are decrypted and decided one by one; the agent's token is a placeholder."
+            );
+        }
 
         // 3. The rules.
         let resolved = run("id", &["-u", "systemd-resolve"], None)
