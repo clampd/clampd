@@ -11,6 +11,7 @@
 //! - [`resolver`]: the job's DNS resolver: decide each name, remember answers.
 //! - [`checks`]: decisions and records through the hook.
 
+pub mod ca;
 pub mod checks;
 pub mod connect;
 pub mod dest;
