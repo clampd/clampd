@@ -205,6 +205,22 @@ fn record_fails(local: &Local, env: &Env, client: Client, fails: &[Fail]) {
     }
 }
 
+/// The built-in packs' `redact` detectors, the CI pack included: what the
+/// CI proxy searches request bodies to GitHub with (doc 16 §11.3a). No user
+/// or repository layer: in network mode those are files the agent can
+/// change.
+#[must_use]
+pub fn builtin_redactor() -> Option<Redactor> {
+    let mut policy = workspace::policy(&[]);
+    if let Some(p) = clampd_policy::load::Pack::builtin(CI_PACK) {
+        policy.packs.insert(1.min(policy.packs.len()), p);
+    }
+    policy
+        .sources(None)
+        .ok()
+        .and_then(|s| Redactor::compile(&s.detectors).ok())
+}
+
 /// The `redact` detectors of the user's policy and a trusted repository's,
 /// with the built-in packs. An untrusted repository's layer is left out: a
 /// pattern from it could mask (hide) output the user needs.

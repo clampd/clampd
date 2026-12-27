@@ -10,7 +10,12 @@ repository.workspace = true
 [dependencies]
 aho-corasick = "1.1.5"
 base64 = "0.23.1"
+bytes = "1.12.2"
+clampd-engine.workspace = true
 clampd-hook.workspace = true
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
 miniz_oxide = "0.9.1"
 rcgen = { version = "0.14.12", default-features = false, features = ["ring", "pem"] }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12", "logging"] }
@@ -19,6 +24,7 @@ socket2 = "0.6"
 time = "0.3.55"
 tokio = { version = "1", features = ["net", "io-util", "rt-multi-thread", "macros", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1.0.12"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0.30", default-features = false, features = ["socket", "net"] }

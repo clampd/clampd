@@ -11,6 +11,8 @@ use clampd_hook::protocol::{Answer, HookCall};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::connect::{Closed, Connection, to_call};
+use crate::github;
+use crate::intercept::{self, GitHub, Target};
 use crate::resolver::Resolved;
 use crate::sni::{Sni, server_name};
 
@@ -37,6 +39,16 @@ pub const SNI_MISMATCH: &str = "net.sni_mismatch";
 /// names the rule).
 pub const REFUSED: &str = "refused by the policy";
 
+/// Names whose addresses are GitHub's, for the check on traffic the proxy
+/// does not decrypt (SSH is `ssh.github.com` on 443, or github.com on 22).
+const GITHUB_NAMES: [&str; 5] = [
+    "github.com",
+    "api.github.com",
+    "uploads.github.com",
+    "codeload.github.com",
+    "ssh.github.com",
+];
+
 /// The ClientHello is read from at most this many bytes.
 const PEEK_MAX: usize = 16 * 1024;
 
@@ -48,6 +60,8 @@ pub struct Proxy {
     /// The job resolver's answers: a connection naming a host must go to an
     /// IP it gave for that host (doc 16 §10.2). `None`: no name check.
     resolved: Option<Arc<Resolved>>,
+    /// GitHub's hosts, decrypted (doc 16 §11). `None`: tunnelled as any.
+    github: Option<Arc<GitHub>>,
     /// How long to wait for the client's first bytes. A client that waits
     /// for the server to speak first is decided on its IP alone.
     pub peek_timeout: Duration,
@@ -74,6 +88,7 @@ impl Proxy {
             cwd,
             dest,
             resolved: None,
+            github: None,
             peek_timeout: Duration::from_secs(5),
             connect_timeout: Duration::from_secs(10),
         }
@@ -83,6 +98,13 @@ impl Proxy {
     #[must_use]
     pub fn with_resolved(mut self, resolved: Arc<Resolved>) -> Self {
         self.resolved = Some(resolved);
+        self
+    }
+
+    /// Decrypt GitHub's hosts and decide each request (doc 16 §11).
+    #[must_use]
+    pub fn with_github(mut self, github: Arc<GitHub>) -> Self {
+        self.github = Some(github);
         self
     }
 
@@ -131,6 +153,35 @@ impl Proxy {
         if !self.allowed(&conn, &checks).await {
             checks.failed(Some(&conn), REFUSED);
             return reset(stream);
+        }
+        // GitHub's hosts over HTTPS: decrypted, each request decided.
+        if let (Some(gh), Some(host)) = (&self.github, &conn.name)
+            && github::is_github(host)
+            && dest.port() == 443
+        {
+            let target = Target {
+                host: host.to_ascii_lowercase(),
+                dest,
+                session: self.session.clone(),
+                cwd: self.cwd.clone(),
+            };
+            let started = Instant::now();
+            if let Err(e) =
+                intercept::serve(Arc::clone(gh), stream, target, Arc::clone(&checks)).await
+            {
+                checks.failed(Some(&conn), &e);
+                return;
+            }
+            let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            checks.closed(
+                &conn,
+                &Closed {
+                    bytes_out: 0,
+                    bytes_in: 0,
+                    ms,
+                },
+            );
+            return;
         }
         let upstream =
             match tokio::time::timeout(self.connect_timeout, TcpStream::connect(dest)).await {
@@ -200,6 +251,19 @@ impl Proxy {
             // (DNS over HTTPS), domain fronting: the name says one host,
             // the IP was never given for it here.
             call.facts.push((SNI_MISMATCH.into(), "unresolved".into()));
+        }
+        // GitHub's addresses, but not HTTPS to one of its hosts: SSH with a
+        // key the agent brought, or another name at GitHub's address. The
+        // rules above would never see it (doc 16 §11.3).
+        if let (Some(_), Some(r)) = (&self.github, &self.resolved) {
+            let decrypted = conn
+                .name
+                .as_deref()
+                .is_some_and(|n| github::is_github(n) && conn.dest.port() == 443);
+            if !decrypted && r.gave_any(&GITHUB_NAMES, conn.dest.ip()) {
+                call.facts
+                    .push((intercept::FACT.into(), "not_intercepted".into()));
+            }
         }
         let c = Arc::clone(checks);
         match tokio::task::spawn_blocking(move || c.decide(&call)).await {
@@ -389,6 +453,71 @@ mod tests {
             .collect();
         // Resolved to this IP; resolved, but elsewhere (fronting); never.
         assert_eq!(flagged, [false, true, true]);
+    }
+
+    #[tokio::test]
+    async fn traffic_to_githubs_addresses_the_proxy_cannot_read_is_flagged() {
+        use crate::ca::JobCa;
+        use crate::github::{Job, Secrets};
+        let up = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up_addr = up.local_addr().unwrap();
+        tokio::spawn(async move { while up.accept().await.is_ok() {} });
+        let resolved = Arc::new(Resolved::default());
+        // GitHub's address, as this job resolved it; another host elsewhere.
+        resolved.remember("github.com", &[up_addr.ip()]);
+        resolved.remember("evil.example", &[up_addr.ip()]);
+        let gh = GitHub::new(
+            JobCa::new(1_798_400_000, "o/r#1.1").unwrap(),
+            "real".into(),
+            "placeholder".into(),
+            Job::default(),
+            Secrets::new([]),
+            None,
+        )
+        .unwrap();
+        let fake = Arc::new(Fake::default());
+        let lst = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = lst.local_addr().unwrap();
+        let mut proxy = Proxy::new("gha:1:1".into(), None, Box::new(move |_| Ok(up_addr)))
+            .with_resolved(resolved)
+            .with_github(Arc::new(gh));
+        proxy.peek_timeout = Duration::from_millis(200);
+        tokio::spawn(Arc::new(proxy).serve(lst, Arc::clone(&fake)));
+        // Not port 443, so not decrypted: github.com's name, another name at
+        // its address, and a client that says nothing first (SSH).
+        for first in [Some(&b"github.com"[..]), Some(b"evil.example"), None] {
+            let mut c = TcpStream::connect(addr).await.unwrap();
+            if let Some(name) = first {
+                c.write_all(&hello(name)).await.unwrap();
+            }
+            let mut b = [0u8; 1];
+            let _ = tokio::time::timeout(Duration::from_millis(500), c.read(&mut b)).await;
+        }
+        settle().await;
+        let calls = fake.calls.lock().unwrap();
+        assert_eq!(calls.len(), 3);
+        for c in calls.iter() {
+            assert!(
+                c.facts
+                    .contains(&(intercept::FACT.into(), "not_intercepted".into())),
+                "{:?}",
+                c.args
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn without_github_nothing_is_flagged_as_not_intercepted() {
+        let fake = Arc::new(Fake::default());
+        let resolved = Arc::new(Resolved::default());
+        resolved.remember("github.com", &["127.0.0.1".parse().unwrap()]);
+        let (addr, _) = setup_with(Arc::clone(&fake), Duration::from_secs(2), Some(resolved)).await;
+        let mut c = TcpStream::connect(addr).await.unwrap();
+        c.write_all(&hello(b"github.com")).await.unwrap();
+        let mut b = [0u8; 1];
+        let _ = c.read(&mut b).await;
+        settle().await;
+        assert!(fake.calls.lock().unwrap()[0].facts.is_empty());
     }
 
     #[tokio::test]

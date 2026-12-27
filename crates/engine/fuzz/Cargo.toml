@@ -130,3 +130,10 @@ path = "fuzz_targets/proxy_dns.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "proxy_github"
+path = "fuzz_targets/proxy_github.rs"
+test = false
+doc = false
+bench = false

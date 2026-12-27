@@ -17,6 +17,7 @@ pub mod connect;
 pub mod dest;
 pub mod dns;
 pub mod github;
+pub mod intercept;
 pub mod relay;
 pub mod resolver;
 pub mod sni;

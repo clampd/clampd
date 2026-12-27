@@ -70,6 +70,18 @@ impl Resolved {
             .is_ok_and(|n| n.get(name).is_some_and(|s| s.contains(&ip)))
     }
 
+    /// Whether this resolver gave `ip` for any of `names`: is this address
+    /// one of GitHub's, as this job resolved them (doc 16 §11.3).
+    #[must_use]
+    pub fn gave_any(&self, names: &[&str], ip: IpAddr) -> bool {
+        let ip = canonical(ip);
+        self.names.lock().is_ok_and(|n| {
+            names
+                .iter()
+                .any(|name| n.get(*name).is_some_and(|s| s.contains(&ip)))
+        })
+    }
+
     /// Remember the names of a hosts file (`/etc/hosts`, read at start):
     /// the system resolves them without asking any resolver.
     pub fn seed_hosts(&self, text: &str) {

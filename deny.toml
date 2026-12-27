@@ -23,6 +23,14 @@ allow = [
     "CC0-1.0",
 ]
 
+# Mozilla's root certificates, as data (doc 16 §11.1: the CI proxy checks
+# GitHub's certificate against these, never the system store, where the job
+# CA is installed). Maintainer, 2026-12-28: allowed for this crate only;
+# its notice is in NOTICE.
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
