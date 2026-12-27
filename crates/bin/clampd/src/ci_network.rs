@@ -104,6 +104,11 @@ pub(crate) fn listed_commands(text: &str) -> Vec<String> {
 ///   UDP (QUIC, DNS to a server of its own), ICMP, IPv6 (the proxy listens
 ///   on IPv4; runners have no IPv6 route, S8).
 /// - Loopback stays open: the job's own services, the proxy and resolver.
+/// - The filter accepts what the nat chain redirected (`ct status dnat`):
+///   it still sees the packet's first route, not loopback (first CI run).
+///   It also accepts packets of connections already established, such as
+///   the runner's own from before the rules; a new connection only becomes
+///   established if its first packet was let through.
 pub(crate) fn ruleset(uid: u32, resolved: Option<u32>) -> String {
     let resolved_rule = resolved.map_or_else(String::new, |r| {
         format!(
@@ -129,6 +134,8 @@ pub(crate) fn ruleset(uid: u32, resolved: Option<u32>) -> String {
          \x20   type filter hook output priority 0; policy accept;\n\
          {resolved_rule}\
          \x20   meta skuid != {uid} accept\n\
+         \x20   ct state established,related accept\n\
+         \x20   ct status dnat accept\n\
          \x20   oif \"lo\" accept\n\
          \x20   counter name dropped drop\n\
          \x20 }}\n\
@@ -715,6 +722,12 @@ mod tests {
             filter.find("oif \"lo\" accept").unwrap()
                 < filter.find("counter name dropped drop").unwrap()
         );
+        // Redirected packets and established connections are let through
+        // before the drop (the filter still sees a redirected packet's
+        // first route, not loopback).
+        let drop = filter.find("counter name dropped drop").unwrap();
+        assert!(filter.find("ct status dnat accept").unwrap() < drop);
+        assert!(filter.find("ct state established,related accept").unwrap() < drop);
         assert!(!ruleset(1001, None).contains("skuid 990"));
     }
 
