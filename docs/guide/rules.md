@@ -71,6 +71,13 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.scm.post` | Posts text to a code host (pull request, issue, comment, release, gist) | note | recorded | recorded | `clampd.combo.secret_out_attended`, `clampd.combo.secret_out_unattended` | - |
 | `clampd.scm.ci_config` | Changes CI pipeline configuration | watch | recorded | held | - | - |
 | `clampd.scm.workflow_injection` | CI workflow that runs untrusted pull-request input | guard | held for you | blocked | - | Pass pull-request fields through env variables, and do not check out PR code in pull_request_target jobs. |
+| `clampd.scm.github_exfil` | A write to GitHub outside this job's repository | guard | held for you | blocked | - | This job may write only to its own repository. Creating gists, repositories or forks, writing to another repository, and requests the proxy could not read in full are refused. |
+| `clampd.scm.push_protected` | A push to the default branch, a protected branch or a tag | guard | held for you | blocked | - | Push to a new branch and open a pull request; the default branch, protected branches and tags are not pushed to from this job. |
+| `clampd.scm.repo_admin` | Changing a repository's secrets, keys, webhooks or collaborators | guard | held for you | blocked | - | Repository secrets, variables, deploy keys, webhooks, collaborators and settings are not changed from this job. |
+| `clampd.scm.merge` | Merging a pull request | guard | held for you | blocked | - | A person merges pull requests; leave this one open for review. |
+| `clampd.scm.foreign_token` | A GitHub request with a credential other than the job's | guard | held for you | blocked | - | Use the job's GITHUB_TOKEN as it is set; other GitHub credentials are refused. |
+| `clampd.scm.secret_in_request` | A secret in a request to GitHub | guard | held for you | blocked | - | This request carries one of the job's secret values, or a credential, in its body. Remove it; secrets are never written to issues, comments, pull requests or commits. |
+| `clampd.net.github_unintercepted` | Traffic to GitHub's addresses the proxy cannot read | guard | held for you | blocked | - | Reach GitHub over HTTPS by name (github.com, api.github.com); SSH and other protocols to GitHub are refused in this job. |
 
 ## Shell
 
@@ -160,6 +167,7 @@ Each tool call is checked as one of these classes. A tool Clampd has no map for 
 | `fs.delete` | Delete a file or directory |  |  |
 | `net.http` | Make an HTTP request | `WebFetch` |  |
 | `net.connect` | A network connection a process opened, seen by the proxy (doc 16) |  |  |
+| `net.github` | A request to GitHub's own hosts, decrypted by the CI proxy (doc 16 §11) |  |  |
 | `net.resolve` | A DNS name a process looked up, seen by the job's resolver (doc 16) |  |  |
 | `net.search` | Search the web; results are untrusted input | `WebSearch`, `ReadMcpResourceTool`, `ReadNotifications` |  |
 | `db.query` | Read from a database |  |  |

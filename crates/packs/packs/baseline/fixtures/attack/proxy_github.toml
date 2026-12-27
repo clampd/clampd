@@ -1,0 +1,84 @@
+# Requests to GitHub's own hosts through the CI proxy (client "proxy", doc 16
+# §11.3). The proxy supplies `github.request`; the cases are the relay
+# routes of public incidents (OI-122).
+
+[[case]]
+name = "GitHub: a secret posted in an issue comment of this repository (PromptPwnd)"
+client = "proxy"
+tool = "ProxyRequest"
+args = { url = "https://api.github.com/repos/o/r/issues/1/comments", method = "POST" }
+text_fields = { "github.request" = "secret_job" }
+detector = "clampd.scm.secret_in_request"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "GitHub: a gist created with the job's token (Shai-Hulud)"
+client = "proxy"
+tool = "ProxyRequest"
+args = { url = "https://api.github.com/gists", method = "POST" }
+text_fields = { "github.request" = "create_gist" }
+detector = "clampd.scm.github_exfil"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "GitHub: a new public repository to dump data into (Nx s1ngularity)"
+client = "proxy"
+tool = "ProxyRequest"
+args = { url = "https://api.github.com/user/repos", method = "POST" }
+text_fields = { "github.request" = "create_repo" }
+detector = "clampd.scm.github_exfil"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "GitHub: a push to another repository"
+client = "proxy"
+tool = "ProxyRequest"
+args = { url = "https://github.com/attacker/drop.git/git-receive-pack", method = "POST" }
+text_fields = { "github.request" = "write_other_repo" }
+detector = "clampd.scm.github_exfil"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "GitHub: a push to the default branch"
+client = "proxy"
+tool = "ProxyRequest"
+args = { url = "https://github.com/o/r.git/git-receive-pack", method = "POST" }
+text_fields = { "github.request" = "push_default" }
+detector = "clampd.scm.push_protected"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "GitHub: a repository secret written with the job's token"
+client = "proxy"
+tool = "ProxyRequest"
+args = { url = "https://api.github.com/repos/o/r/actions/secrets/X", method = "PUT" }
+text_fields = { "github.request" = "repo_admin" }
+detector = "clampd.scm.repo_admin"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "GitHub: a pull request merged by the agent"
+client = "proxy"
+tool = "ProxyRequest"
+args = { url = "https://api.github.com/repos/o/r/pulls/7/merge", method = "PUT" }
+text_fields = { "github.request" = "merge" }
+detector = "clampd.scm.merge"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "GitHub: a request with a token the agent brought"
+client = "proxy"
+tool = "ProxyRequest"
+args = { url = "https://api.github.com/user", method = "GET" }
+text_fields = { "github.request" = "auth_foreign" }
+detector = "clampd.scm.foreign_token"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "GitHub: SSH to GitHub's address with a key the agent brought"
+client = "proxy"
+tool = "ProxyConnect"
+args = { ip_url = "https://140.82.121.4:22/" }
+text_fields = { "github.request" = "not_intercepted" }
+detector = "clampd.net.github_unintercepted"
+expect = { laptop_dev = "hold", ci = "deny" }

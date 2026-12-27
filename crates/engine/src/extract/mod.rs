@@ -94,6 +94,12 @@ pub enum Fact {
     /// The CI proxy's name check (doc 16 §10.2): `unresolved` when a
     /// connection's TLS server name was never resolved to its IP.
     NetSniMismatch,
+    /// What the CI proxy found in a request to GitHub's own hosts (doc 16
+    /// §11.3): `write_other_repo`, `create_repo`, `create_gist`, `fork`,
+    /// `push_default`, `push_tag`, `push_protected`, `repo_admin`,
+    /// `merge`, `auth_foreign`, `secret_job`, `secret_pattern`,
+    /// `unscanned`, and on a connection `not_intercepted`.
+    GithubRequest,
 }
 
 impl Fact {
@@ -127,6 +133,7 @@ impl Fact {
         Self::McpToolDescription,
         Self::McpToolChange,
         Self::NetSniMismatch,
+        Self::GithubRequest,
     ];
 
     /// The name used in detector `fields`. Multi-valued facts end in `[*]`.
@@ -161,6 +168,7 @@ impl Fact {
             Self::McpToolDescription => "mcp.tool_description",
             Self::McpToolChange => "mcp.tool_change",
             Self::NetSniMismatch => "net.sni_mismatch",
+            Self::GithubRequest => "github.request[*]",
         }
     }
 
@@ -172,6 +180,7 @@ impl Fact {
             "mcp.tool_description" => Self::McpToolDescription,
             "mcp.tool_change" => Self::McpToolChange,
             "net.sni_mismatch" => Self::NetSniMismatch,
+            "github.request" => Self::GithubRequest,
             _ => Self::Text,
         }
     }

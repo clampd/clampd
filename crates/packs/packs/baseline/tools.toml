@@ -1067,3 +1067,10 @@ action = "net.connect"
 client = "proxy"
 name = "ProxyResolve"
 action = "net.resolve"
+
+# Requests to GitHub's own hosts (doc 16 §11): the proxy decrypts these and
+# decides each request, with what it found in `github.request`.
+[[tool]]
+client = "proxy"
+name = "ProxyRequest"
+action = "net.github"

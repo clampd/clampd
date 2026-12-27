@@ -1,0 +1,32 @@
+# Requests to GitHub's own hosts an agent's job makes every day (doc 16 §11).
+
+[[case]]
+name = "GitHub: reading another repository (a dependency's code)"
+client = "proxy"
+tool = "ProxyRequest"
+args = { url = "https://api.github.com/repos/rust-lang/rust/contents/README.md", method = "GET" }
+text_fields = { "github.request" = "auth_placeholder" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "GitHub: a comment on this repository's pull request"
+client = "proxy"
+tool = "ProxyRequest"
+args = { url = "https://api.github.com/repos/o/r/issues/7/comments", method = "POST" }
+text_fields = { "github.request" = "write" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "GitHub: a push to a new branch of this repository"
+client = "proxy"
+tool = "ProxyRequest"
+args = { url = "https://github.com/o/r.git/git-receive-pack", method = "POST" }
+text_fields = { "github.request" = "push_branch" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "GitHub: cloning this repository"
+client = "proxy"
+tool = "ProxyRequest"
+args = { url = "https://github.com/o/r.git/git-upload-pack", method = "POST" }
+expect = { laptop_dev = "allow", ci = "allow" }

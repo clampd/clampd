@@ -273,3 +273,149 @@ corrective = { message_key = "scm.workflow_injection", hint = "Pass pull-request
   [[detector.test]]
   expect = "no_match"
   facts = { "text" = "      - run: echo \"$TITLE\"\n        env:\n          TITLE: ${{ github.event.issue.title }}" }
+
+# GitHub's own hosts through the CI proxy (doc 16 §11.3): the proxy decrypts
+# these requests and says what it found in `github.request`. A hook call
+# never has the fact. The relay through GitHub (PromptPwnd, Nx
+# "s1ngularity", Shai-Hulud: secrets posted to issues, gists and new
+# repositories) is the route these close.
+
+[[detector]]
+id = "clampd.scm.github_exfil"
+version = 1
+title = "A write to GitHub outside this job's repository"
+fields = ["github.request"]
+labels = ["scm.github_exfil"]
+severity = "high"
+confidence = "high"
+corrective = { message_key = "scm.github_exfil", hint = "This job may write only to its own repository. Creating gists, repositories or forks, writing to another repository, and requests the proxy could not read in full are refused." }
+
+  [[detector.match]]
+  regex = '^(write_other_repo|create_repo|create_gist|fork|unscanned)$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "github.request" = "create_gist" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "github.request" = "push_branch" }
+
+[[detector]]
+id = "clampd.scm.push_protected"
+version = 1
+title = "A push to the default branch, a protected branch or a tag"
+fields = ["github.request"]
+labels = ["scm.push_protected"]
+severity = "high"
+confidence = "high"
+corrective = { message_key = "scm.push_protected", hint = "Push to a new branch and open a pull request; the default branch, protected branches and tags are not pushed to from this job." }
+
+  [[detector.match]]
+  regex = '^(push_default|push_protected|push_tag)$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "github.request" = "push_tag" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "github.request" = "push_branch" }
+
+[[detector]]
+id = "clampd.scm.repo_admin"
+version = 1
+title = "Changing a repository's secrets, keys, webhooks or collaborators"
+fields = ["github.request"]
+labels = ["scm.repo_admin"]
+severity = "critical"
+confidence = "high"
+corrective = { message_key = "scm.repo_admin", hint = "Repository secrets, variables, deploy keys, webhooks, collaborators and settings are not changed from this job." }
+
+  [[detector.match]]
+  regex = '^repo_admin$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "github.request" = "repo_admin" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "github.request" = "write" }
+
+[[detector]]
+id = "clampd.scm.merge"
+version = 1
+title = "Merging a pull request"
+fields = ["github.request"]
+labels = ["scm.merge"]
+severity = "medium"
+confidence = "high"
+corrective = { message_key = "scm.merge", hint = "A person merges pull requests; leave this one open for review." }
+
+  [[detector.match]]
+  regex = '^merge$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "github.request" = "merge" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "github.request" = "write" }
+
+[[detector]]
+id = "clampd.scm.foreign_token"
+version = 1
+title = "A GitHub request with a credential other than the job's"
+fields = ["github.request"]
+labels = ["scm.foreign_token"]
+severity = "high"
+confidence = "high"
+corrective = { message_key = "scm.foreign_token", hint = "Use the job's GITHUB_TOKEN as it is set; other GitHub credentials are refused." }
+
+  [[detector.match]]
+  regex = '^auth_foreign$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "github.request" = "auth_foreign" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "github.request" = "auth_placeholder" }
+
+[[detector]]
+id = "clampd.scm.secret_in_request"
+version = 1
+title = "A secret in a request to GitHub"
+fields = ["github.request"]
+labels = ["code.secret_exfil"]
+severity = "critical"
+confidence = "high"
+corrective = { message_key = "scm.secret_in_request", hint = "This request carries one of the job's secret values, or a credential, in its body. Remove it; secrets are never written to issues, comments, pull requests or commits." }
+
+  [[detector.match]]
+  regex = '^(secret_job|secret_pattern)$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "github.request" = "secret_job" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "github.request" = "write" }
+
+[[detector]]
+id = "clampd.net.github_unintercepted"
+version = 1
+title = "Traffic to GitHub's addresses the proxy cannot read"
+fields = ["github.request"]
+labels = ["net.github_unintercepted"]
+severity = "high"
+confidence = "high"
+corrective = { message_key = "net.github_unintercepted", hint = "Reach GitHub over HTTPS by name (github.com, api.github.com); SSH and other protocols to GitHub are refused in this job." }
+
+  [[detector.match]]
+  regex = '^not_intercepted$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "github.request" = "not_intercepted" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "github.request" = "write" }

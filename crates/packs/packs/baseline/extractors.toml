@@ -78,6 +78,12 @@ bind = [{ pointer = "/url", parser = "url" }, { pointer = "/ip_url", parser = "u
 tool = "ProxyResolve"
 bind = [{ pointer = "/url", parser = "url" }]
 
+# A request to GitHub's hosts (doc 16 §11): the URL, so url.host and
+# url.path hold them.
+[[extractor]]
+tool = "ProxyRequest"
+bind = [{ pointer = "/url", parser = "url" }]
+
 # Monitor runs a command with Bash's permission rules, or opens a WebSocket.
 [[extractor]]
 tool = "Monitor"
