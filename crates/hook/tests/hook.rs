@@ -1258,3 +1258,92 @@ fn a_running_wrapper_decides_calls_to_its_wrapped_server() {
     drop(held);
     assert!(call().is_some(), "wrapper gone");
 }
+
+// ---------------------------------- egress: allowlist (doc 16 §12.3)
+
+fn connect(h: &H, name: Option<&str>) -> clampd_hook::protocol::Answer {
+    let mut args = json!({ "ip_url": "https://192.0.2.20:443/" });
+    if let Some(n) = name {
+        args["url"] = json!(format!("https://{n}:443/"));
+    }
+    let call = clampd_hook::protocol::HookCall {
+        client: Client::Proxy,
+        session: "ses_egress".into(),
+        tool_use_id: None,
+        tool: "ProxyConnect".into(),
+        args,
+        cwd: Some(h.project.display().to_string()),
+        permission_mode: None,
+        via_claude_settings: false,
+        facts: vec![("net.name".into(), name.unwrap_or("-").into())],
+    };
+    run::decide(&call, &h.env)
+}
+
+#[test]
+fn egress_allowlist_reaches_listed_hosts_and_the_workflows_only() {
+    use clampd_hook::protocol::Answer;
+    let mut h = h();
+    let mut run = ci_run();
+    run.network = true;
+    h.env.ci = Some(run.clone());
+    // record: any host that no other rule refuses.
+    assert_eq!(connect(&h, Some("docs.example.org")), Answer::Allow);
+
+    run.egress = "allowlist".into();
+    run.allow_hosts = vec!["docs.example.org".into()];
+    h.env.ci = Some(run.clone());
+    for listed in [
+        "api.github.com",
+        "registry.npmjs.org",
+        "docs.example.org",
+        "a.docs.example.org",
+    ] {
+        assert_eq!(connect(&h, Some(listed)), Answer::Allow, "{listed}");
+    }
+    for unlisted in [
+        Some("other.example.org"),
+        Some("productionresultssa77.blob.core.windows.net"),
+        None,
+    ] {
+        match connect(&h, unlisted) {
+            Answer::Deny(r) => assert!(
+                r.contains("egress.unlisted") || r.contains("egress_unlisted"),
+                "{r}"
+            ),
+            a => panic!("{unlisted:?}: {a:?}"),
+        }
+    }
+
+    // After `ci finalize`: record again, for the evidence upload.
+    run.egress = "record".into();
+    h.env.ci = Some(run);
+    assert_eq!(
+        connect(&h, Some("productionresultssa19.blob.core.windows.net")),
+        Answer::Allow
+    );
+}
+
+#[test]
+fn allow_hosts_are_host_names_only() {
+    use clampd_hook::ci::allow_host;
+    assert_eq!(
+        allow_host("Docs.Example.org").as_deref(),
+        Some("docs.example.org")
+    );
+    assert_eq!(allow_host("*.example.com").as_deref(), Some("example.com"));
+    for bad in [
+        "",
+        "localhost",
+        "192.0.2.1",
+        "a..b",
+        "-a.b",
+        "a b.c",
+        "x.y/z",
+        "[::1]",
+        ".",
+        "*.",
+    ] {
+        assert_eq!(allow_host(bad), None, "{bad}");
+    }
+}

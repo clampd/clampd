@@ -249,6 +249,24 @@ async fn the_placeholder_becomes_the_real_token_upstream_and_never_comes_back() 
 }
 
 #[tokio::test]
+async fn the_jobs_own_token_is_decided_and_passed_on_as_it_came() {
+    let r = rig().await;
+    let mut s = connect(&r).await;
+    let job = format!("token {REAL}");
+    let (status, body) = send(&mut s, "GET", "/repos/o/r", Some(&job), "", HOST).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, format!("token {REAL} GET /repos/o/r 0"));
+    let calls = r.checks.calls.lock().unwrap();
+    assert!(
+        calls
+            .last()
+            .unwrap()
+            .facts
+            .contains(&(FACT.into(), "auth_job".into()))
+    );
+}
+
+#[tokio::test]
 async fn refused_requests_never_reach_github() {
     let r = rig().await;
     let mut s = connect(&r).await;

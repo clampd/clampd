@@ -61,7 +61,12 @@ pub fn to_call(conn: &Connection, session: &str, cwd: Option<&str>) -> HookCall 
         cwd: cwd.map(str::to_owned),
         permission_mode: None,
         via_claude_settings: false,
-        facts: Vec::new(),
+        // The name alone, for rules on names (`egress: allowlist`): the
+        // address is in `ip_url` (doc 16 §12.3).
+        facts: vec![(
+            "net.name".to_owned(),
+            conn.name.clone().unwrap_or_else(|| "-".to_owned()),
+        )],
     }
 }
 

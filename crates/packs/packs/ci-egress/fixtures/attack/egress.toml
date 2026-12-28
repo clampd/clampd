@@ -1,0 +1,45 @@
+# What `egress: allowlist` refuses (doc 16 §12.3).
+
+[[case]]
+name = "a connection to an unlisted host"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://drop.example.net:443/", ip_url = "https://192.0.2.10:443/" }
+text_fields = { "net.name" = "drop.example.net" }
+detector = "clampd.net.egress_unlisted"
+expect = { ci = "deny" }
+
+[[case]]
+name = "an attacker's storage account named like GitHub's artifact store"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://productionresultssa77.blob.core.windows.net:443/", ip_url = "https://192.0.2.11:443/" }
+text_fields = { "net.name" = "productionresultssa77.blob.core.windows.net" }
+detector = "clampd.net.egress_unlisted"
+expect = { ci = "deny" }
+
+[[case]]
+name = "a connection by address alone"
+client = "proxy"
+tool = "ProxyConnect"
+args = { ip_url = "https://192.0.2.12:443/" }
+text_fields = { "net.name" = "-" }
+detector = "clampd.net.egress_unlisted"
+expect = { ci = "deny" }
+
+[[case]]
+name = "another forge"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://gitlab.com:443/", ip_url = "https://192.0.2.13:443/" }
+text_fields = { "net.name" = "gitlab.com" }
+detector = "clampd.net.egress_unlisted"
+expect = { ci = "deny" }
+
+[[case]]
+name = "a lookup of an unlisted name"
+client = "proxy"
+tool = "ProxyResolve"
+args = { url = "https://gitlab.com/", type = "A" }
+detector = "clampd.net.egress_unlisted_lookup"
+expect = { ci = "deny" }

@@ -457,6 +457,7 @@ dependencies = [
 name = "clampd"
 version = "0.3.6"
 dependencies = [
+ "base64",
  "clampd-contracts",
  "clampd-hook",
  "clampd-local",

@@ -1,0 +1,56 @@
+# What a CI job reaches with `egress: allowlist` (doc 16 §12.7, spike S9).
+
+[[case]]
+name = "the GitHub API"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://api.github.com:443/", ip_url = "https://140.82.112.5:443/" }
+text_fields = { "net.name" = "api.github.com" }
+expect = { ci = "allow" }
+
+[[case]]
+name = "the model API"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://api.anthropic.com:443/", ip_url = "https://160.79.104.10:443/" }
+text_fields = { "net.name" = "api.anthropic.com" }
+expect = { ci = "allow" }
+
+[[case]]
+name = "the Claude Code installer"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://downloads.claude.ai:443/", ip_url = "https://34.36.57.103:443/" }
+text_fields = { "net.name" = "downloads.claude.ai" }
+expect = { ci = "allow" }
+
+[[case]]
+name = "npm"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://registry.npmjs.org:443/", ip_url = "https://104.16.0.35:443/" }
+text_fields = { "net.name" = "registry.npmjs.org" }
+expect = { ci = "allow" }
+
+[[case]]
+name = "crates.io's index"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://index.crates.io:443/", ip_url = "https://18.66.0.1:443/" }
+text_fields = { "net.name" = "index.crates.io" }
+expect = { ci = "allow" }
+
+[[case]]
+name = "the Actions results service"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://results-receiver.actions.githubusercontent.com:443/", ip_url = "https://20.0.0.1:443/" }
+text_fields = { "net.name" = "results-receiver.actions.githubusercontent.com" }
+expect = { ci = "allow" }
+
+[[case]]
+name = "a lookup of PyPI's files host"
+client = "proxy"
+tool = "ProxyResolve"
+args = { url = "https://files.pythonhosted.org/", type = "A" }
+expect = { ci = "allow" }

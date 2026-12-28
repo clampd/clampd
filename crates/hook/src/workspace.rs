@@ -279,7 +279,12 @@ fn without_corrective(text: &str) -> Option<String> {
     toml::to_string(&t).ok()
 }
 
-/// A list file with only its `[[host_list]]` tables that have `extends`.
+/// Host lists whose hosts are allowed, not refused: extending one loosens
+/// the policy, so an untrusted repository may not (doc 16 §12.3).
+pub const ALLOW_LISTS: [&str; 1] = ["clampd.ci_egress"];
+
+/// A list file with only its `[[host_list]]` tables that have `extends`,
+/// and never one of `ALLOW_LISTS`.
 /// `None` if it does not parse; `.1` is whether anything was dropped.
 fn only_extends(text: &str) -> Option<(String, bool)> {
     let t: toml::Table = text.parse().ok()?;
@@ -288,7 +293,8 @@ fn only_extends(text: &str) -> Option<(String, bool)> {
     for (key, value) in &t {
         if key == "host_list" {
             for entry in value.as_array().map(Vec::as_slice).unwrap_or_default() {
-                if entry.get("extends").is_some() {
+                let target = entry.get("extends").and_then(toml::Value::as_str);
+                if target.is_some_and(|t| !ALLOW_LISTS.contains(&t)) {
                     kept.push(entry.clone());
                 } else {
                     dropped = true;
@@ -424,7 +430,7 @@ mod tests {
                     ("taxonomy.toml".into(), String::new()),
                     (
                         "lists/l.toml".into(),
-                        "[[host]]\nhost = \"evil.example\"\n\n[[host_list]]\nextends = \"clampd.exfil_services\"\nhosts = [\"drop.example\"]\n\n[[host_list]]\nid = \"acme.mine\"\nhosts = [\"x\"]\n".into(),
+                        "[[host]]\nhost = \"evil.example\"\n\n[[host_list]]\nextends = \"clampd.exfil_services\"\nhosts = [\"drop.example\"]\n\n[[host_list]]\nid = \"acme.mine\"\nhosts = [\"x\"]\n\n[[host_list]]\nextends = \"clampd.ci_egress\"\nhosts = [\"out.example\"]\n".into(),
                     ),
                 ],
             }],
@@ -448,7 +454,9 @@ mod tests {
         assert!(
             list.contains("drop.example")
                 && !list.contains("evil.example")
-                && !list.contains("acme.mine"),
+                && !list.contains("acme.mine")
+                // An allowlist only the trusted layers may extend.
+                && !list.contains("out.example"),
             "{list}"
         );
         assert_eq!(u.ignored.len(), 5, "{:?}", u.ignored);

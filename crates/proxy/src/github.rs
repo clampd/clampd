@@ -123,6 +123,10 @@ pub enum Auth {
     None,
     /// The job's placeholder, as a token or as a Basic password.
     Placeholder,
+    /// The job's real token itself: sent by a step that was given it, such
+    /// as `actions/github-script` (doc 16 §12.4 D1). Decided like the
+    /// placeholder, and forwarded as it came.
+    Job,
     /// Anything else: a credential the agent brought.
     Foreign,
 }
@@ -134,6 +138,7 @@ impl Auth {
         match self {
             Self::None => "none",
             Self::Placeholder => "placeholder",
+            Self::Job => "job",
             Self::Foreign => "foreign",
         }
     }
@@ -144,7 +149,8 @@ impl Auth {
 /// place, or `None` when nothing is swapped.
 ///
 /// The placeholder is accepted as `token X`, `Bearer X`, and as the
-/// password of `Basic` (`x-access-token:X`, git's form; any user name).
+/// password of `Basic` (`x-access-token:X`, git's form; any user name);
+/// the real token in the same forms is the job's own (`Auth::Job`).
 #[must_use]
 pub fn swap(value: Option<&str>, placeholder: &str, real: &str) -> (Auth, Option<String>) {
     let Some(value) = value.map(str::trim) else {
@@ -155,6 +161,9 @@ pub fn swap(value: Option<&str>, placeholder: &str, real: &str) -> (Auth, Option
     if scheme.eq_ignore_ascii_case("token") || scheme.eq_ignore_ascii_case("bearer") {
         if rest == placeholder {
             return (Auth::Placeholder, Some(format!("{scheme} {real}")));
+        }
+        if !real.is_empty() && rest == real {
+            return (Auth::Job, None);
         }
         return (Auth::Foreign, None);
     }
@@ -168,6 +177,12 @@ pub fn swap(value: Option<&str>, placeholder: &str, real: &str) -> (Auth, Option
         {
             let swapped = STANDARD.encode(format!("{user}:{real}"));
             return (Auth::Placeholder, Some(format!("{scheme} {swapped}")));
+        }
+        if let Some((_, pass)) = plain.as_deref().and_then(|p| p.split_once(':'))
+            && !real.is_empty()
+            && pass == real
+        {
+            return (Auth::Job, None);
         }
     }
     (Auth::Foreign, None)
@@ -797,7 +812,14 @@ mod tests {
             v.unwrap(),
             format!("Basic {}", STANDARD.encode(format!("x-access-token:{R}")))
         );
+        // The job's own token passes as it came (D1).
+        assert_eq!(swap(Some(&format!("token {R}")), P, R), (Auth::Job, None));
+        assert_eq!(swap(Some(&format!("Bearer {R}")), P, R), (Auth::Job, None));
+        let job = STANDARD.encode(format!("x-access-token:{R}"));
+        assert_eq!(swap(Some(&format!("Basic {job}")), P, R), (Auth::Job, None));
+        assert_eq!(swap(Some("token "), P, ""), (Auth::Foreign, None));
         for other in [
+            format!("token {R}x"),
             "token ghp_EXAMPLEEXAMPLE".to_owned(),
             format!("token {P}x"),
             format!("Basic {}", STANDARD.encode("x-access-token:ghp_EXAMPLE")),

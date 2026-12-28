@@ -379,6 +379,7 @@ async fn request<C: Checks>(
     tokens.push(match auth {
         github::Auth::None => "auth_none",
         github::Auth::Placeholder => "auth_placeholder",
+        github::Auth::Job => "auth_job",
         github::Auth::Foreign => "auth_foreign",
     });
     tokens.sort_unstable();

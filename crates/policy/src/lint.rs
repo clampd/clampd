@@ -75,6 +75,7 @@ fn reachable(desc: &Description, scopes: &[String]) -> BTreeSet<Fact> {
         Fact::McpToolChange,
         Fact::NetSniMismatch,
         Fact::GithubRequest,
+        Fact::NetName,
     ]);
     for (tool, action, parsers) in &desc.extractors {
         let applies = match (tool, action) {

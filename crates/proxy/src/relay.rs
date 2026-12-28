@@ -517,7 +517,12 @@ mod tests {
         let mut b = [0u8; 1];
         let _ = c.read(&mut b).await;
         settle().await;
-        assert!(fake.calls.lock().unwrap()[0].facts.is_empty());
+        assert!(
+            !fake.calls.lock().unwrap()[0]
+                .facts
+                .iter()
+                .any(|(k, _)| k == intercept::FACT)
+        );
     }
 
     #[tokio::test]

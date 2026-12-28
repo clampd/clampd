@@ -30,3 +30,11 @@ client = "proxy"
 tool = "ProxyRequest"
 args = { url = "https://github.com/o/r.git/git-upload-pack", method = "POST" }
 expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "GitHub: a later step with the job's own token (actions/github-script)"
+client = "proxy"
+tool = "ProxyRequest"
+args = { url = "https://api.github.com/repos/o/r/issues/7/labels", method = "POST" }
+text_fields = { "github.request" = "auth_job" }
+expect = { laptop_dev = "allow", ci = "allow" }

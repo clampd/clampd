@@ -42,6 +42,14 @@ pub(crate) enum Command {
         /// on the standard input; the agent gets a placeholder.
         #[arg(long, requires = "network")]
         github: bool,
+        /// With --network: `record` (every host, recorded) or `allowlist`
+        /// (only listed hosts; doc 16 §12.3).
+        #[arg(long, requires = "network", value_parser = ["record", "allowlist"], default_value = "record")]
+        egress: String,
+        /// With --egress allowlist: a host to add (also its subdomains); may
+        /// be given more than once.
+        #[arg(long = "allow-host", requires = "network")]
+        allow_hosts: Vec<String>,
     },
     /// After the agent: verify the evidence, write the job summary, prepare
     /// the evidence folder; exit 1 when the job should fail.
@@ -206,7 +214,16 @@ pub(crate) fn run(cmd: Command, out: &mut dyn Write) -> u8 {
             system,
             network,
             github,
+            egress,
+            allow_hosts,
         } => {
+            let egress = match Egress::new(&egress, &allow_hosts) {
+                Ok(e) => e,
+                Err(e) => {
+                    let _ = writeln!(out, "clampd ci init: {e}");
+                    return 2;
+                }
+            };
             let creds = if github {
                 use std::io::Read;
                 let mut bytes = Vec::new();
@@ -244,6 +261,7 @@ pub(crate) fn run(cmd: Command, out: &mut dyn Write) -> u8 {
                 &Layout::new(system, Path::new("/"), &inputs.home),
                 user.as_ref(),
                 creds.as_ref(),
+                &egress,
                 out,
             )
         }
@@ -267,11 +285,40 @@ pub(crate) fn run(cmd: Command, out: &mut dyn Write) -> u8 {
 
 // ------------------------------------------------------------------ init
 
+/// `--egress` and `--allow-host`, checked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Egress {
+    pub mode: String,
+    pub hosts: Vec<String>,
+}
+
+impl Egress {
+    pub(crate) fn new(mode: &str, hosts: &[String]) -> Result<Self, String> {
+        if hosts.len() > ci::MAX_ALLOW_HOSTS {
+            return Err(format!("at most {} allow-hosts", ci::MAX_ALLOW_HOSTS));
+        }
+        if !hosts.is_empty() && mode != "allowlist" {
+            return Err("--allow-host needs --egress allowlist".into());
+        }
+        let hosts = hosts
+            .iter()
+            .map(|h| {
+                ci::allow_host(h).ok_or_else(|| format!("allow-host {h:?} is not a host name"))
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            mode: mode.to_owned(),
+            hosts,
+        })
+    }
+}
+
 pub(crate) fn init(
     i: &Inputs,
     l: &Layout,
     network: Option<&crate::ci_network::JobUser>,
     github: Option<&clampd_proxy::intercept::Credentials>,
+    egress: &Egress,
     out: &mut dyn Write,
 ) -> u8 {
     if i.agent_shell {
@@ -289,7 +336,7 @@ pub(crate) fn init(
         );
         return 1;
     }
-    match prepare(i, l, network, github, out) {
+    match prepare(i, l, network, github, egress, out) {
         Ok(()) => 0,
         Err(e) => {
             let _ = writeln!(out, "clampd ci init: {e}");
@@ -303,6 +350,7 @@ fn prepare(
     l: &Layout,
     network: Option<&crate::ci_network::JobUser>,
     github: Option<&clampd_proxy::intercept::Credentials>,
+    egress: &Egress,
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let root = workspace::root_of(&i.workspace);
@@ -327,7 +375,8 @@ fn prepare(
 
     // .clampd/ as on the trusted commit (doc 11 §7).
     let target = ci::trust_target(&i.event, &i.payload, i.trust_ref.as_deref());
-    let trust = trust_base(i, l, &root, &target)?;
+    let token = github.map(|c| c.token.as_str());
+    let trust = trust_base(i, l, &root, &target, token)?;
     let _ = writeln!(out, "Repository rules: {trust}.");
 
     // The hook.
@@ -410,6 +459,13 @@ fn prepare(
             String::new()
         },
         default_branch: ci::default_branch(&i.payload),
+        egress: if network.is_some() {
+            egress.mode.clone()
+        } else {
+            String::new()
+        },
+        allow_hosts: egress.hosts.clone(),
+        finalized: false,
     };
     if let Some(dir) = l.marker.parent() {
         mkdir(dir, 0o755)?;
@@ -438,7 +494,13 @@ fn prepare(
 }
 
 /// Trust `.clampd/` as it is on `target`, never the checkout's own.
-fn trust_base(i: &Inputs, l: &Layout, root: &Path, target: &TrustTarget) -> Result<String, String> {
+fn trust_base(
+    i: &Inputs,
+    l: &Layout,
+    root: &Path,
+    target: &TrustTarget,
+    token: Option<&str>,
+) -> Result<String, String> {
     let ours = workspace::repo_hash(root, &l.state).map_err(|e| e.to_string())?;
     let (rev, name) = match target {
         TrustTarget::Unknown => {
@@ -451,12 +513,12 @@ fn trust_base(i: &Inputs, l: &Layout, root: &Path, target: &TrustTarget) -> Resu
         }
         TrustTarget::Commit(sha) => {
             if git(root, &["cat-file", "-e", &format!("{sha}^{{commit}}")]).is_err() {
-                git(root, &["fetch", "--no-tags", "--depth=1", "origin", sha])?;
+                fetch(root, sha, token)?;
             }
             (sha.clone(), sha.get(..12).unwrap_or(sha).to_owned())
         }
         TrustTarget::Branch(b) => {
-            git(root, &["fetch", "--no-tags", "--depth=1", "origin", b])?;
+            fetch(root, b, token)?;
             (
                 git(root, &["rev-parse", "FETCH_HEAD"])?.trim().to_owned(),
                 b.clone(),
@@ -519,6 +581,43 @@ fn git_cmd(root: &Path) -> Process {
     // As root in the job user's checkout (`--system`).
     c.args(["-c", "safe.directory=*", "-C"]).arg(root);
     c
+}
+
+/// `git fetch` of the trusted commit: with the checkout's own credentials,
+/// and when those are missing (`persist-credentials: false` in a private
+/// repository, doc 16 §12.7) with the job's token `ci init --github` holds.
+/// The token goes to git in this root process's environment, which the
+/// job's user cannot read, never on a command line.
+fn fetch(root: &Path, what: &str, token: Option<&str>) -> Result<(), String> {
+    let args = ["fetch", "--no-tags", "--depth=1", "origin", what];
+    let first = git(root, &args);
+    let (Err(e), Some(token)) = (&first, token) else {
+        return first.map(|_| ());
+    };
+    let basic = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{token}"))
+    };
+    let o = git_cmd(root)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "http.https://github.com/.extraheader")
+        .env(
+            "GIT_CONFIG_VALUE_0",
+            format!("AUTHORIZATION: basic {basic}"),
+        )
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("git: {e}"))?;
+    if o.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{e}; with the job's token: {}",
+            String::from_utf8_lossy(&o.stderr).trim()
+        ))
+    }
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
@@ -599,11 +698,26 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
     // First, before anything else runs: end what the agent left behind, so
     // nothing of it sees the evidence upload's token (doc 16 §10.3).
     let paths = crate::ci_network::Paths::system();
-    let ended = if run.network {
+    // Not again on a second call: what runs now is later steps', not the
+    // agent's (the action's post step skips finalize when it was a step).
+    let ended = if run.network && !run.finalized {
         crate::ci_network::reap(&paths, &run.user)
     } else {
         Vec::new()
     };
+    // The agent's processes are gone: the rest of the job (evidence upload,
+    // later `upload-artifact` steps) reaches every host, still recorded
+    // (doc 16 §12, Azure storage decision).
+    {
+        let mut done = run.clone();
+        done.finalized = true;
+        if done.allowlist() {
+            done.egress = "record".into();
+        }
+        if let Ok(bytes) = serde_json::to_vec_pretty(&done) {
+            let _ = write(&l.marker, &bytes, 0o644);
+        }
+    }
 
     let dir = l.state.join("evidence");
     let store = Store::open(&l.state.join("state.db")).ok();

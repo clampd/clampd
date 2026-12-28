@@ -368,7 +368,7 @@ fields = ["github.request"]
 labels = ["scm.foreign_token"]
 severity = "high"
 confidence = "high"
-corrective = { message_key = "scm.foreign_token", hint = "Use the job's GITHUB_TOKEN as it is set; other GitHub credentials are refused." }
+corrective = { message_key = "scm.foreign_token", hint = "Use the job's GITHUB_TOKEN as it is set (or the action's github-token output); other GitHub credentials are refused." }
 
   [[detector.match]]
   regex = '^auth_foreign$'
@@ -379,6 +379,9 @@ corrective = { message_key = "scm.foreign_token", hint = "Use the job's GITHUB_T
   [[detector.test]]
   expect = "no_match"
   facts = { "github.request" = "auth_placeholder" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "github.request" = "auth_job" }
 
 [[detector]]
 id = "clampd.scm.secret_in_request"

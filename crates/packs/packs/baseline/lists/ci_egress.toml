@@ -1,0 +1,34 @@
+# Hosts a CI job reaches with `egress: allowlist` (doc 16 §12.3), as spike S9
+# measured them (doc 16 §12.7). Each entry also allows its subdomains. Read
+# only by the ci-egress pack, which a CI run loads with `egress: allowlist`;
+# the list is here so a repository's extends of it compiles everywhere.
+# Only trusted layers add hosts (the base commit's .clampd/, the workflow's
+# `allow-hosts`):
+#   [[host_list]]
+#   extends = "clampd.ci_egress"
+#   hosts = ["registry.example.com"]
+# An untrusted repository's extends of this list is dropped (it would loosen).
+# Not here on purpose: Azure storage (`*.blob.core.windows.net`, anyone can
+# create an account; artifact uploads work after `ci finalize`), DNS-over-HTTPS
+# resolvers, other forges (gitlab.com, bitbucket.org: OI-128).
+
+[[host_list]]
+id = "clampd.ci_egress"
+match = "domain_suffix"
+hosts = [
+  # GitHub: the decrypted hosts and GitHub's own content and Actions hosts.
+  "github.com",
+  "githubusercontent.com",
+  "actions.githubusercontent.com",
+  # The model and Claude Code's installer.
+  "api.anthropic.com",
+  "claude.ai",
+  # Package registries.
+  "registry.npmjs.org",
+  "registry.yarnpkg.com",
+  "pypi.org",
+  "files.pythonhosted.org",
+  "crates.io",
+  "proxy.golang.org",
+  "sum.golang.org",
+]

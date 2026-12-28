@@ -87,6 +87,78 @@ pub struct CiRun {
     pub placeholder: String,
     /// The repository's default branch, from the event.
     pub default_branch: String,
+    /// `allowlist`: connections reach only listed hosts (doc 16 §12.3);
+    /// `record` or empty: every host, recorded. `ci finalize` sets it back
+    /// to `record` once the agent's processes are ended.
+    pub egress: String,
+    /// Hosts the workflow added to the allowlist (`allow-hosts`).
+    pub allow_hosts: Vec<String>,
+    /// `ci finalize` has run.
+    pub finalized: bool,
+}
+
+/// The pack a CI run adds with `egress: allowlist` (doc 16 §12.3).
+pub const EGRESS_PACK: &str = "ci-egress";
+
+/// At most this many `allow-hosts`.
+pub const MAX_ALLOW_HOSTS: usize = 200;
+
+/// A host for `allow-hosts`: a DNS name of two labels or more, lower case,
+/// with an optional leading `*.` (each entry also allows its subdomains).
+/// `None` if it is not one.
+#[must_use]
+pub fn allow_host(given: &str) -> Option<String> {
+    let h = given.trim().trim_start_matches("*.").to_ascii_lowercase();
+    let ok = h.len() <= 253
+        && h.contains('.')
+        && h.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        // A name, not an address.
+        && h.bytes().any(|b| b.is_ascii_alphabetic());
+    ok.then_some(h)
+}
+
+impl CiRun {
+    /// Whether this run's connections reach only listed hosts.
+    #[must_use]
+    pub fn allowlist(&self) -> bool {
+        self.network && self.egress == "allowlist"
+    }
+
+    /// The `allow-hosts` as a pack that extends the allowlist, if any.
+    #[must_use]
+    pub fn allow_hosts_pack(&self) -> Option<clampd_policy::load::Pack> {
+        if self.allow_hosts.is_empty() {
+            return None;
+        }
+        let hosts: Vec<toml::Value> = self
+            .allow_hosts
+            .iter()
+            .filter_map(|h| allow_host(h))
+            .map(toml::Value::String)
+            .collect();
+        let mut entry = toml::Table::new();
+        entry.insert("extends".into(), "clampd.ci_egress".into());
+        entry.insert("hosts".into(), toml::Value::Array(hosts));
+        let mut t = toml::Table::new();
+        t.insert("host_list".into(), toml::Value::Array(vec![entry.into()]));
+        Some(clampd_policy::load::Pack {
+            id: "workflow/allow-hosts".into(),
+            origin: "the workflow's allow-hosts".into(),
+            files: vec![
+                ("lists/allow_hosts.toml".into(), toml::to_string(&t).ok()?),
+                (
+                    "pack.toml".into(),
+                    "id = \"workflow/allow-hosts\"\nversion = \"1.0.0\"\nmin_engine = \"0.3.6\"\nstatus = \"stable\"\ndescription = \"The workflow's allow-hosts (doc 16 §12.3)\"\n".into(),
+                ),
+            ],
+        })
+    }
 }
 
 /// Where `ci init --github` puts the job CA's certificate for the system

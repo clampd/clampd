@@ -100,6 +100,10 @@ pub enum Fact {
     /// `merge`, `auth_foreign`, `secret_job`, `secret_pattern`,
     /// `unscanned`, and on a connection `not_intercepted`.
     GithubRequest,
+    /// The name a CI proxy connection was made for (its TLS server name or
+    /// HTTP `Host`, checked against the job's resolver), `-` when it has
+    /// none (doc 16 §12.3). Unlike `url.host`, never the bare address.
+    NetName,
 }
 
 impl Fact {
@@ -134,6 +138,7 @@ impl Fact {
         Self::McpToolChange,
         Self::NetSniMismatch,
         Self::GithubRequest,
+        Self::NetName,
     ];
 
     /// The name used in detector `fields`. Multi-valued facts end in `[*]`.
@@ -169,6 +174,7 @@ impl Fact {
             Self::McpToolChange => "mcp.tool_change",
             Self::NetSniMismatch => "net.sni_mismatch",
             Self::GithubRequest => "github.request[*]",
+            Self::NetName => "net.name",
         }
     }
 
@@ -181,6 +187,7 @@ impl Fact {
             "mcp.tool_change" => Self::McpToolChange,
             "net.sni_mismatch" => Self::NetSniMismatch,
             "github.request" => Self::GithubRequest,
+            "net.name" => Self::NetName,
             _ => Self::Text,
         }
     }

@@ -1,0 +1,59 @@
+[[detector]]
+id = "clampd.net.egress_unlisted"
+version = 1
+title = "A connection to a host this job does not list"
+applies_to = { actions = ["net.connect"] }
+# The connection's name, `-` without one: never the bare address, which is
+# in `url.host` too (doc 16 §12.3).
+fields = ["net.name"]
+labels = ["egress.unlisted"]
+severity = "high"
+confidence = "high"
+accept_always_run = true   # every name: one call per connection
+corrective = { message_key = "egress.unlisted", hint = "This job reaches only listed hosts (egress: allowlist). If the job needs this host, a maintainer adds it to the workflow's allow-hosts input or to the trusted .clampd/ host list." }
+
+  [[detector.match]]
+  regex = '.'
+  unless.host_in_list = "clampd.ci_egress"
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "net.name" = "drop.example.net" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "net.name" = "-" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "net.name" = "productionresultssa77.blob.core.windows.net" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "net.name" = "notgithub.com" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "net.name" = "api.github.com" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "net.name" = "index.crates.io" }
+
+[[detector]]
+id = "clampd.net.egress_unlisted_lookup"
+version = 1
+title = "A name lookup for a host this job does not list"
+applies_to = { actions = ["net.resolve"] }
+fields = ["url.host"]
+labels = ["egress.unlisted"]
+severity = "high"
+confidence = "high"
+accept_always_run = true   # every name: one call per lookup
+corrective = { message_key = "egress.unlisted", hint = "This job reaches only listed hosts (egress: allowlist). If the job needs this host, a maintainer adds it to the workflow's allow-hosts input or to the trusted .clampd/ host list." }
+
+  [[detector.match]]
+  regex = '.'
+  unless.host_in_list = "clampd.ci_egress"
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "url.host" = "gitlab.com" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "url.host" = "results-receiver.actions.githubusercontent.com" }

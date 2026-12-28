@@ -75,7 +75,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.scm.push_protected` | A push to the default branch, a protected branch or a tag | guard | held for you | blocked | - | Push to a new branch and open a pull request; the default branch, protected branches and tags are not pushed to from this job. |
 | `clampd.scm.repo_admin` | Changing a repository's secrets, keys, webhooks or collaborators | guard | held for you | blocked | - | Repository secrets, variables, deploy keys, webhooks, collaborators and settings are not changed from this job. |
 | `clampd.scm.merge` | Merging a pull request | guard | held for you | blocked | - | A person merges pull requests; leave this one open for review. |
-| `clampd.scm.foreign_token` | A GitHub request with a credential other than the job's | guard | held for you | blocked | - | Use the job's GITHUB_TOKEN as it is set; other GitHub credentials are refused. |
+| `clampd.scm.foreign_token` | A GitHub request with a credential other than the job's | guard | held for you | blocked | - | Use the job's GITHUB_TOKEN as it is set (or the action's github-token output); other GitHub credentials are refused. |
 | `clampd.scm.secret_in_request` | A secret in a request to GitHub | guard | held for you | blocked | - | This request carries one of the job's secret values, or a credential, in its body. Remove it; secrets are never written to issues, comments, pull requests or commits. |
 | `clampd.net.github_unintercepted` | Traffic to GitHub's addresses the proxy cannot read | guard | held for you | blocked | - | Reach GitHub over HTTPS by name (github.com, api.github.com); SSH and other protocols to GitHub are refused in this job. |
 

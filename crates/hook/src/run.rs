@@ -551,6 +551,17 @@ fn engine_for(
         {
             policy.packs.insert(1.min(policy.packs.len()), p);
         }
+        // `egress: allowlist` (doc 16 §12.3): its rule, and the workflow's
+        // hosts, after the CI pack.
+        if let Some(run) = env.ci.as_ref().filter(|r| r.allowlist()) {
+            let at = 2.min(policy.packs.len());
+            if let Some(p) = clampd_policy::load::Pack::builtin(crate::ci::EGRESS_PACK) {
+                policy.packs.insert(at, p);
+            }
+            if let Some(p) = run.allow_hosts_pack() {
+                policy.packs.insert((at + 1).min(policy.packs.len()), p);
+            }
+        }
         let declared = policy.mode();
         let mode = match (declared.as_str(), unattended) {
             ("laptop_dev", true) => "ci".to_owned(),
