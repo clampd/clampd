@@ -950,7 +950,7 @@ fn internal_error(tool: &str) -> Answer {
 /// session.
 fn containment_scope(session: &str, env: &Env) -> Option<String> {
     match &env.ci {
-        Some(run) if run.finalized => None,
+        Some(run) if run.finalized || run.initializing => None,
         Some(run) if !run.repository.is_empty() && !run.run_id.is_empty() => {
             Some(format!("ci:{}", run.run_ref()))
         }

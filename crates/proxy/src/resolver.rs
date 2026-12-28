@@ -391,12 +391,26 @@ mod tests {
         fn failed(&self, _: Option<&Connection>, _: &str) {}
     }
 
+    /// A UDP socket and a TCP listener on the same free port. The port the
+    /// system picks for UDP may be taken on TCP by another test: then
+    /// another one is tried.
+    async fn udp_and_tcp() -> (UdpSocket, SocketAddr, TcpListener) {
+        let mut last = None;
+        for _ in 0..20 {
+            let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let addr = udp.local_addr().unwrap();
+            match TcpListener::bind(addr).await {
+                Ok(tcp) => return (udp, addr, tcp),
+                Err(e) => last = Some(e),
+            }
+        }
+        panic!("no port free on both UDP and TCP: {last:?}");
+    }
+
     /// A fake upstream on UDP and TCP (same port) answering every query
     /// with 192.0.2.7; how many queries reached it.
     async fn upstream() -> (SocketAddr, Arc<Mutex<u32>>) {
-        let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let addr = udp.local_addr().unwrap();
-        let tcp = TcpListener::bind(addr).await.unwrap();
+        let (udp, addr, tcp) = udp_and_tcp().await;
         let seen = Arc::new(Mutex::new(0));
         let ip: IpAddr = "192.0.2.7".parse().unwrap();
         let s = Arc::clone(&seen);
@@ -426,9 +440,7 @@ mod tests {
         let (up, seen) = upstream().await;
         let resolved = Arc::new(Resolved::default());
         let r = Arc::new(Resolver::new("s".into(), None, up, Arc::clone(&resolved)));
-        let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let addr = udp.local_addr().unwrap();
-        let tcp = TcpListener::bind(addr).await.unwrap();
+        let (udp, addr, tcp) = udp_and_tcp().await;
         tokio::spawn(Arc::clone(&r).serve_udp(udp, Arc::clone(&fake)));
         tokio::spawn(async move { r.serve_tcp(tcp, fake).await });
         (addr, resolved, seen)

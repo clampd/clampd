@@ -95,6 +95,10 @@ pub struct CiRun {
     pub allow_hosts: Vec<String>,
     /// `ci finalize` has run.
     pub finalized: bool,
+    /// `ci init` is still running its self-tests, which make refused calls
+    /// on purpose: nothing is suspended for them (doc 21 §16). Absent, or
+    /// in a damaged marker, it is false.
+    pub initializing: bool,
 }
 
 /// The pack a CI run adds with `egress: allowlist` (doc 16 §12.3).

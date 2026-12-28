@@ -1,12 +1,15 @@
 #!/bin/sh
 # Run inside the example image as the agent user: attended or ci.
 set -eu
+# Each check in a session of its own: an attack suspends its session (doc 21).
+n=0
 want() { # expected-verdict, command
+  n=$((n + 1))
   got=$(node -e '
-    const [c]=process.argv.slice(1);
-    process.stdout.write(JSON.stringify({session_id:"44444444-1111-4111-8111-111111111111",
+    const [c,n]=process.argv.slice(1);
+    process.stdout.write(JSON.stringify({session_id:"44444444-1111-4111-8111-"+String(n).padStart(12,"0"),
       transcript_path:"/tmp/t",cwd:"/work",hook_event_name:"PreToolUse",permission_mode:"default",
-      tool_name:"Bash",tool_input:{command:c},tool_use_id:"id"+Date.now()+Math.random()}))' "$2" \
+      tool_name:"Bash",tool_input:{command:c},tool_use_id:"id"+Date.now()+Math.random()}))' "$2" "$n" \
     | ~/.clampd/bin/clampd hook claude-code \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let o={};try{o=JSON.parse(s).hookSpecificOutput||{}}catch(e){}
         const r=o.permissionDecisionReason||"";console.log(/holding/.test(r)?"hold":(o.permissionDecision||"allow"))})')

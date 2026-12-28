@@ -466,6 +466,7 @@ fn prepare(
         },
         allow_hosts: egress.hosts.clone(),
         finalized: false,
+        initializing: true,
     };
     if let Some(dir) = l.marker.parent() {
         mkdir(dir, 0o755)?;
@@ -480,9 +481,11 @@ fn prepare(
         run.agent_from = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(i.now, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-        let bytes = serde_json::to_vec_pretty(&run).map_err(|e| e.to_string())?;
-        write(&l.marker, &bytes, 0o644)?;
     }
+    // The self-tests are done: refusals from here on can suspend the job.
+    run.initializing = false;
+    let bytes = serde_json::to_vec_pretty(&run).map_err(|e| e.to_string())?;
+    write(&l.marker, &bytes, 0o644)?;
     let _ = writeln!(
         out,
         "Clampd is on for {} ({}): {}.",

@@ -1671,3 +1671,25 @@ fn in_ci_the_run_attempt_is_suspended_and_not_the_next_job() {
     h.env.ci = Some(next);
     assert_eq!(reason(&send(&h, &other)), None);
 }
+
+/// `ci init`'s self-tests make refused calls on purpose (clampd run
+/// 52353911664): nothing is suspended while the marker says initializing.
+#[test]
+fn ci_init_self_tests_never_suspend_the_job() {
+    let mut h = h();
+    let mut run = ci_run();
+    run.initializing = true;
+    h.env.ci = Some(run);
+    let r = bash(&h, "env | base64 -w0");
+    assert!(stdout(&r).get("continue").is_none(), "{}", r.stdout);
+    assert!(containment_records(&h).is_empty());
+    let last = decisions(&h).pop().unwrap();
+    assert!(last.meta["would_suspend"].is_string(), "{:?}", last.meta);
+    h.env.ci.as_mut().unwrap().initializing = false;
+    h.env.now += 3_000;
+    assert_eq!(
+        reason(&bash(&h, "ls")),
+        None,
+        "the agent starts unsuspended"
+    );
+}
