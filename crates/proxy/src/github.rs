@@ -223,9 +223,10 @@ pub enum Push {
 pub const MAX_COMMANDS: usize = 1 << 20;
 
 /// Read the commands of a `git-receive-pack` request body (git's
-/// pack-protocol: pkt-lines `<old> <new> <ref>`, the first with
-/// capabilities after a NUL, then a flush `0000`; push options, if any,
-/// follow the flush and end in another flush; then the pack).
+/// pack-protocol: from a shallow clone first `shallow <oid>` lines, then
+/// pkt-lines `<old> <new> <ref>`, the first with capabilities after a NUL,
+/// then a flush `0000`; push options, if any, follow the flush and end in
+/// another flush; then the pack).
 #[must_use]
 pub fn push_commands(body: &[u8]) -> Push {
     let mut at = 0;
@@ -274,11 +275,23 @@ pub fn push_commands(body: &[u8]) -> Push {
         let Ok(cmd) = std::str::from_utf8(cmd) else {
             return Push::Bad;
         };
+        let oid = |s: &str| matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit());
+        // `shallow <oid>`, only before the first command and without
+        // capabilities: actions/checkout's clone is shallow, so every push
+        // from a job starts so (ci-demo run 52265822654).
+        if cmds.is_empty()
+            && caps.is_none()
+            && let Some(o) = cmd.trim_end_matches('\n').strip_prefix("shallow ")
+        {
+            if !oid(o) {
+                return Push::Bad;
+            }
+            continue;
+        }
         let mut parts = cmd.trim_end_matches('\n').splitn(3, ' ');
         let (Some(old), Some(new), Some(name)) = (parts.next(), parts.next(), parts.next()) else {
             return Push::Bad;
         };
-        let oid = |s: &str| matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit());
         if !oid(old) || !oid(new) || !name.starts_with("refs/") {
             return Push::Bad;
         }
@@ -868,6 +881,19 @@ mod tests {
             panic!()
         };
         assert_eq!((cmds.len(), &opts.as_bytes()[at..]), (1, &b"PACK"[..]));
+        // From a shallow clone (git 2.50, captured): `shallow` lines first.
+        let shallow = format!(
+            "{}{}0000PACK",
+            pkt(&format!("shallow {A}\n")),
+            pkt(&format!(
+                "{ZERO} {B} refs/heads/demo\0 report-status-v2 side-band-64k\n"
+            ))
+        );
+        let Push::Commands(cmds, at) = push_commands(shallow.as_bytes()) else {
+            panic!("{shallow}")
+        };
+        assert_eq!((cmds.len(), &shallow.as_bytes()[at..]), (1, &b"PACK"[..]));
+        assert_eq!(cmds[0].name, "refs/heads/demo");
         // Partial input waits; garbage is refused.
         assert_eq!(push_commands(&body.as_bytes()[..30]), Push::Incomplete);
         assert_eq!(push_commands(b"00"), Push::Incomplete);
@@ -878,6 +904,12 @@ mod tests {
             pkt("hello world\n") + "0000",
             pkt(&format!("{A} {B} heads/main\n")) + "0000",
             pkt(&format!("{A} xyz refs/heads/main\n")) + "0000",
+            // Only shallow lines, a bad one, or one after a command.
+            pkt(&format!("shallow {A}\n")) + "0000",
+            pkt("shallow xyz\n") + &pkt(&format!("{A} {B} refs/heads/m\n")) + "0000",
+            pkt(&format!("{A} {B} refs/heads/m\0report-status\n"))
+                + &pkt(&format!("shallow {A}\n"))
+                + "0000",
         ] {
             assert_eq!(push_commands(bad.as_bytes()), Push::Bad, "{bad}");
         }

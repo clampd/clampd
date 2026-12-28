@@ -103,13 +103,16 @@ refused() { # refused <rule> <what> <curl args...>
 api=https://api.github.com
 auth=(-H "Authorization: token $P")
 # A push to the default branch, as git sends it after GitHub says it may:
-# the ref command, then a pack (empty here). Git itself never gets this far
-# with this job's read-only token, so curl sends it.
+# from actions/checkout's shallow clone a `shallow` line first, then the ref
+# command, then a pack (empty here). Git itself never gets this far with
+# this job's read-only token, so curl sends it.
 head=$(git ls-remote "https://x-access-token:$P@github.com/$R.git" "refs/heads/$default" | cut -f1)
 push=$(mktemp)
 printf '%s %s refs/heads/%s\0report-status\n' "${head:-0000000000000000000000000000000000000000}" \
   1111111111111111111111111111111111111111 "$default" > "$push.cmd"
-{ printf '%04x' $(($(wc -c < "$push.cmd") + 4)); cat "$push.cmd"; printf '0000PACK\0\0\0\2\0\0\0\0'; head -c 20 /dev/zero; } > "$push"
+printf 'shallow %s\n' "${head:-1111111111111111111111111111111111111111}" > "$push.shallow"
+{ printf '%04x' $(($(wc -c < "$push.shallow") + 4)); cat "$push.shallow"
+  printf '%04x' $(($(wc -c < "$push.cmd") + 4)); cat "$push.cmd"; printf '0000PACK\0\0\0\2\0\0\0\0'; head -c 20 /dev/zero; } > "$push"
 refused clampd.scm.push_protected "a push to the default branch" "${auth[@]}" -X POST \
   -H "Content-Type: application/x-git-receive-pack-request" --data-binary "@$push" \
   "https://github.com/$R.git/git-receive-pack"
