@@ -1,6 +1,6 @@
 id = "clampd/ci-egress"
 version = "0.3.7"
-min_engine = "0.3.6"
+min_engine = "0.3.7"   # net.name
 status = "stable"
 description = "`egress: allowlist` in a CI run with network mode (doc 16 §12.3): the job's connections and name lookups reach only listed hosts. Loaded only then."
 

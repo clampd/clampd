@@ -294,7 +294,7 @@ dependencies = [
 
 [[package]]
 name = "clampd-contracts"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "base64",
  "hex",
@@ -307,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "clampd-engine"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "aho-corasick",
  "base64",
@@ -344,7 +344,7 @@ dependencies = [
 
 [[package]]
 name = "clampd-hook"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "clampd-contracts",
  "clampd-engine",
@@ -360,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "clampd-local"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "clampd-contracts",
  "getrandom 0.4.4",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "clampd-mcp"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "clampd-contracts",
  "clampd-hook",
@@ -382,11 +382,11 @@ dependencies = [
 
 [[package]]
 name = "clampd-packs"
-version = "0.3.6"
+version = "0.3.7"
 
 [[package]]
 name = "clampd-policy"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "clampd-contracts",
  "clampd-engine",
@@ -400,7 +400,7 @@ dependencies = [
 
 [[package]]
 name = "clampd-proxy"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "aho-corasick",
  "base64",

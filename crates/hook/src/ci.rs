@@ -154,7 +154,7 @@ impl CiRun {
                 ("lists/allow_hosts.toml".into(), toml::to_string(&t).ok()?),
                 (
                     "pack.toml".into(),
-                    "id = \"workflow/allow-hosts\"\nversion = \"1.0.0\"\nmin_engine = \"0.3.6\"\nstatus = \"stable\"\ndescription = \"The workflow's allow-hosts (doc 16 §12.3)\"\n".into(),
+                    "id = \"workflow/allow-hosts\"\nversion = \"1.0.0\"\nmin_engine = \"0.3.7\"\nstatus = \"stable\"\ndescription = \"The workflow's allow-hosts (doc 16 §12.3)\"\n".into(),
                 ),
             ],
         })

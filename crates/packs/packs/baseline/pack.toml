@@ -1,5 +1,5 @@
 id = "clampd/baseline"
-version = "0.3.6"
-min_engine = "0.3.6"   # mcp.tool_change, mcp.tool_description
+version = "0.3.7"
+min_engine = "0.3.7"   # github.request, net.sni_mismatch
 status = "stable"
 description = "Containment for coding agents and CI jobs: destructive shell, remote code, credentials, metadata, exfiltration, protected branches and self-modification"
