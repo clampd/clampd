@@ -703,6 +703,11 @@ fn suspend_and_status_end_to_end() {
     let o = hook(dir.path(), &pre("pwd"), &[]);
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).expect("json");
     assert_eq!(v["continue"], false);
+    let stop = v["stopReason"].as_str().unwrap_or_default();
+    assert!(
+        stop.starts_with("Clampd: This session was suspended by the user (with clampd suspend). "),
+        "{stop}"
+    );
     assert!(stdout(&clampd(dir.path(), &["status"])).contains("suspended"));
     let o = clampd(dir.path(), &["watch", "--no-follow"]);
     assert!(
@@ -717,7 +722,9 @@ fn suspend_and_status_end_to_end() {
     let other = pre("ls").replace("\"s1\"", "\"s2\"");
     let o = hook(dir.path(), &other, &[]);
     assert!(
-        stdout(&o).contains("Every agent on this machine"),
+        stdout(&o).contains(
+            "Every agent on this machine was suspended by the user (with clampd suspend). "
+        ),
         "{}",
         stdout(&o)
     );

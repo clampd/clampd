@@ -249,7 +249,7 @@ pub(crate) fn suspend(env: &Env, target: Target, out: &mut dyn Write) -> u8 {
         );
         return 0;
     }
-    match containment::suspend(env, scope, "by the user", client) {
+    match containment::suspend(env, scope, "with clampd suspend", client) {
         Ok(epoch) => {
             match row {
                 None => {
