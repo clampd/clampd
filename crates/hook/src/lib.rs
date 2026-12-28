@@ -20,6 +20,7 @@ pub mod mcp_config;
 pub mod protocol;
 pub mod redact;
 pub mod run;
+pub mod scripts;
 pub mod workspace;
 
 pub use protocol::{Client, Rendered};

@@ -1101,8 +1101,32 @@ fn decide_call(
     let scope = containment_scope(&session_id, env);
     let (mut halted, changed_at) = suspension(local, scope.as_deref(), env, fails);
 
-    // Already answered (the hook is installed twice, doc 10 §4)?
     let session_text = format!("{}:{}", client.name(), call.session);
+    let (engine, trust) = engine_for(call, env, managed, local.store.as_ref(), fails);
+    let Some((engine, mode)) = engine else {
+        return finish(local, fails, &internal_error(&call.tool));
+    };
+    // The scripts the call runs (doc 22 §5.2), read before the answered
+    // check: their text is in the call's facts, so a changed script is a
+    // new call.
+    let scripts = crate::scripts::collect(&engine, call, env, local.store.as_ref(), &session_text);
+    let with_scripts;
+    let call = if scripts.fields.is_empty() {
+        call
+    } else {
+        with_scripts = HookCall {
+            facts: call
+                .facts
+                .iter()
+                .chain(scripts.fields.iter())
+                .cloned()
+                .collect(),
+            ..call.clone()
+        };
+        &with_scripts
+    };
+
+    // Already answered (the hook is installed twice, doc 10 §4)?
     let precheck_binding = CallBinding::compute(&call.tool, &call.args)
         .ok()
         .map(|b| Sha256Digest(*b.digest()));
@@ -1122,10 +1146,6 @@ fn decide_call(
         return r;
     }
 
-    let (engine, trust) = engine_for(call, env, managed, local.store.as_ref(), fails);
-    let Some((engine, mode)) = engine else {
-        return finish(local, fails, &internal_error(&call.tool));
-    };
     let agent = ids::agent(&local.device);
     let key = SessionKey {
         tenant: ids::tenant(),
@@ -1199,11 +1219,14 @@ fn decide_call(
         } else if verdict == Verdict::Hold && client_prompt(client, call, env) {
             Approval::ClientPrompt { code: None }
         } else if verdict == Verdict::Hold {
-            match local
-                .store
-                .as_ref()
-                .map(|s| s.approval_for(&session_text, &built.binding, changed_at, env.now))
-            {
+            match local.store.as_ref().map(|s| {
+                s.approval_for(
+                    &session_text,
+                    &scripts.approval_key(&built.binding),
+                    changed_at,
+                    env.now,
+                )
+            }) {
                 None | Some(Err(_)) => Approval::Unavailable,
                 Some(Ok(Some(a))) if a.status == ApprovalStatus::Approved => {
                     Approval::Approved { code: a.code }
@@ -1365,7 +1388,7 @@ fn decide_call(
     let req = ApprovalRequest {
         client: client.name().to_owned(),
         session: session_text.clone(),
-        binding,
+        binding: scripts.approval_key(&binding),
         tool: call.tool.clone(),
         summary: summary_text.clone(),
         reasons: findings(&decision),
@@ -1554,6 +1577,9 @@ fn decide_call(
         serde_json::to_value(decision.bundle).unwrap_or(Value::Null),
     );
     meta.insert("bnd".into(), json!(binding.to_string()));
+    if !scripts.scripts.is_empty() {
+        meta.insert("scripts".into(), scripts.evidence());
+    }
     meta.insert(
         "dec".into(),
         serde_json::to_value(decision.id).unwrap_or(Value::Null),

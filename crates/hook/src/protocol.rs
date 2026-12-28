@@ -107,6 +107,9 @@ pub struct ToolOutput {
     /// The output exactly as the client sent it; a masked copy keeps its
     /// shape, which Claude Code requires (S7).
     pub response: Value,
+    /// The tool's input (`Null` when absent): which files it wrote
+    /// (doc 22 §5.2).
+    pub args: Value,
     /// Working directory.
     pub cwd: Option<String>,
 }
@@ -176,6 +179,7 @@ fn parse_claude_code(v: &Value) -> Result<Parsed, Unreadable> {
                     tool_use_id: text(v, "tool_use_id").filter(|t| !t.is_empty()),
                     tool,
                     response: response.clone(),
+                    args: v.get("tool_input").cloned().unwrap_or(Value::Null),
                     cwd: text(v, "cwd").filter(|c| c.starts_with('/')),
                 }),
                 // Nothing to mask: the output passes as it is.
@@ -335,6 +339,11 @@ fn parse_copilot(v: &Value) -> Result<Parsed, Unreadable> {
             tool_use_id,
             tool,
             response: result.clone(),
+            args: match v.get("toolArgs") {
+                Some(Value::String(s)) => serde_json::from_str(s).unwrap_or(Value::Null),
+                Some(other) => other.clone(),
+                None => Value::Null,
+            },
             cwd,
         }));
     }
@@ -405,6 +414,7 @@ fn parse_copilot_claude_style(v: &Value) -> Result<Parsed, Unreadable> {
                 tool_use_id,
                 tool: copilot_tool(&tool),
                 response: result.clone(),
+                args: v.get("tool_input").cloned().unwrap_or(Value::Null),
                 cwd,
             }),
             _ => Parsed::NotADecision,

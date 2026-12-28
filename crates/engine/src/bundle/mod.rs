@@ -469,6 +469,24 @@ impl Bundle {
             .unwrap_or_else(|| self.unknown.clone())
     }
 
+    /// The facts this bundle's extractors take from one call's arguments,
+    /// without deciding. The hook uses them to find the scripts a command
+    /// runs and the files a tool wrote (doc 22 §5.2). Pure, like a decision.
+    #[must_use]
+    pub fn extract_call(
+        &self,
+        client: &str,
+        tool: &str,
+        args: &serde_json::Value,
+        ctx: &crate::extract::Context<'_>,
+    ) -> (ActionClass, crate::extract::Facts) {
+        let action = self.classify(client, tool);
+        let empty = crate::extract::ExtractSpec::default();
+        let spec = self.extractors.for_call(tool, &action).unwrap_or(&empty);
+        let facts = crate::extract::extract(spec, args, ctx, &self.profile.extract);
+        (action, facts)
+    }
+
     /// The detectors that match one text as `fact`, for a call of class
     /// `action`: the MCP wrapper scans a tool's description when the server
     /// lists it, before any call (doc 15 §4). Pure, like a decision.

@@ -38,6 +38,11 @@ pub fn output(out: &ToolOutput, env: &Env, managed: bool) -> Rendered {
     }
     let mut fails = Vec::new();
     let local = Local::open(env, managed, &mut fails);
+    // Files the tool wrote, so a script the agent then runs is known
+    // (doc 22 §5.2). Best effort, before masking decides anything.
+    if let Some(store) = local.store.as_ref() {
+        crate::scripts::record_written(out, env, store);
+    }
     let redactor = redactor(out.cwd.as_deref(), env, local.store.as_ref(), &mut fails);
     record_fails(&local, env, out.client, &fails);
     let Some((redactor, observe)) = redactor else {
