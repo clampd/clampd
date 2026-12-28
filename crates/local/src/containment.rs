@@ -101,15 +101,17 @@ pub fn flag_path(db: &Path) -> PathBuf {
 
 /// The machine's suspension from the flag file alone, without SQLite: the
 /// reason, if the file exists. A file that exists but cannot be read still
-/// counts as suspended.
+/// counts as suspended; a path that cannot exist (no state directory, or a
+/// file in its place) does not.
 #[must_use]
 pub fn machine_flag(state_dir: &Path) -> Option<String> {
     let path = state_dir.join(FLAG_FILE);
-    match fs::read_to_string(&path) {
-        Ok(reason) => Some(reason.trim().to_owned()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => Some(String::new()),
-    }
+    fs::symlink_metadata(&path).ok()?;
+    Some(
+        fs::read_to_string(&path)
+            .map(|r| r.trim().to_owned())
+            .unwrap_or_default(),
+    )
 }
 
 impl Store {

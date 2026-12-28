@@ -474,7 +474,8 @@ impl Store {
 
     /// The answer already given for this call, if it was given within
     /// `within_ms` (doc 10 §4: the tool-use id for 10 minutes, else the
-    /// binding for 2 seconds).
+    /// binding for 2 seconds) and after `newer_than`: an answer from before
+    /// the last suspension or resume is never given again (doc 21 §8).
     ///
     /// # Errors
     /// SQLite failure.
@@ -484,18 +485,20 @@ impl Store {
         session: &str,
         call_key: &str,
         within_ms: Millis,
+        newer_than: Millis,
         now: Millis,
     ) -> Result<Option<Vec<u8>>> {
         Ok(self
             .conn
             .query_row(
                 "SELECT outcome FROM decisions
-                 WHERE client = ?1 AND session = ?2 AND call_key = ?3 AND at > ?4",
+                 WHERE client = ?1 AND session = ?2 AND call_key = ?3 AND at > ?4 AND at > ?5",
                 params![
                     client,
                     session,
                     call_key,
-                    now.saturating_sub(within_ms.min(DECISION_TTL_MS))
+                    now.saturating_sub(within_ms.min(DECISION_TTL_MS)),
+                    newer_than
                 ],
                 |r| r.get(0),
             )
@@ -503,8 +506,8 @@ impl Store {
     }
 
     /// Remember the answer given for a call. Returns the answer another
-    /// process stored first, if one did within the same window: the caller
-    /// returns that one and writes no evidence.
+    /// process stored first, if one did within the same window and after
+    /// `newer_than`: the caller returns that one and writes no evidence.
     ///
     /// # Errors
     /// SQLite failure.
@@ -513,6 +516,7 @@ impl Store {
         key: (&str, &str, &str),
         outcome: &[u8],
         within_ms: Millis,
+        newer_than: Millis,
         now: Millis,
     ) -> Result<Option<Vec<u8>>> {
         let (client, session, call_key) = key;
@@ -522,12 +526,13 @@ impl Store {
         let earlier: Option<Vec<u8>> = tx
             .query_row(
                 "SELECT outcome FROM decisions
-                 WHERE client = ?1 AND session = ?2 AND call_key = ?3 AND at > ?4",
+                 WHERE client = ?1 AND session = ?2 AND call_key = ?3 AND at > ?4 AND at > ?5",
                 params![
                     client,
                     session,
                     call_key,
-                    now.saturating_sub(within_ms.min(DECISION_TTL_MS))
+                    now.saturating_sub(within_ms.min(DECISION_TTL_MS)),
+                    newer_than
                 ],
                 |r| r.get(0),
             )

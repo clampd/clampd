@@ -425,6 +425,10 @@ pub enum Answer {
     /// Ask the person at the keyboard in the client's own prompt, showing
     /// the reason (Claude Code `ask`, doc 10 §7.4).
     Ask(String),
+    /// Block it and stop the agent: the session is suspended (doc 21 §5).
+    /// Claude Code ends the turn (`continue: false`, spike S15); clients
+    /// without a stop field get a deny, and every later call is refused.
+    Halt(String),
 }
 
 /// What the hook process writes and its exit code.
@@ -454,7 +458,10 @@ pub fn render(client: Client, answer: &Answer) -> Rendered {
             stdout: json!({ "permission": "allow" }).to_string() + "\n",
             exit: 0,
         },
-        (Client::GrokBuild, Answer::Deny(reason) | Answer::Ask(reason)) => Rendered {
+        (
+            Client::GrokBuild,
+            Answer::Deny(reason) | Answer::Ask(reason) | Answer::Halt(reason),
+        ) => Rendered {
             stdout: json!({
                 "permission": "deny",
                 "user_message": reason,
@@ -470,7 +477,8 @@ pub fn render(client: Client, answer: &Answer) -> Rendered {
             stdout: String::new(),
             exit: 0,
         },
-        (Client::Copilot, Answer::Deny(reason) | Answer::Ask(reason)) => Rendered {
+        (Client::Copilot, Answer::Deny(reason) | Answer::Ask(reason) | Answer::Halt(reason)) => {
+            Rendered {
             stdout: json!({
                 "permissionDecision": "deny",
                 "permissionDecisionReason": reason,
@@ -478,9 +486,26 @@ pub fn render(client: Client, answer: &Answer) -> Rendered {
             .to_string()
                 + "\n",
             exit: 0,
-        },
+            }
+        }
         (Client::ClaudeCode, Answer::Allow) => Rendered {
             stdout: String::new(),
+            exit: 0,
+        },
+        // Spike S15: `continue: false` ends Claude Code's turn after the
+        // deny; the model gets no further turn and the user sees the reason.
+        (Client::ClaudeCode, Answer::Halt(reason)) => Rendered {
+            stdout: json!({
+                "continue": false,
+                "stopReason": reason,
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": reason,
+                }
+            })
+            .to_string()
+                + "\n",
             exit: 0,
         },
         (Client::ClaudeCode, Answer::Deny(reason) | Answer::Ask(reason)) => Rendered {

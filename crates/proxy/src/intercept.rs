@@ -409,7 +409,7 @@ async fn request<C: Checks>(
         .unwrap_or_else(|_| Answer::Deny("the decision failed".into()));
     match answer {
         Answer::Allow => {}
-        Answer::Deny(why) | Answer::Ask(why) => {
+        Answer::Deny(why) | Answer::Ask(why) | Answer::Halt(why) => {
             return text(
                 StatusCode::FORBIDDEN,
                 format!("Clampd refused this request to {}: {why}\n", target.host),

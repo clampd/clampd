@@ -197,8 +197,9 @@ fn new_code() -> Result<String> {
 }
 
 impl Store {
-    /// The approval for this exact call, unless expired or used: the hook
-    /// checks it before opening a new one.
+    /// The approval for this exact call, unless expired, used, or requested
+    /// before `newer_than` (the last suspension or resume of the call's
+    /// scopes, doc 21 §8): the hook checks it before opening a new one.
     ///
     /// # Errors
     /// SQLite failure or an undecodable row.
@@ -206,6 +207,7 @@ impl Store {
         &self,
         session: &str,
         binding: &Sha256Digest,
+        newer_than: Millis,
         now: Millis,
     ) -> Result<Option<Approval>> {
         let row = self
@@ -214,9 +216,10 @@ impl Store {
                 &format!(
                     "SELECT {COLUMNS} FROM approvals_local
                      WHERE session = ?1 AND binding = ?2 AND expires_at > ?3 AND state IN (1, 2, 3)
+                       AND requested_at > ?4
                      ORDER BY requested_at DESC LIMIT 1"
                 ),
-                params![session, binding.to_string(), now],
+                params![session, binding.to_string(), now, newer_than],
                 row_to_approval,
             )
             .optional()?;
@@ -224,11 +227,18 @@ impl Store {
     }
 
     /// Open an approval for a held call, or return the one already open for
-    /// the same session and binding, so retries while pending keep one code.
+    /// the same session and binding since `newer_than`, so retries while
+    /// pending keep one code; one from before a suspension or resume is
+    /// never reused.
     ///
     /// # Errors
     /// SQLite failure, or no system randomness.
-    pub fn open_approval(&mut self, req: &ApprovalRequest, now: Millis) -> Result<Approval> {
+    pub fn open_approval(
+        &mut self,
+        req: &ApprovalRequest,
+        newer_than: Millis,
+        now: Millis,
+    ) -> Result<Approval> {
         let spec = serde_json::to_string(req).map_err(|e| StoreError::Corrupt(e.to_string()))?;
         let tx = self
             .conn_mut()
@@ -242,9 +252,10 @@ impl Store {
                 &format!(
                     "SELECT {COLUMNS} FROM approvals_local
                      WHERE session = ?1 AND binding = ?2 AND state IN (1, 2, 3)
+                       AND requested_at > ?3
                      ORDER BY requested_at DESC LIMIT 1"
                 ),
-                params![req.session, req.binding.to_string()],
+                params![req.session, req.binding.to_string(), newer_than],
                 row_to_approval,
             )
             .optional()?;

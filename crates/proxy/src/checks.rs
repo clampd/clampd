@@ -97,7 +97,7 @@ impl Checks for HookChecks {
                 .unwrap_or("-"),
             started.elapsed().as_millis(),
         ));
-        if let Answer::Deny(why) | Answer::Ask(why) = &answer {
+        if let Answer::Deny(why) | Answer::Ask(why) | Answer::Halt(why) = &answer {
             log(&format!(
                 "  because: {}",
                 why.lines().next().unwrap_or_default()

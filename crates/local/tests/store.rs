@@ -164,37 +164,43 @@ fn idempotent_answers_and_the_race_between_two_hooks() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = open(&dir);
     let id = ("claude-code", "ses-1", "toolu_01");
-    assert_eq!(s.seen(id.0, id.1, id.2, 600_000, NOW).unwrap(), None);
-    assert_eq!(s.remember(id, b"deny:x", 600_000, NOW).unwrap(), None);
     assert_eq!(
-        s.seen(id.0, id.1, id.2, 600_000, NOW + 1)
+        s.seen(id.0, id.1, id.2, 600_000, i64::MIN, NOW).unwrap(),
+        None
+    );
+    assert_eq!(
+        s.remember(id, b"deny:x", 600_000, i64::MIN, NOW).unwrap(),
+        None
+    );
+    assert_eq!(
+        s.seen(id.0, id.1, id.2, 600_000, i64::MIN, NOW + 1)
             .unwrap()
             .as_deref(),
         Some(&b"deny:x"[..])
     );
     // A second hook that decided the same call gets the first answer back.
     assert_eq!(
-        s.remember(id, b"allow", 600_000, NOW + 2)
+        s.remember(id, b"allow", 600_000, i64::MIN, NOW + 2)
             .unwrap()
             .as_deref(),
         Some(&b"deny:x"[..])
     );
     // A binding key only counts within 2 s.
     let bk = ("claude-code", "ses-1", "bnd:sha256:aa");
-    s.remember(bk, b"allow", 2_000, NOW).unwrap();
+    s.remember(bk, b"allow", 2_000, i64::MIN, NOW).unwrap();
     assert!(
-        s.seen(bk.0, bk.1, bk.2, 2_000, NOW + 1_999)
+        s.seen(bk.0, bk.1, bk.2, 2_000, i64::MIN, NOW + 1_999)
             .unwrap()
             .is_some()
     );
     assert!(
-        s.seen(bk.0, bk.1, bk.2, 2_000, NOW + 2_000)
+        s.seen(bk.0, bk.1, bk.2, 2_000, i64::MIN, NOW + 2_000)
             .unwrap()
             .is_none()
     );
     // Nothing is remembered for more than 10 minutes, whatever is asked.
     assert!(
-        s.seen(id.0, id.1, id.2, i64::MAX, NOW + 600_000)
+        s.seen(id.0, id.1, id.2, i64::MAX, i64::MIN, NOW + 600_000)
             .unwrap()
             .is_none()
     );
@@ -312,7 +318,7 @@ fn request(binding: u8) -> ApprovalRequest {
 fn hold_approve_retry_allows_once() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = open(&dir);
-    let a = s.open_approval(&request(1), NOW).unwrap();
+    let a = s.open_approval(&request(1), i64::MIN, NOW).unwrap();
     assert_eq!(a.status, ApprovalStatus::Pending);
     assert_eq!(a.code.len(), 5);
     assert!(
@@ -324,7 +330,9 @@ fn hold_approve_retry_allows_once() {
     );
     // A retry while pending keeps the same code.
     assert_eq!(
-        s.open_approval(&request(1), NOW + 1_000).unwrap().code,
+        s.open_approval(&request(1), i64::MIN, NOW + 1_000)
+            .unwrap()
+            .code,
         a.code
     );
     assert_eq!(s.open_approvals(NOW + 1_000).unwrap().len(), 1);
@@ -341,18 +349,21 @@ fn hold_approve_retry_allows_once() {
 
     // The retry finds it, consumes it once; a second retry does not.
     let found = s
-        .approval_for("ses-1", &digest(1), NOW + 61_000)
+        .approval_for("ses-1", &digest(1), i64::MIN, NOW + 61_000)
         .unwrap()
         .unwrap();
     assert_eq!(found.status, ApprovalStatus::Approved);
     assert!(s.consume(&found.code, NOW + 61_000).unwrap());
     assert!(!s.consume(&found.code, NOW + 61_001).unwrap());
     assert_eq!(
-        s.approval_for("ses-1", &digest(1), NOW + 61_002).unwrap(),
+        s.approval_for("ses-1", &digest(1), i64::MIN, NOW + 61_002)
+            .unwrap(),
         None
     );
     // The next hold of the same call opens a new approval.
-    let again = s.open_approval(&request(1), NOW + 62_000).unwrap();
+    let again = s
+        .open_approval(&request(1), i64::MIN, NOW + 62_000)
+        .unwrap();
     assert_eq!(again.status, ApprovalStatus::Pending);
 }
 
@@ -360,19 +371,21 @@ fn hold_approve_retry_allows_once() {
 fn an_approval_covers_only_its_own_call() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = open(&dir);
-    let a = s.open_approval(&request(1), NOW).unwrap();
+    let a = s.open_approval(&request(1), i64::MIN, NOW).unwrap();
     s.resolve(&a.code, true, "user", NOW + 1).unwrap().unwrap();
     assert_eq!(
-        s.approval_for("ses-1", &digest(2), NOW + 2).unwrap(),
+        s.approval_for("ses-1", &digest(2), i64::MIN, NOW + 2)
+            .unwrap(),
         None,
         "other arguments"
     );
     assert_eq!(
-        s.approval_for("ses-2", &digest(1), NOW + 2).unwrap(),
+        s.approval_for("ses-2", &digest(1), i64::MIN, NOW + 2)
+            .unwrap(),
         None,
         "other session"
     );
-    let b = s.open_approval(&request(2), NOW + 3).unwrap();
+    let b = s.open_approval(&request(2), i64::MIN, NOW + 3).unwrap();
     assert_ne!(a.code, b.code);
 }
 
@@ -380,12 +393,12 @@ fn an_approval_covers_only_its_own_call() {
 fn denied_and_expired_approvals() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = open(&dir);
-    let a = s.open_approval(&request(1), NOW).unwrap();
+    let a = s.open_approval(&request(1), i64::MIN, NOW).unwrap();
     let d = s.resolve(&a.code, false, "user", NOW + 1).unwrap().unwrap();
     assert_eq!(d.status, ApprovalStatus::Denied);
     // The retry is told it was denied, and cannot consume it.
     assert_eq!(
-        s.approval_for("ses-1", &digest(1), NOW + 2)
+        s.approval_for("ses-1", &digest(1), i64::MIN, NOW + 2)
             .unwrap()
             .unwrap()
             .status,
@@ -402,14 +415,14 @@ fn denied_and_expired_approvals() {
     );
 
     // Pending for 10 minutes, then it cannot be approved.
-    let p = s.open_approval(&request(5), NOW).unwrap();
+    let p = s.open_approval(&request(5), i64::MIN, NOW).unwrap();
     let late = NOW + clampd_local::APPROVAL_TTL_MS;
     assert_eq!(
         s.resolve(&p.code, true, "user", late).unwrap(),
         Err(ResolveError::Expired)
     );
     // Approved but unused for 10 minutes: not usable.
-    let q = s.open_approval(&request(6), NOW).unwrap();
+    let q = s.open_approval(&request(6), i64::MIN, NOW).unwrap();
     s.resolve(&q.code, true, "user", NOW + 1).unwrap().unwrap();
     assert!(
         !s.consume(&q.code, NOW + 1 + clampd_local::APPROVAL_TTL_MS)
@@ -422,7 +435,7 @@ fn an_unknown_stored_state_is_not_approved() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("state.db");
     let mut s = Store::open(&path).unwrap();
-    let a = s.open_approval(&request(1), NOW).unwrap();
+    let a = s.open_approval(&request(1), i64::MIN, NOW).unwrap();
     let c = rusqlite::Connection::open(&path).unwrap();
     c.execute("UPDATE approvals_local SET state = 42", [])
         .unwrap();
@@ -431,7 +444,11 @@ fn an_unknown_stored_state_is_not_approved() {
         ApprovalStatus::Unspecified
     );
     assert!(!s.consume(&a.code, NOW + 1).unwrap());
-    assert_eq!(s.approval_for("ses-1", &digest(1), NOW + 1).unwrap(), None);
+    assert_eq!(
+        s.approval_for("ses-1", &digest(1), i64::MIN, NOW + 1)
+            .unwrap(),
+        None
+    );
 }
 
 #[test]

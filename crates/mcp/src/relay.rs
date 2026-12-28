@@ -294,7 +294,7 @@ impl<C: Checks> Relay<C> {
                 // parser might read differently.
                 vec![Out::Server(m.to_string().into_bytes())]
             }
-            Answer::Deny(reason) | Answer::Ask(reason) => {
+            Answer::Deny(reason) | Answer::Ask(reason) | Answer::Halt(reason) => {
                 vec![Out::Client(rpc_result(&id, &reason))]
             }
         }

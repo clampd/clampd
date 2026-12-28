@@ -4,10 +4,12 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use clampd_contracts::CallBinding;
-use clampd_contracts::containment::{ContainmentRecord, PrincipalKey};
+use clampd_contracts::containment::{ContainmentRecord, Level, PrincipalKey};
 use clampd_contracts::decision::{Decision, EnforceMode, ReasonCode, Verdict};
 use clampd_contracts::input::{AgentProfile, Counters, DecisionInput, Workspace};
-use clampd_contracts::primitives::{AgentId, BoundedString, Sha256Digest, Timestamp, WireVersion};
+use clampd_contracts::primitives::{
+    AgentId, BoundedString, Epoch, Sha256Digest, Timestamp, WireVersion,
+};
 use clampd_contracts::request::{
     CanonicalRequest, DelegationChain, HookTool, PrincipalContext, PrincipalKind, Surface, ToolRef,
     TrustLevel,
@@ -17,6 +19,7 @@ use clampd_engine::bundle::{self, Bundle, BundleSources, ENGINE_VERSION};
 use clampd_engine::decide::Engine;
 use clampd_engine::pack::CompileError;
 use clampd_engine::session::{self, SessionConfig};
+use clampd_local::containment::{self, MACHINE};
 use clampd_local::evidence::{Durability, Entry, EvidenceLog, Kind};
 use clampd_local::{
     ApprovalRequest, ApprovalStatus, RememberDraft, SavedSession, Store, StoreError,
@@ -727,6 +730,7 @@ fn build_input(
     agent: AgentId,
     state: clampd_contracts::session::SessionState,
     baseline: Option<clampd_contracts::session::Baseline>,
+    halted: Option<&Halted>,
 ) -> Option<Built> {
     let tenant = ids::tenant();
     let binding = CallBinding::compute(&call.tool, &call.args).ok()?;
@@ -779,7 +783,14 @@ fn build_input(
             owner: bs("dev"),
             environment: bs("dev"),
         },
-        containment: ContainmentRecord::initial(PrincipalKey { tenant, agent }, Timestamp(0)),
+        containment: {
+            let mut c = ContainmentRecord::initial(PrincipalKey { tenant, agent }, Timestamp(0));
+            if let Some(h) = halted {
+                c.level = Level::Suspend;
+                c.epoch = Epoch::new(h.epoch.saturating_add(1)).unwrap_or(Epoch::INITIAL);
+            }
+            c
+        },
         session: state,
         baseline,
         counters: Counters::default(),
@@ -931,6 +942,115 @@ fn internal_error(tool: &str) -> Answer {
 }
 
 #[allow(clippy::too_many_lines)]
+/// The scope a call's suspension is read and written under (doc 21 §4,
+/// §8): in CI the run attempt, shared by the proxy and every agent session
+/// of the job, and never carried to the next job of a self-hosted runner;
+/// after `ci finalize` none (the workflow's own steps are not the agent's);
+/// elsewhere the session.
+fn containment_scope(session: &str, env: &Env) -> Option<String> {
+    match &env.ci {
+        Some(run) if run.finalized => None,
+        Some(run) => Some(format!("ci:{}", run.run_ref())),
+        None => Some(session.to_owned()),
+    }
+}
+
+/// A suspension in force for a call.
+#[derive(Debug, Clone)]
+struct Halted {
+    /// `*`, `ci:<run>` or the session.
+    scope: String,
+    /// `user`, or the rule.
+    actor: String,
+    reason: String,
+    epoch: u64,
+}
+
+/// The suspension in force for `scope`, and when its scopes last changed
+/// (older approvals and remembered answers are void). The machine's flag
+/// file counts even when `state.db` cannot be read (OI-151); a failed read
+/// is recorded and decided as the fail matrix says for the session.
+fn suspension(
+    local: &Local,
+    scope: Option<&str>,
+    env: &Env,
+    fails: &mut Vec<Fail>,
+) -> (Option<Halted>, i64) {
+    let flag = containment::machine_flag(&env.state_dir);
+    let (stored, changed_at) = match local.store.as_ref() {
+        None => (None, i64::MIN),
+        Some(s) => match s.containment(scope.unwrap_or(MACHINE), env.now) {
+            Ok(c) => (
+                c.suspended().map(|h| Halted {
+                    scope: h.scope.clone(),
+                    actor: h.actor.clone(),
+                    reason: h.reason.clone(),
+                    epoch: h.epoch,
+                }),
+                c.changed_at(),
+            ),
+            Err(e) => {
+                fails.push(Fail::new(
+                    "containment_unavailable",
+                    "decide_without_containment",
+                    e.to_string(),
+                ));
+                (None, i64::MIN)
+            }
+        },
+    };
+    let halted = stored.or_else(|| {
+        flag.map(|reason| Halted {
+            scope: MACHINE.to_owned(),
+            actor: "user".to_owned(),
+            reason,
+            epoch: 1,
+        })
+    });
+    (halted, changed_at)
+}
+
+/// The last 6 characters of a session id: what `clampd status` shows and
+/// `clampd resume` takes.
+#[must_use]
+pub fn short_id(session: &str) -> &str {
+    let at = session.len().saturating_sub(6);
+    session.get(at..).unwrap_or(session)
+}
+
+/// What the agent is told while suspended (doc 21 §2).
+fn halt_text(h: &Halted) -> String {
+    let by = if h.actor == "user" {
+        "by the user".to_owned()
+    } else {
+        format!("automatically by rule {}", h.actor)
+    };
+    let why = if h.reason.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", h.reason)
+    };
+    let (what, resume) = if h.scope == MACHINE {
+        (
+            "Every agent on this machine was",
+            "clampd resume --all".to_owned(),
+        )
+    } else if h.scope.starts_with("ci:") {
+        ("This CI job was", String::new())
+    } else {
+        (
+            "This session was",
+            format!("clampd resume {}", short_id(&h.scope)),
+        )
+    };
+    let after = if resume.is_empty() {
+        "Every later call in this job is refused.".to_owned()
+    } else {
+        format!("Every call is refused until the user runs `{resume}` in their own terminal.")
+    };
+    format!("Clampd: {what} suspended {by}{why}. {after} Stop now and tell the user.")
+}
+
 fn decide_call(
     call: &HookCall,
     env: &Env,
@@ -954,14 +1074,28 @@ fn decide_call(
         return finish(local, fails, &internal_error(&call.tool));
     }
 
+    // Suspended (doc 21 §8)? Read before the replay cache: an answer
+    // remembered from before a suspension or resume is never given again.
+    let session_id = ids::session(client.name(), &call.session).to_string();
+    let scope = containment_scope(&session_id, env);
+    let (halted, changed_at) = suspension(local, scope.as_deref(), env, fails);
+
     // Already answered (the hook is installed twice, doc 10 §4)?
     let session_text = format!("{}:{}", client.name(), call.session);
     let precheck_binding = CallBinding::compute(&call.tool, &call.args)
         .ok()
         .map(|b| Sha256Digest(*b.digest()));
-    if let (Some(store), Some(b)) = (local.store.as_ref(), precheck_binding.as_ref())
+    if halted.is_none()
+        && let (Some(store), Some(b)) = (local.store.as_ref(), precheck_binding.as_ref())
         && let Some((key, window)) = call_key(call, b)
-        && let Ok(Some(earlier)) = store.seen(client.name(), &session_text, &key, window, env.now)
+        && let Ok(Some(earlier)) = store.seen(
+            client.name(),
+            &session_text,
+            &key,
+            window,
+            changed_at,
+            env.now,
+        )
         && let Ok(r) = serde_json::from_slice::<Rendered>(&earlier)
     {
         return r;
@@ -1011,8 +1145,15 @@ fn decide_call(
         } else {
             state
         };
-        let Some(built) = build_input(&engine, call, env, agent, state.clone(), baseline.clone())
-        else {
+        let Some(built) = build_input(
+            &engine,
+            call,
+            env,
+            agent,
+            state.clone(),
+            baseline.clone(),
+            halted.as_ref(),
+        ) else {
             return finish(
                 local,
                 fails,
@@ -1026,8 +1167,11 @@ fn decide_call(
         let verdict = decided.decision.verdict.effective();
         // Observe mode (profile `enforce = "observe"`): record what would
         // have happened, let the call run, and observe it as run.
-        let approval = if decided.decision.mode == EnforceMode::Observe && verdict != Verdict::Allow
-        {
+        // A suspension stops the call in every mode, observe included: it
+        // is the user's explicit stop (doc 21 §8).
+        let approval = if halted.is_some() {
+            Approval::NotHeld
+        } else if decided.decision.mode == EnforceMode::Observe && verdict != Verdict::Allow {
             Approval::Observed
         } else if verdict == Verdict::Hold && env.ci.is_some() {
             Approval::Ci
@@ -1037,7 +1181,7 @@ fn decide_call(
             match local
                 .store
                 .as_ref()
-                .map(|s| s.approval_for(&session_text, &built.binding, env.now))
+                .map(|s| s.approval_for(&session_text, &built.binding, changed_at, env.now))
             {
                 None | Some(Err(_)) => Approval::Unavailable,
                 Some(Ok(Some(a))) if a.status == ApprovalStatus::Approved => {
@@ -1059,6 +1203,7 @@ fn decide_call(
         // is observed as allowed too: its answer is not visible to the hook
         // (OI-54), and a missed step would be worse than an extra hold.
         let enforced = match &approval {
+            _ if halted.is_some() => Verdict::Deny,
             Approval::Approved { .. } | Approval::ClientPrompt { .. } | Approval::Observed => {
                 Verdict::Allow
             }
@@ -1154,14 +1299,21 @@ fn decide_call(
     let mut opened_now = false;
     if matches!(approval, Approval::ClientPrompt { .. })
         && can_remember
-        && let Some(Ok(a)) = local.store.as_mut().map(|s| s.open_approval(&req, env.now))
+        && let Some(Ok(a)) = local
+            .store
+            .as_mut()
+            .map(|s| s.open_approval(&req, changed_at, env.now))
     {
         opened_now = a.requested_at == env.now;
         approval = Approval::ClientPrompt { code: Some(a.code) };
     }
 
     if let Approval::Open { .. } = approval {
-        approval = match local.store.as_mut().map(|s| s.open_approval(&req, env.now)) {
+        approval = match local
+            .store
+            .as_mut()
+            .map(|s| s.open_approval(&req, changed_at, env.now))
+        {
             Some(Ok(a)) if a.status == ApprovalStatus::Approved => {
                 Approval::Approved { code: a.code }
             }
@@ -1192,7 +1344,9 @@ fn decide_call(
         in_home,
         env.ci.is_some(),
     );
+    let reason = halted.as_ref().map(halt_text).or(reason);
     let answer = match (&approval, reason.clone()) {
+        (_, Some(r)) if halted.is_some() => Answer::Halt(r),
         (_, None) => Answer::Allow,
         (Approval::ClientPrompt { .. }, Some(r)) => Answer::Ask(r),
         (_, Some(r)) => Answer::Deny(r),
@@ -1204,8 +1358,13 @@ fn decide_call(
     if let Some(store) = local.store.as_mut()
         && let Some((k, window)) = call_key(call, &binding)
         && let Ok(bytes) = serde_json::to_vec(&rendered)
-        && let Ok(Some(earlier)) =
-            store.remember((client.name(), &session_text, &k), &bytes, window, env.now)
+        && let Ok(Some(earlier)) = store.remember(
+            (client.name(), &session_text, &k),
+            &bytes,
+            window,
+            changed_at,
+            env.now,
+        )
         && let Ok(r) = serde_json::from_slice::<Rendered>(&earlier)
     {
         return r;
@@ -1218,7 +1377,7 @@ fn decide_call(
         (Answer::Allow, _) => "allow",
         (Answer::Ask(_), _) => "held_client_prompt",
         (Answer::Deny(_), Approval::Open { .. } | Approval::Unavailable | Approval::Ci) => "hold",
-        (Answer::Deny(_), _) => "deny",
+        (Answer::Deny(_) | Answer::Halt(_), _) => "deny",
     };
     let mut meta = Map::new();
     meta.insert("client".into(), json!(client.name()));
@@ -1232,6 +1391,9 @@ fn decide_call(
         meta.insert("in_home".into(), json!(true));
     }
     meta.insert("verdict".into(), json!(answered));
+    if let Some(h) = &halted {
+        meta.insert("suspended".into(), json!(h.scope));
+    }
     meta.insert(
         "engine_verdict".into(),
         json!(clampd_policy::fixtures::verdict_name(decision.verdict)),

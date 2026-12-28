@@ -1388,3 +1388,167 @@ fn allow_hosts_are_host_names_only() {
         assert_eq!(allow_host(bad), None, "{bad}");
     }
 }
+
+// ------------------------------------------------------- kill switch (doc 21)
+
+const SID: &str = "00000000-0000-4000-8000-000000000001";
+
+fn session_scope() -> String {
+    clampd_hook::ids::session("claude-code", SID).to_string()
+}
+
+fn store(h: &H) -> Store {
+    Store::open(&h.env.state_dir.join("state.db")).unwrap()
+}
+
+/// The answer as Claude Code reads it.
+fn stdout(r: &Rendered) -> Value {
+    serde_json::from_str(&r.stdout).unwrap()
+}
+
+#[test]
+fn a_suspended_session_is_refused_and_claude_code_is_told_to_stop() {
+    let mut h = h();
+    assert_eq!(reason(&bash(&h, "ls")), None);
+    store(&h)
+        .suspend(
+            &session_scope(),
+            "user",
+            "by hand",
+            Some("claude-code"),
+            h.env.now,
+        )
+        .unwrap();
+    h.env.now += 10;
+    let r = bash(&h, "ls");
+    let v = stdout(&r);
+    assert_eq!(v["continue"], false, "{v}");
+    let why = reason(&r).unwrap();
+    assert_eq!(v["stopReason"].as_str().unwrap(), why);
+    let short = clampd_hook::run::short_id(&session_scope()).to_owned();
+    assert!(why.contains("suspended by the user (by hand)"), "{why}");
+    assert!(why.contains(&format!("clampd resume {short}")), "{why}");
+    let last = decisions(&h).pop().unwrap();
+    assert_eq!(last.meta["verdict"], "deny");
+    assert_eq!(last.meta["suspended"], json!(session_scope()));
+
+    // Another session is not affected.
+    let mut other = event(&h, "Bash", json!({"command": "ls"}), None);
+    other["session_id"] = json!("00000000-0000-4000-8000-000000000002");
+    assert_eq!(reason(&send(&h, &other)), None);
+
+    // After resume it runs again.
+    store(&h)
+        .resume(&session_scope(), "user", h.env.now)
+        .unwrap();
+    h.env.now += 10;
+    assert_eq!(reason(&bash(&h, "ls")), None);
+}
+
+/// Doc 21 §1 finding 1: the replay cache was read before anything else.
+#[test]
+fn an_answer_remembered_before_a_suspension_is_not_given_again() {
+    let mut h = h();
+    let e = event(&h, "Bash", json!({"command": "ls"}), Some("toolu_9"));
+    assert_eq!(reason(&send(&h, &e)), None);
+    store(&h)
+        .suspend(&session_scope(), "user", "", None, h.env.now + 1)
+        .unwrap();
+    h.env.now += 2;
+    // The same delivery, within the 10 minutes the call id is remembered.
+    let again = send(&h, &e);
+    assert_eq!(stdout(&again)["continue"], false, "{}", again.stdout);
+    assert_eq!(
+        decisions(&h).len(),
+        2,
+        "decided again, not answered from the cache"
+    );
+}
+
+/// Doc 21 §1 finding 2: approvals had no epoch.
+#[test]
+fn an_approval_from_before_a_suspension_does_not_work_after_resume() {
+    let mut h = h();
+    let e = event(
+        &h,
+        "Read",
+        json!({"file_path": "/home/dev/.aws/credentials"}),
+        None,
+    );
+    let code = code_in(&reason(&send(&h, &e)).unwrap());
+    let mut s = store(&h);
+    s.resolve(&code, true, "user", h.env.now + 1)
+        .unwrap()
+        .unwrap();
+    s.suspend(&session_scope(), "user", "", None, h.env.now + 2)
+        .unwrap();
+    s.resume(&session_scope(), "user", h.env.now + 3).unwrap();
+    h.env.now += 10;
+    let held = reason(&send(&h, &e)).expect("held again");
+    assert_ne!(code_in(&held), code, "a new approval is needed");
+}
+
+#[test]
+fn a_suspension_applies_in_observe_mode_too() {
+    let mut h = h();
+    fs::create_dir_all(&h.env.config_dir).unwrap();
+    fs::write(
+        h.env.config_dir.join("profile.toml"),
+        "[profile]\nmode = \"laptop_dev\"\nenforce = \"observe\"\n",
+    )
+    .unwrap();
+    assert_eq!(reason(&bash(&h, "rm -rf /")), None, "observe lets it run");
+    store(&h)
+        .suspend(&session_scope(), "user", "", None, h.env.now)
+        .unwrap();
+    h.env.now += 10;
+    assert_eq!(stdout(&bash(&h, "ls"))["continue"], false);
+}
+
+/// OI-151: the machine's flag file counts without `state.db`.
+#[test]
+fn the_machine_flag_stops_calls_when_the_state_database_is_unreadable() {
+    let h = h();
+    fs::create_dir_all(&h.env.state_dir).unwrap();
+    fs::write(h.env.state_dir.join("state.db"), "not a database").unwrap();
+    assert_eq!(reason(&bash(&h, "ls")), None, "dev decides without state");
+    fs::write(
+        h.env.state_dir.join(clampd_local::containment::FLAG_FILE),
+        "incident 42",
+    )
+    .unwrap();
+    let r = bash(&h, "ls");
+    let why = reason(&r).unwrap();
+    assert!(
+        why.contains("Every agent on this machine was suspended"),
+        "{why}"
+    );
+    assert!(why.contains("clampd resume --all"), "{why}");
+    assert_eq!(stdout(&r)["continue"], false);
+}
+
+#[test]
+fn copilot_and_grok_build_get_a_deny_when_suspended() {
+    let mut h = h();
+    store(&h)
+        .suspend(
+            clampd_local::containment::MACHINE,
+            "user",
+            "",
+            None,
+            h.env.now,
+        )
+        .unwrap();
+    h.env.now += 10;
+    let copilot = json!({
+        "sessionId": "c1", "timestamp": h.env.now, "cwd": h.project.display().to_string(),
+        "toolName": "bash", "toolArgs": {"command": "ls"}
+    });
+    let r = run::run(Client::Copilot, copilot.to_string().as_bytes(), &h.env);
+    assert!(
+        r.stdout.contains("\"permissionDecision\":\"deny\""),
+        "{}",
+        r.stdout
+    );
+    assert!(!r.stdout.contains("continue"), "{}", r.stdout);
+}
