@@ -779,6 +779,14 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
             }
             continue;
         }
+        // A suspension of this run attempt, or of the machine (doc 21 §12).
+        if r.kind == "containment" {
+            let scope = r.meta.get("scope").and_then(Value::as_str).unwrap_or("");
+            if scope == format!("ci:{run_ref}") || scope == clampd_local::containment::MACHINE {
+                report.add_containment(r.at, &r.meta);
+            }
+            continue;
+        }
         if r.kind != "decision"
             || r.meta.get("ci").and_then(Value::as_str) != Some(run_ref.as_str())
             || r.meta.get("ses").and_then(Value::as_str) == Some(self_test.as_str())

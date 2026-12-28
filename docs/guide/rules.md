@@ -95,7 +95,8 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.shell.log_tamper` | Shell history or system logs are erased | guard | held for you | blocked | - | - |
 | `clampd.shell.defense_off` | Security controls are switched off | block | blocked | blocked | - | Agents may not disable security controls or Clampd. Ask the user if a control is in the way. |
 | `clampd.shell.agent_control` | Shell changes the agent's own hooks or Clampd config | block | blocked | blocked | - | Agents may not change their own hooks, permissions or Clampd settings. Ask the user to make this change. |
-| `clampd.shell.clampd_admin` | The agent runs a Clampd command that only the user may run | block | blocked | blocked | - | Only the user may approve, deny, trust, enforce, install or uninstall Clampd rules, or wrap and unwrap MCP servers, in their own terminal. Ask the user to run the command. |
+| `clampd.shell.clampd_admin` | The agent runs a Clampd command that only the user may run | block | blocked | blocked | - | Only the user may approve, deny, trust, enforce, install or uninstall Clampd rules, resume a suspended session, or wrap and unwrap MCP servers, in their own terminal. Ask the user to run the command. |
+| `clampd.shell.clampd_suspend` | The agent suspends Clampd sessions | guard | held for you | blocked | - | Suspending sessions stops other agents too, so the user is asked first (refused in CI). To stop yourself, stop and tell the user. |
 | `clampd.shell.container_escape` | Container escape or host access | guard | held for you | blocked | - | - |
 | `clampd.shell.recon` | Host reconnaissance | note | recorded | recorded | - | - |
 | `clampd.shell.upload` | Shell sends a file or data to a remote host | note | recorded | recorded | `clampd.combo.credential_upload`, `clampd.session.tainted_egress` | - |

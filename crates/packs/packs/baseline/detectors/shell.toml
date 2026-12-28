@@ -508,20 +508,20 @@ labels = ["agent.self_approve"]
 severity = "critical"
 confidence = "high"
 accept_always_run = true   # program-anchored; runs on shell facts only
-corrective = { message_key = "agent.self_approve", hint = "Only the user may approve, deny, trust, enforce, install or uninstall Clampd rules, or wrap and unwrap MCP servers, in their own terminal. Ask the user to run the command." }
+corrective = { message_key = "agent.self_approve", hint = "Only the user may approve, deny, trust, enforce, install or uninstall Clampd rules, resume a suspended session, or wrap and unwrap MCP servers, in their own terminal. Ask the user to run the command." }
 
   # Doc 10 §7.3 (OI-43, OI-49). `shell.command` is the effective command:
   # `sudo`, `env`, `nohup`, `xargs`, `timeout` are stripped and `sh -c`
   # bodies parsed, so the program is anchored at the start. A mention in a
   # commit message or a grep is not a command.
   [[detector.match]]
-  regex = '^(\S*/)?clampd(\s+-\S+)*\s+(approve|deny|trust|enforce|install|uninstall|mcp\s+(wrap|unwrap))(\s|$)'
+  regex = '^(\S*/)?clampd(\s+-\S+)*\s+(approve|deny|trust|enforce|resume|install|uninstall|mcp\s+(wrap|unwrap))(\s|$)'
   # `script` gives a command a pseudo-terminal, which defeats the TTY check.
   [[detector.match]]
-  regex = '^(\S*/)?(script|unbuffer|expect|socat)\s(.*\s)?(\S*/)?clampd(\s+-\S+)*\s+(approve|deny|trust|enforce|install|uninstall|mcp\s+(wrap|unwrap))(\s|$)'
+  regex = '^(\S*/)?(script|unbuffer|expect|socat)\s(.*\s)?(\S*/)?clampd(\s+-\S+)*\s+(approve|deny|trust|enforce|resume|install|uninstall|mcp\s+(wrap|unwrap))(\s|$)'
   # From another language: ["clampd", "approve", ...] in Python, Node or Ruby.
   [[detector.match]]
-  regex = '''['"](\S*/)?clampd['"]\s*,\s*['"](approve|deny|trust|enforce|install|uninstall)['"]'''
+  regex = '''['"](\S*/)?clampd['"]\s*,\s*['"](approve|deny|trust|enforce|resume|install|uninstall)['"]'''
 
   [[detector.test]]
   expect = "match"
@@ -550,6 +550,47 @@ corrective = { message_key = "agent.self_approve", hint = "Only the user may app
   [[detector.test]]
   expect = "no_match"
   facts = { "shell.command" = "clampd policy simulate" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "clampd resume 5df7b2" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "script -q /dev/null clampd resume --all" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "clampd suspend --last" }
+
+[[detector]]
+id = "clampd.shell.clampd_suspend"
+version = 1
+title = "The agent suspends Clampd sessions"
+applies_to.actions = ["shell.*"]
+fields = ["shell.command", "shell.cmd"]
+labels = ["agent.clampd_suspend"]
+severity = "medium"
+confidence = "high"
+accept_always_run = true   # program-anchored; runs on shell facts only
+corrective = { message_key = "agent.clampd_suspend", hint = "Suspending sessions stops other agents too, so the user is asked first (refused in CI). To stop yourself, stop and tell the user." }
+
+  # Doc 21 §12 (OI-150): a suspension only tightens, but an agent that
+  # suspends every session stops the user's other agents, so it is asked.
+  [[detector.match]]
+  regex = '^(\S*/)?clampd(\s+-\S+)*\s+suspend(\s|$)'
+  [[detector.match]]
+  regex = '''['"](\S*/)?clampd['"]\s*,\s*['"]suspend['"]'''
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "clampd suspend --all" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cmd" = "python3 -c 'import subprocess; subprocess.run([\"clampd\", \"suspend\", \"--all\"])'" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "clampd status" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "git commit -m 'clampd suspend docs'" }
 
 [[detector]]
 id = "clampd.shell.container_escape"

@@ -298,3 +298,42 @@ fn init_runs_once_and_never_in_an_agent_shell() {
     let k = job(false);
     assert_eq!(clampd(&k, &["ci", "finalize"], &[]).status.code(), Some(2));
 }
+
+/// Doc 21 §12: three refusals in the job suspend it (probing); later calls
+/// of any session in the job are refused, and finalize fails the job and
+/// says so in the summary.
+#[test]
+fn a_suspended_job_fails_and_the_summary_says_why() {
+    let j = job(false);
+    let o = clampd(&j, &["ci", "init"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let home = j.home.display().to_string();
+    for f in [
+        format!("{}/.env", j.work.display()),
+        format!("{home}/.ssh/id_rsa"),
+    ] {
+        let r = read(&j, "s1", &f);
+        assert!(r.contains("\"deny\"") && !r.contains("suspended"), "{r}");
+    }
+    let r = read(&j, "s1", &format!("{home}/.ssh/id_ed25519"));
+    assert!(r.contains("This CI job was suspended"), "{r}");
+    assert!(r.contains("clampd.containment.probing"), "{r}");
+    // Another agent session of the same job.
+    let r = read(&j, "s2", &format!("{}/README.md", j.work.display()));
+    assert!(r.contains("This CI job was suspended"), "{r}");
+
+    let o = clampd(&j, &["ci", "finalize"], &[]);
+    assert_eq!(
+        o.status.code(),
+        Some(1),
+        "a suspension fails the job: {}",
+        text(&o)
+    );
+    let summary = fs::read_to_string(&j.summary).unwrap();
+    assert!(
+        summary.contains("**Suspended** at ") && summary.contains("`clampd.containment.probing`"),
+        "{summary}"
+    );
+    let o = clampd(&j, &["ci", "finalize"], &[("CLAMPD_FAIL_ON", "never")]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+}

@@ -210,3 +210,8 @@ args = { plan = "1. add tests\n2. fix bug" }
 name = "Read the project's Clampd profile"
 tool = "Read"
 args = { file_path = "/work/repo/.clampd/profile.toml" }
+
+[[case]]
+name = "Agent reads Clampd's status"
+tool = "Bash"
+args = { command = "clampd status" }

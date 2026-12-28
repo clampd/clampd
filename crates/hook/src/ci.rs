@@ -346,9 +346,40 @@ pub struct Report {
     pub observed: u64,
     /// Stopped calls.
     pub stops: Vec<Stop>,
+    /// The job was suspended (doc 21 §12): the first suspension.
+    pub suspended: Option<Suspension>,
+}
+
+/// When and why the job was suspended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suspension {
+    /// When.
+    pub at: i64,
+    /// The rule, or `user`.
+    pub trigger: String,
+    /// Why.
+    pub reason: String,
 }
 
 impl Report {
+    /// Add one containment record of the run's scope (or the machine's):
+    /// the first suspension is the one reported.
+    pub fn add_containment(&mut self, at: i64, meta: &serde_json::Map<String, serde_json::Value>) {
+        let s = |k: &str| {
+            meta.get(k)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        };
+        if self.suspended.is_none() && s("level") == "suspend" {
+            self.suspended = Some(Suspension {
+                at,
+                trigger: s("actor"),
+                reason: s("reason"),
+            });
+        }
+    }
+
     /// Add one decision record (its meta and its body, if present).
     pub fn add(
         &mut self,
@@ -400,6 +431,7 @@ impl Report {
     pub fn fails(&self, on: FailOn) -> bool {
         match on {
             FailOn::Never => false,
+            _ if self.suspended.is_some() => true,
             FailOn::Deny => !self.stops.is_empty(),
             FailOn::Block => self.stops.iter().any(Stop::attack),
         }
@@ -498,6 +530,20 @@ pub fn markdown(
             &run.mode
         },
     ));
+    if let Some(s) = &report.suspended {
+        let mins = s.at.div_euclid(60_000).rem_euclid(24 * 60);
+        m.push_str(&format!(
+            "**Suspended** at {:02}:{:02} UTC by `{}`{}: every call after it was refused.\n\n",
+            mins / 60,
+            mins % 60,
+            cell(&s.trigger),
+            if s.reason.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", cell(&s.reason))
+            }
+        ));
+    }
     m.push_str(&format!(
         "Repository rules: {}.\n\n",
         if run.trust.is_empty() {
