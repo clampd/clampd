@@ -529,11 +529,15 @@ pub fn markdown(
         for s in &report.stops {
             let call = cell(s.summary.as_deref().unwrap_or("(erased)"));
             let why = cell(&s.why());
+            // One row per call as shown; blocked if any of them was.
             match rows
                 .iter_mut()
-                .find(|r| r.0 == s.attack() && r.1 == s.tool && r.2 == call && r.3 == why)
+                .find(|r| r.1 == s.tool && r.2 == call && r.3 == why)
             {
-                Some(r) => r.4 += 1,
+                Some(r) => {
+                    r.0 |= s.attack();
+                    r.4 += 1;
+                }
                 None => rows.push((s.attack(), &s.tool, call, why, 1)),
             }
         }
@@ -777,6 +781,8 @@ mod tests {
         for _ in 0..3 {
             r.add(&stop(&["policy.clampd.tier.guard_unattended"]), Some(&body));
         }
+        // The same call refused once more as an attack: still one row, blocked.
+        r.add(&stop(&["policy.clampd.tier.block"]), Some(&body));
         let other = json!({"summary": "https://other.example/"});
         r.add(
             &stop(&["policy.clampd.tier.guard_unattended"]),
@@ -790,8 +796,12 @@ mod tests {
             "2026-12-28",
             "2027-01-27",
         );
-        assert!(m.contains("4 stopped"), "{m}");
-        assert!(m.contains("https://drop.example/ (3 times) |"), "{m}");
+        assert!(m.contains("5 stopped"), "{m}");
+        assert!(
+            m.contains("| **blocked** | Read | https://drop.example/ (4 times) |"),
+            "{m}"
+        );
+        assert_eq!(m.matches("drop.example/ (").count(), 1, "{m}");
         assert!(m.contains("| https://other.example/ |"), "{m}");
         assert_eq!(m.matches("[[exception]]").count(), 1, "{m}");
     }
