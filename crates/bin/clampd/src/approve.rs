@@ -129,6 +129,11 @@ pub(crate) enum Cmd {
         project: bool,
         server: Option<String>,
     },
+    /// `clampd resume` (doc 21): weakens, so a person at a terminal only.
+    Resume {
+        id: Option<String>,
+        all: bool,
+    },
 }
 
 impl Cmd {
@@ -142,6 +147,7 @@ impl Cmd {
             Self::Uninstall { .. } => "uninstall",
             Self::McpWrap { .. } => "mcp wrap",
             Self::McpUnwrap { .. } => "mcp unwrap",
+            Self::Resume { .. } => "resume",
         }
     }
 }
@@ -192,6 +198,7 @@ pub(crate) fn run(cmd: Cmd, env: &Env, t: &mut Terminal<'_>) -> u8 {
         Cmd::McpUnwrap { project, server } => {
             crate::mcp::edit(env, t, project, server.as_deref(), false)
         }
+        Cmd::Resume { id, all } => crate::containment::resume(env, t, id.as_deref(), all),
     }
 }
 
@@ -1111,5 +1118,78 @@ mod tests {
         assert!(profile.contains("enforce = \"enforce\""), "{profile}");
         let (rc, _) = term(Cmd::EnforceAll, &env, true, true, "y\n");
         assert_eq!(rc, 2, "refused in an agent's shell");
+    }
+
+    /// Doc 21 §2: suspend needs no terminal, resume does; a resume voids
+    /// approvals given before it.
+    #[test]
+    fn suspend_anywhere_resume_at_a_terminal_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = env(&dir);
+        let code = hold(&env, &dir, "/home/dev/.ssh/id_rsa");
+        let mut out = Vec::new();
+        assert_eq!(
+            crate::containment::suspend(&env, crate::containment::Target::Last, &mut out),
+            0
+        );
+        let said = String::from_utf8(out).unwrap();
+        assert!(said.starts_with("Suspended "), "{said}");
+        let short = said.split_whitespace().nth(1).unwrap().to_owned();
+        // An approval given while suspended does not carry over.
+        let (rc, _) = term(
+            Cmd::Approve {
+                code: code.clone(),
+                remember: None,
+            },
+            &env,
+            true,
+            false,
+            "y\n",
+        );
+        assert_eq!(rc, 0);
+        for (tty, agent, want) in [
+            (false, false, "needs an interactive terminal"),
+            (true, true, "refused inside"),
+        ] {
+            let (rc, out) = term(
+                Cmd::Resume {
+                    id: Some(short.clone()),
+                    all: false,
+                },
+                &env,
+                tty,
+                agent,
+                "y\n",
+            );
+            assert_eq!(rc, 2, "{out}");
+            assert!(out.contains(want), "{out}");
+        }
+        let (rc, out) = term(
+            Cmd::Resume {
+                id: Some(short.clone()),
+                all: false,
+            },
+            &env,
+            true,
+            false,
+            "y\n",
+        );
+        assert_eq!(rc, 0, "{out}");
+        assert!(out.contains(&format!("Resumed {short}")), "{out}");
+        env.now += 10_000;
+        let again = hold(&env, &dir, "/home/dev/.ssh/id_rsa");
+        assert_ne!(again, code, "held again, with a new code");
+        // An unknown or active session is not resumed.
+        let (rc, out) = term(
+            Cmd::Resume {
+                id: Some(short),
+                all: false,
+            },
+            &env,
+            true,
+            false,
+            "y\n",
+        );
+        assert_eq!(rc, 1, "{out}");
     }
 }

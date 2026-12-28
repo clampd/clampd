@@ -10,6 +10,7 @@ mod approve;
 mod audit;
 mod ci;
 mod ci_network;
+mod containment;
 mod hook;
 mod install;
 mod mcp;
@@ -176,6 +177,27 @@ enum Command {
         #[arg(long)]
         local: bool,
     },
+    /// Suspend an agent session, or every session on this machine: its
+    /// calls are refused and the agent is told to stop (doc 21).
+    Suspend {
+        /// A session id from `clampd status` (the 6 characters it shows).
+        id: Option<String>,
+        /// The session with the most recent call.
+        #[arg(long, conflicts_with_all = ["id", "all"])]
+        last: bool,
+        /// Every session on this machine, and new ones.
+        #[arg(long, conflicts_with = "id")]
+        all: bool,
+    },
+    /// Resume a suspended session, or the machine (you, in your own
+    /// terminal).
+    Resume {
+        /// A suspended session's id from `clampd status`.
+        id: Option<String>,
+        /// The machine (after `clampd suspend --all`).
+        #[arg(long, conflicts_with = "id")]
+        all: bool,
+    },
     /// What is installed and active here, and what the rules did in the
     /// last 7 days. Exit 1 when something needs attention.
     Status,
@@ -334,6 +356,22 @@ fn run() -> ExitCode {
             None => 2,
         },
         Command::Deny { code } => approve::run_real(approve::Cmd::Deny(code), &mut out),
+        Command::Suspend { id, last, all } => match hook::env() {
+            Some(env) => containment::suspend(
+                &env,
+                match (id, last, all) {
+                    (_, _, true) => containment::Target::All,
+                    (_, true, _) => containment::Target::Last,
+                    (Some(id), _, _) => containment::Target::Id(id),
+                    (None, false, false) => containment::Target::Missing,
+                },
+                &mut out,
+            ),
+            None => 2,
+        },
+        Command::Resume { id, all } => {
+            approve::run_real(approve::Cmd::Resume { id, all }, &mut out)
+        }
         Command::Audit(cmd) => audit::run(cmd, &mut out),
         Command::Ci(cmd) => ci::run(cmd, &mut out),
         Command::Hook { client } => hook::run(&client, &mut out),

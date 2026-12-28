@@ -217,6 +217,9 @@ pub(crate) fn status(env: &Env, cwd: &Path, out: &mut dyn Write) -> u8 {
         }
     }
 
+    // Sessions, and what is suspended (doc 21 §2).
+    crate::containment::print_sessions(env, out);
+
     // The last 7 days.
     let since = env.now - 7 * DAY_MS;
     let records: Vec<Evidence> = evidence::read(&dir, Some(evidence::day_of(since)))
@@ -348,7 +351,7 @@ fn toml_str(s: &str) -> String {
     printable(&s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-fn ago(ms: i64) -> String {
+pub(crate) fn ago(ms: i64) -> String {
     let s = ms.max(0) / 1000;
     match s {
         0..60 => format!("{s} s"),
@@ -360,7 +363,7 @@ fn ago(ms: i64) -> String {
 
 /// The call's summary and reason from the local body (masked when it
 /// held a secret); empty when erased or not stored.
-fn body(store: Option<&Store>, r: &Evidence) -> Details {
+pub(crate) fn body(store: Option<&Store>, r: &Evidence) -> Details {
     let Some(Ok(Body::Present(b))) = store.map(|s| s.body(&r.body_hash)) else {
         return Details::default();
     };
@@ -376,10 +379,10 @@ fn body(store: Option<&Store>, r: &Evidence) -> Details {
 /// From the local body: what the call was, what the agent was told, and
 /// the workspace it ran in (empty when erased or not recorded).
 #[derive(Default)]
-struct Details {
+pub(crate) struct Details {
     call: String,
     reason: String,
-    workspace: String,
+    pub(crate) workspace: String,
 }
 
 /// The workspace's folder name, for a narrow column.
@@ -416,6 +419,32 @@ fn cut(s: &str, n: usize) -> String {
 /// A decision: time, verdict, session, tool and the call; then the rules
 /// and, for anything but a plain allow, the reason the agent was given.
 pub(crate) fn line(r: &Evidence, store: Option<&Store>) -> String {
+    if r.kind == "containment" {
+        let secs = r.at.div_euclid(1000).rem_euclid(86_400);
+        let scope = s(r, "scope");
+        let what = match scope {
+            "*" => "this machine".to_owned(),
+            s if s.starts_with("ci:") => s.to_owned(),
+            s => format!("session {}", clampd_hook::run::short_id(s)),
+        };
+        return if s(r, "level") == "suspend" {
+            format!(
+                "{:02}:{:02}:{:02}Z SUSPENDED {what} by {}: {}",
+                secs / 3600,
+                secs / 60 % 60,
+                secs % 60,
+                s(r, "actor"),
+                cut(s(r, "reason"), 80)
+            )
+        } else {
+            format!(
+                "{:02}:{:02}:{:02}Z RESUMED {what}",
+                secs / 3600,
+                secs / 60 % 60,
+                secs % 60
+            )
+        };
+    }
     let rules = rules(r);
     let secs = r.at.div_euclid(1000).rem_euclid(86_400);
     let Details {
@@ -424,19 +453,18 @@ pub(crate) fn line(r: &Evidence, store: Option<&Store>) -> String {
         workspace,
     } = body(store, r);
     let verdict = s(r, "verdict");
+    // The id `clampd status` lists and `clampd suspend` takes.
+    let ses = match s(r, "ses") {
+        "" => "------",
+        id => clampd_hook::run::short_id(id),
+    };
     let mut out = format!(
-        "{:02}:{:02}:{:02}Z {:<18} {} {:<16} {:<10} {}",
+        "{:02}:{:02}:{:02}Z {:<18} {:<8} {:<16} {:<10} {}",
         secs / 3600,
         secs / 60 % 60,
         secs % 60,
         verdict,
-        {
-            let id = s(r, "ses");
-            id.strip_prefix("ses_")
-                .unwrap_or(id)
-                .get(..8)
-                .unwrap_or("--------")
-        },
+        ses,
         short_workspace(&workspace),
         s(r, "tool"),
         if call.is_empty() {
@@ -487,7 +515,9 @@ pub(crate) fn watch(
             .collect();
         let wanted: Vec<&&Evidence> = fresh
             .iter()
-            .filter(|r| r.kind == "decision" && (!only_matched || matched(r)))
+            .filter(|r| {
+                r.kind == "containment" || (r.kind == "decision" && (!only_matched || matched(r)))
+            })
             .collect();
         let skip = if first {
             wanted.len().saturating_sub(last)

@@ -681,3 +681,45 @@ fn status_reports_a_removed_hook() {
     assert_eq!(code(&o), 1);
     assert!(stdout(&o).contains("MISSING"), "{}", stdout(&o));
 }
+
+/// Doc 21 §2, end to end: status lists the session, suspend stops it and
+/// the agent, resume refuses without a terminal, --all stops new sessions.
+#[test]
+fn suspend_and_status_end_to_end() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let o = hook(dir.path(), &pre("ls"), &[]);
+    assert_eq!(stdout(&o), "");
+    let o = clampd(dir.path(), &["status"]);
+    let s = stdout(&o);
+    assert!(s.contains("Sessions (last 24 h):"), "{s}");
+    assert!(s.contains("claude-code") && s.contains("active"), "{s}");
+    let o = clampd(dir.path(), &["suspend"]);
+    assert_eq!(code(&o), 1, "no target refuses");
+    assert!(stdout(&o).contains("--all"), "{}", stdout(&o));
+    let o = clampd(dir.path(), &["suspend", "--last"]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
+    let id = stdout(&o).split_whitespace().nth(1).expect("id").to_owned();
+    assert_eq!(id.len(), 6, "{}", stdout(&o));
+    let o = hook(dir.path(), &pre("pwd"), &[]);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).expect("json");
+    assert_eq!(v["continue"], false);
+    assert!(stdout(&clampd(dir.path(), &["status"])).contains("suspended"));
+    let o = clampd(dir.path(), &["watch", "--no-follow"]);
+    assert!(
+        stdout(&o).contains(&format!("SUSPENDED session {id} by user")),
+        "{}",
+        stdout(&o)
+    );
+    let o = clampd(dir.path(), &["resume", &id]);
+    assert_eq!(code(&o), 2, "not a terminal: {}", stdout(&o));
+    // The machine: a new session is stopped too.
+    assert_eq!(code(&clampd(dir.path(), &["suspend", "--all"])), 0);
+    let other = pre("ls").replace("\"s1\"", "\"s2\"");
+    let o = hook(dir.path(), &other, &[]);
+    assert!(
+        stdout(&o).contains("Every agent on this machine"),
+        "{}",
+        stdout(&o)
+    );
+    assert!(stdout(&clampd(dir.path(), &["status"])).contains("MACHINE SUSPENDED"));
+}
