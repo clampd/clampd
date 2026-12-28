@@ -81,7 +81,25 @@ CREATE TABLE containment (
   expires_at INTEGER NOT NULL
 ) WITHOUT ROWID;
 ",
+    // Doc 22 §5.4: files the agent wrote (so a script it then runs is
+    // `written_then_run`), and facts parsed from a script, by its hash and
+    // everything else the parse depends on.
+    r"
+CREATE TABLE written_files (
+  session TEXT NOT NULL, path TEXT NOT NULL, sha256 TEXT NOT NULL, at INTEGER NOT NULL,
+  PRIMARY KEY (session, path)
+) WITHOUT ROWID;
+CREATE INDEX written_files_at ON written_files(at);
+
+CREATE TABLE script_facts (
+  key TEXT PRIMARY KEY, facts BLOB NOT NULL, at INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX script_facts_at ON script_facts(at);
+",
 ];
+
+/// Written files and parsed scripts are kept 24 hours (doc 22 §5.4).
+pub const SCRIPT_TTL_MS: Millis = 24 * 3_600_000;
 
 /// Why a store call failed. The hook maps every variant to its fail matrix
 /// (doc 01b §4); none of them is an allow.
@@ -549,6 +567,79 @@ impl Store {
         Ok(None)
     }
 
+    // ------------------------------------------------------------ scripts (doc 22)
+
+    /// Record a file the agent wrote in this session, as hashed after the
+    /// write.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub fn record_written(
+        &self,
+        session: &str,
+        path: &str,
+        sha256: &Sha256Digest,
+        now: Millis,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO written_files (session, path, sha256, at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (session, path) DO UPDATE SET sha256 = excluded.sha256, at = excluded.at",
+            params![session, path, sha256.to_string(), now],
+        )?;
+        Ok(())
+    }
+
+    /// The hash a file had when the agent last wrote it in this session,
+    /// within the last 24 hours.
+    ///
+    /// # Errors
+    /// SQLite failure or an unreadable hash.
+    pub fn written(&self, session: &str, path: &str, now: Millis) -> Result<Option<Sha256Digest>> {
+        let h: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT sha256 FROM written_files WHERE session = ?1 AND path = ?2 AND at > ?3",
+                params![session, path, now.saturating_sub(SCRIPT_TTL_MS)],
+                |r| r.get(0),
+            )
+            .optional()?;
+        h.map(|h| {
+            h.parse()
+                .map_err(|_| StoreError::Corrupt("written file hash".into()))
+        })
+        .transpose()
+    }
+
+    /// Facts parsed earlier from a script, by the key the caller made of
+    /// the file's hash and what the parse depends on. Only the parse is
+    /// reused: the decision is always made again.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub fn script_facts(&self, key: &Sha256Digest, now: Millis) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT facts FROM script_facts WHERE key = ?1 AND at > ?2",
+                params![key.to_string(), now.saturating_sub(SCRIPT_TTL_MS)],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Store a script's parsed facts.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub fn put_script_facts(&self, key: &Sha256Digest, facts: &[u8], now: Millis) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO script_facts (key, facts, at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (key) DO UPDATE SET facts = excluded.facts, at = excluded.at",
+            params![key.to_string(), facts, now],
+        )?;
+        Ok(())
+    }
+
     // ------------------------------------------------------------ trust and bundles
 
     /// Trust a repository's `.clampd/` at this tree hash (doc 10 §5.2).
@@ -729,9 +820,9 @@ fn surface_text(key: &AgentKey) -> Result<String> {
     serde_json::to_string(&key.surface).map_err(|e| StoreError::Corrupt(format!("surface: {e}")))
 }
 
-/// Remove expired sessions, remembered answers, approvals and resumed
-/// containment rows, at most once
-/// an hour (`meta.last_prune`).
+/// Remove expired sessions, remembered answers, approvals, resumed
+/// containment rows, written files and parsed scripts, at most once an hour
+/// (`meta.last_prune`).
 fn prune_in(tx: &rusqlite::Transaction<'_>, now: Millis) -> Result<()> {
     let last: Option<String> = tx
         .query_row("SELECT value FROM meta WHERE key = 'last_prune'", [], |r| {
@@ -754,6 +845,15 @@ fn prune_in(tx: &rusqlite::Transaction<'_>, now: Millis) -> Result<()> {
     tx.execute(
         "DELETE FROM containment WHERE expires_at <= ?1",
         params![now],
+    )?;
+    let scripts_before = now.saturating_sub(SCRIPT_TTL_MS);
+    tx.execute(
+        "DELETE FROM written_files WHERE at <= ?1",
+        params![scripts_before],
+    )?;
+    tx.execute(
+        "DELETE FROM script_facts WHERE at <= ?1",
+        params![scripts_before],
     )?;
     tx.execute(
         "INSERT INTO meta (key, value) VALUES ('last_prune', ?1)

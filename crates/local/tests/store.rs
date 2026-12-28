@@ -15,7 +15,7 @@ fn opens_owner_only_with_wal_and_migrates_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("clampd").join("state.db");
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 3);
+    assert_eq!(s.schema_version().unwrap(), 4);
     let mode: String = rusqlite_mode(&path);
     assert_eq!(mode, "wal");
     #[cfg(unix)]
@@ -66,7 +66,7 @@ fn a_newer_schema_is_refused() {
     match Store::open(&path) {
         Err(StoreError::NewerSchema {
             found: 99,
-            known: 3,
+            known: 4,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -475,12 +475,13 @@ fn mcp_pins_keep_the_first_sighting_and_survive_an_upgrade() {
         let c = rusqlite::Connection::open(&path).unwrap();
         c.execute_batch(
             "DROP TABLE mcp_tools; DROP TABLE containment;
+             DROP TABLE written_files; DROP TABLE script_facts;
              UPDATE meta SET value = '1' WHERE key = 'schema_version';",
         )
         .unwrap();
     }
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 3);
+    assert_eq!(s.schema_version().unwrap(), 4);
     assert!(s.mcp_pins("srv").unwrap().is_empty());
     s.mcp_pin("srv", "echo", "h1", 10).unwrap();
     s.mcp_pin("srv", "deploy", "h2", 10).unwrap();
@@ -512,12 +513,13 @@ fn a_database_from_0_3_7_gains_the_containment_table() {
     {
         let c = rusqlite::Connection::open(&path).unwrap();
         c.execute_batch(
-            "DROP TABLE containment; UPDATE meta SET value = '2' WHERE key = 'schema_version';",
+            "DROP TABLE containment; DROP TABLE written_files; DROP TABLE script_facts;
+             UPDATE meta SET value = '2' WHERE key = 'schema_version';",
         )
         .unwrap();
     }
     let mut s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 3);
+    assert_eq!(s.schema_version().unwrap(), 4);
     s.suspend(SES, "user", "by hand", Some("claude-code"), NOW)
         .unwrap();
     assert!(s.containment(SES, NOW).unwrap().suspended().is_some());
@@ -621,4 +623,56 @@ fn an_unknown_stored_level_reads_as_suspended() {
         .execute("UPDATE containment SET level = 'quarantine_v9'", [])
         .unwrap();
     assert!(s.containment(SES, NOW + 2).unwrap().suspended().is_some());
+}
+
+// ---------------------------------------------------------------- scripts (doc 22)
+
+#[test]
+fn a_database_from_0_3_9_gains_the_script_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    drop(Store::open(&path).unwrap());
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "DROP TABLE written_files; DROP TABLE script_facts;
+             UPDATE meta SET value = '3' WHERE key = 'schema_version';",
+        )
+        .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 4);
+    s.record_written(SES, "/w/test.sh", &digest(1), NOW)
+        .unwrap();
+    assert_eq!(s.written(SES, "/w/test.sh", NOW).unwrap(), Some(digest(1)));
+}
+
+#[test]
+fn written_files_are_per_session_latest_and_kept_a_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir);
+    s.record_written(SES, "/w/a.sh", &digest(1), NOW).unwrap();
+    s.record_written(SES, "/w/a.sh", &digest(2), NOW + 5)
+        .unwrap();
+    assert_eq!(s.written(SES, "/w/a.sh", NOW + 5).unwrap(), Some(digest(2)));
+    assert_eq!(s.written("other", "/w/a.sh", NOW + 5).unwrap(), None);
+    assert_eq!(s.written(SES, "/w/b.sh", NOW + 5).unwrap(), None);
+    let later = NOW + 5 + clampd_local::SCRIPT_TTL_MS;
+    assert_eq!(s.written(SES, "/w/a.sh", later).unwrap(), None);
+}
+
+#[test]
+fn parsed_scripts_are_reused_for_a_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir);
+    assert_eq!(s.script_facts(&digest(7), NOW).unwrap(), None);
+    s.put_script_facts(&digest(7), b"facts-1", NOW).unwrap();
+    s.put_script_facts(&digest(7), b"facts-2", NOW + 1).unwrap();
+    assert_eq!(
+        s.script_facts(&digest(7), NOW + 1).unwrap().as_deref(),
+        Some(&b"facts-2"[..])
+    );
+    assert_eq!(s.script_facts(&digest(8), NOW + 1).unwrap(), None);
+    let later = NOW + 1 + clampd_local::SCRIPT_TTL_MS;
+    assert_eq!(s.script_facts(&digest(7), later).unwrap(), None);
 }

@@ -23,7 +23,9 @@ pub use approvals::{
     APPROVAL_TTL_MS, Approval, ApprovalRequest, ApprovalStatus, CODE_ALPHABET, RememberDraft,
     ResolveError,
 };
-pub use store::{Body, DECISION_TTL_MS, SESSION_TTL_MS, SavedSession, Store, StoreError, Stored};
+pub use store::{
+    Body, DECISION_TTL_MS, SCRIPT_TTL_MS, SESSION_TTL_MS, SavedSession, Store, StoreError, Stored,
+};
 
 /// Unix milliseconds, UTC (doc 03 §1).
 pub type Millis = i64;
