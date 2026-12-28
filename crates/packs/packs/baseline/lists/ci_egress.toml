@@ -8,7 +8,9 @@
 #   extends = "clampd.ci_egress"
 #   hosts = ["registry.example.com"]
 # An untrusted repository's extends of this list is dropped (it would loosen).
-# Not here on purpose: Azure storage (`*.blob.core.windows.net`, anyone can
+# Not here on purpose: Datadog's log intake (http-intake.logs.*.datadoghq.com,
+# seen in ci-demo run 52256336216: it accepts logs from anyone with a key),
+# Azure storage (`*.blob.core.windows.net`, anyone can
 # create an account; artifact uploads work after `ci finalize`), DNS-over-HTTPS
 # resolvers, other forges (gitlab.com, bitbucket.org: OI-128).
 
@@ -20,6 +22,10 @@ hosts = [
   "github.com",
   "githubusercontent.com",
   "actions.githubusercontent.com",
+  # The hosted runner's own services (ci-demo run 52256336216:
+  # hosted-compute-request-orchestrator-*.githubapp.com). GitHub's domain;
+  # nobody else gets a name under it.
+  "githubapp.com",
   # The model and Claude Code's installer.
   "api.anthropic.com",
   "claude.ai",

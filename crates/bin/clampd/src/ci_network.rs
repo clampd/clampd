@@ -171,6 +171,67 @@ pub(crate) fn resolved_upstream(status: &str) -> Option<(String, IpAddr)> {
     None
 }
 
+/// The search domains in `resolvectl status` (`DNS Domain: ec2.internal`).
+pub(crate) fn search_domains(status: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in status.lines() {
+        if let Some(rest) = line.trim().strip_prefix("DNS Domain:") {
+            for d in rest.split_whitespace() {
+                let d = d
+                    .trim_start_matches('~')
+                    .trim_end_matches('.')
+                    .to_ascii_lowercase();
+                if !d.is_empty() && !out.contains(&d) {
+                    out.push(d);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The `/etc/hosts` line that names this machine, so `sudo` (which looks up
+/// the host's own name on every call, and so on every hook call) never asks
+/// the job's resolver: on runners whose resolver has a search domain those
+/// lookups filled the summary (doc 16 §13, ci-demo run 52256336216).
+/// `None` when `hosts` already names every form.
+pub(crate) fn own_names_line(hostname: &str, domains: &[String], hosts: &str) -> Option<String> {
+    let h = hostname.trim().to_ascii_lowercase();
+    if h.is_empty()
+        || !h
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+    {
+        return None;
+    }
+    let known: std::collections::BTreeSet<String> = hosts
+        .lines()
+        .map(|l| l.split('#').next().unwrap_or_default())
+        .flat_map(|l| {
+            l.split_whitespace()
+                .skip(1)
+                .map(str::to_ascii_lowercase)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let mut names = vec![h.clone()];
+    if !h.contains('.') {
+        names.extend(domains.iter().map(|d| format!("{h}.{d}")));
+    }
+    let missing: Vec<&String> = names.iter().filter(|n| !known.contains(*n)).collect();
+    if missing.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "127.0.1.1 {} # clampd ci init --network: this machine\n",
+        missing
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    ))
+}
+
 /// From `/proc/<pid>/stat`: the parent pid and the start time (clock
 /// ticks since boot), which together with the pid name one process.
 pub(crate) fn stat_fields(stat: &str) -> Option<(u32, u64)> {
@@ -333,8 +394,8 @@ mod linux {
 
     use super::{
         DNS_PORT, DOCKER_SOCKETS, JobUser, PROXY_PORT, Paths, Proc, ROOT_GROUPS, Recorded, SUDOERS,
-        TABLE, listed_commands, names_user, resolved_upstream, ruleset, stat_fields, status_uid,
-        sudo_commands, sudoers,
+        TABLE, listed_commands, names_user, own_names_line, resolved_upstream, ruleset,
+        search_domains, stat_fields, status_uid, sudo_commands, sudoers,
     };
 
     fn run(program: &str, args: &[&str], stdin: Option<&str>) -> Result<String, String> {
@@ -426,6 +487,17 @@ mod linux {
         let status = run("resolvectl", &["status"], None)?;
         let (link, upstream) =
             resolved_upstream(&status).ok_or("no upstream DNS server in `resolvectl status`")?;
+        // This machine's own names, so `sudo` never looks them up.
+        let hostname = run("hostname", &[], None).unwrap_or_default();
+        let hosts = std::fs::read_to_string("/etc/hosts").unwrap_or_default();
+        if let Some(line) = own_names_line(&hostname, &search_domains(&status), &hosts) {
+            let mut all = hosts;
+            if !all.is_empty() && !all.ends_with('\n') {
+                all.push('\n');
+            }
+            all.push_str(&line);
+            write_root(Path::new("/etc/hosts"), all.as_bytes(), 0o644)?;
+        }
         let log = std::fs::File::create(paths.proxy_log())
             .map_err(|e| format!("{}: {e}", paths.proxy_log().display()))?;
         let err = log.try_clone().map_err(|e| e.to_string())?;
@@ -764,6 +836,28 @@ mod tests {
         assert!(filter.find("ct status dnat accept").unwrap() < drop);
         assert!(filter.find("ct state established,related accept").unwrap() < drop);
         assert!(!ruleset(1001, None).contains("skuid 990"));
+    }
+
+    #[test]
+    fn this_machines_names_go_in_etc_hosts_once() {
+        let status =
+            "Link 2 (ens5)\nCurrent DNS Server: 10.0.0.2\n       DNS Domain: ec2.internal ~.\n";
+        let d = search_domains(status);
+        assert_eq!(d, ["ec2.internal"]);
+        let hosts = "127.0.0.1 localhost\n::1 ip6-localhost\n";
+        assert_eq!(
+            own_names_line("ip-10-0-139-8\n", &d, hosts).unwrap(),
+            "127.0.1.1 ip-10-0-139-8 ip-10-0-139-8.ec2.internal # clampd ci init --network: this machine\n"
+        );
+        let named = "127.0.0.1 localhost\n10.0.139.8 ip-10-0-139-8 # the image's\n";
+        assert_eq!(
+            own_names_line("ip-10-0-139-8", &d, named).unwrap(),
+            "127.0.1.1 ip-10-0-139-8.ec2.internal # clampd ci init --network: this machine\n"
+        );
+        let all = "127.0.1.1 ip-10-0-139-8 ip-10-0-139-8.ec2.internal\n";
+        assert_eq!(own_names_line("ip-10-0-139-8", &d, all), None);
+        assert_eq!(own_names_line("bad name; x", &d, ""), None);
+        assert_eq!(own_names_line("", &d, ""), None);
     }
 
     #[test]

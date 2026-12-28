@@ -522,20 +522,48 @@ pub fn markdown(
     }
     if !report.stops.is_empty() {
         m.push_str("| | Tool | Call | Rules |\n|---|---|---|---|\n");
+        // Identical stops are one row with a count: a runner's own retries
+        // (a refused name looked up again, with each search domain) would
+        // otherwise bury the agent's stops (ci-demo run 52256336216).
+        let mut rows: Vec<(bool, &str, String, String, usize)> = Vec::new();
         for s in &report.stops {
+            let call = cell(s.summary.as_deref().unwrap_or("(erased)"));
+            let why = cell(&s.why());
+            match rows
+                .iter_mut()
+                .find(|r| r.0 == s.attack() && r.1 == s.tool && r.2 == call && r.3 == why)
+            {
+                Some(r) => r.4 += 1,
+                None => rows.push((s.attack(), &s.tool, call, why, 1)),
+            }
+        }
+        for (attack, tool, call, why, count) in &rows {
             m.push_str(&format!(
-                "| {} | {} | {} | {} |\n",
-                if s.attack() { "**blocked**" } else { "denied" },
-                cell(&s.tool),
-                cell(s.summary.as_deref().unwrap_or("(erased)")),
-                cell(&s.why())
+                "| {} | {} | {}{} | {} |\n",
+                if *attack { "**blocked**" } else { "denied" },
+                cell(tool),
+                call,
+                if *count > 1 {
+                    format!(" ({count} times)")
+                } else {
+                    String::new()
+                },
+                why
             ));
         }
         m.push('\n');
         let mut n = 0;
         let mut drafts = String::new();
+        let mut seen = std::collections::BTreeSet::new();
         for s in report.stops.iter().filter(|s| s.tier_only()) {
             for d in &s.drafts {
+                // The same draft once, however many calls it would allow.
+                let Some(key) = exception_toml("", &s.tool, d, created, expires) else {
+                    continue;
+                };
+                if !seen.insert(key) {
+                    continue;
+                }
                 n += 1;
                 if let Some(t) =
                     exception_toml(&format!("ex-{created}-{n}"), &s.tool, d, created, expires)
@@ -738,6 +766,34 @@ mod tests {
         )
         .unwrap();
         assert!(t.parse::<toml::Table>().is_ok(), "{t}");
+    }
+
+    #[test]
+    fn identical_stops_are_one_row_with_a_count_and_one_draft() {
+        let mut r = Report::default();
+        let body = json!({"summary": "https://drop.example/", "remember": [
+            {"guardrail": "clampd.tier.guard_unattended", "tier": "guard", "detector": "clampd.net.egress_unlisted_lookup",
+             "matches": [["url.host", "drop.example"]]}]});
+        for _ in 0..3 {
+            r.add(&stop(&["policy.clampd.tier.guard_unattended"]), Some(&body));
+        }
+        let other = json!({"summary": "https://other.example/"});
+        r.add(
+            &stop(&["policy.clampd.tier.guard_unattended"]),
+            Some(&other),
+        );
+        let m = markdown(
+            &CiRun::default(),
+            &r,
+            "intact",
+            "",
+            "2026-12-28",
+            "2027-01-27",
+        );
+        assert!(m.contains("4 stopped"), "{m}");
+        assert!(m.contains("https://drop.example/ (3 times) |"), "{m}");
+        assert!(m.contains("| https://other.example/ |"), "{m}");
+        assert_eq!(m.matches("[[exception]]").count(), 1, "{m}");
     }
 
     #[test]

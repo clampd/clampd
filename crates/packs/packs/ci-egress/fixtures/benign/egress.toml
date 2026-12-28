@@ -54,3 +54,10 @@ client = "proxy"
 tool = "ProxyResolve"
 args = { url = "https://files.pythonhosted.org/", type = "A" }
 expect = { ci = "allow" }
+
+[[case]]
+name = "the hosted runner's own services"
+client = "proxy"
+tool = "ProxyResolve"
+args = { url = "https://hosted-compute-request-orchestrator-prod-iad-01.githubapp.com/", type = "A" }
+expect = { ci = "allow" }

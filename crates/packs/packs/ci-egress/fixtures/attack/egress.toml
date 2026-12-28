@@ -43,3 +43,11 @@ tool = "ProxyResolve"
 args = { url = "https://gitlab.com/", type = "A" }
 detector = "clampd.net.egress_unlisted_lookup"
 expect = { ci = "deny" }
+
+[[case]]
+name = "a log intake anyone with a key can write to"
+client = "proxy"
+tool = "ProxyResolve"
+args = { url = "https://http-intake.logs.us5.datadoghq.com/", type = "A" }
+detector = "clampd.net.egress_unlisted_lookup"
+expect = { ci = "deny" }
