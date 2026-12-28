@@ -946,12 +946,15 @@ fn internal_error(tool: &str) -> Answer {
 /// §8): in CI the run attempt, shared by the proxy and every agent session
 /// of the job, and never carried to the next job of a self-hosted runner;
 /// after `ci finalize` none (the workflow's own steps are not the agent's);
-/// elsewhere the session.
+/// elsewhere, or in CI without a run id (which every job would share), the
+/// session.
 fn containment_scope(session: &str, env: &Env) -> Option<String> {
     match &env.ci {
         Some(run) if run.finalized => None,
-        Some(run) => Some(format!("ci:{}", run.run_ref())),
-        None => Some(session.to_owned()),
+        Some(run) if !run.repository.is_empty() && !run.run_id.is_empty() => {
+            Some(format!("ci:{}", run.run_ref()))
+        }
+        _ => Some(session.to_owned()),
     }
 }
 
@@ -1078,7 +1081,7 @@ fn decide_call(
     // remembered from before a suspension or resume is never given again.
     let session_id = ids::session(client.name(), &call.session).to_string();
     let scope = containment_scope(&session_id, env);
-    let (halted, changed_at) = suspension(local, scope.as_deref(), env, fails);
+    let (mut halted, changed_at) = suspension(local, scope.as_deref(), env, fails);
 
     // Already answered (the hook is installed twice, doc 10 §4)?
     let session_text = format!("{}:{}", client.name(), call.session);
@@ -1256,12 +1259,79 @@ fn decide_call(
         return finish(local, fails, &internal_error(&call.tool));
     };
 
+    // The engine proposes a suspension (doc 21 §4): in enforce mode it is
+    // written for the call's scope and this answer stops the agent; in
+    // observe mode, or after `ci finalize`, it is only recorded.
+    let mut would_suspend = None;
+    let suspended_now = halted.is_none();
+    if halted.is_none()
+        && let Some(t) = decision
+            .transition
+            .as_ref()
+            .filter(|t| t.to == Level::Suspend)
+    {
+        let trigger = t.trigger.as_str().to_owned();
+        match (decision.mode, scope.as_deref()) {
+            (EnforceMode::Enforce, Some(sc)) => {
+                let reason = format!("after the {} call it refused", call.tool);
+                let written = local
+                    .store
+                    .as_mut()
+                    .map(|s| s.suspend(sc, &trigger, &reason, Some(client.name()), env.now));
+                match written {
+                    Some(Ok(epoch)) => {
+                        let mut m = Map::new();
+                        m.insert("scope".into(), json!(sc));
+                        m.insert("level".into(), json!("suspend"));
+                        m.insert("actor".into(), json!(trigger));
+                        m.insert("reason".into(), json!(reason));
+                        m.insert("epoch".into(), json!(epoch));
+                        local.append(Kind::Containment, env.now, m, b"");
+                        halted = Some(Halted {
+                            scope: sc.to_owned(),
+                            actor: trigger,
+                            reason,
+                            epoch,
+                        });
+                    }
+                    // Without the state database this call is still
+                    // refused; the next one is decided afresh.
+                    Some(Err(e)) => fails.push(Fail::new(
+                        "containment_unavailable",
+                        "refuse_without_suspending",
+                        e.to_string(),
+                    )),
+                    None => fails.push(Fail::new(
+                        "containment_unavailable",
+                        "refuse_without_suspending",
+                        "no state database".to_owned(),
+                    )),
+                }
+            }
+            _ => would_suspend = Some(trigger),
+        }
+    }
+
     // Approvals: use an approved one, or open (or reuse) one for a hold.
     let mask = findings(&decision).iter().any(|f| f == SECRET_DETECTOR);
+    // Detectors that did not run (a suspension or another invariant
+    // short-circuits the decision) found no secret: the built-in redactor
+    // masks the summary instead, so a suspended call's secret is never
+    // written to evidence.
+    let detected = !decision
+        .coverage
+        .skipped
+        .iter()
+        .any(|s| s.stage == clampd_contracts::decision::Stage::Detect);
     let summary_text = if mask {
         "«masked: contains a secret»".to_owned()
-    } else {
+    } else if detected {
         summary(&call.args)
+    } else {
+        match crate::redact::builtin_redactor() {
+            Some(r) => summary(&crate::redact::mask_value(&r, &call.args, &mut Vec::new())),
+            None => "«not inspected»".to_owned(),
+        }
     };
     if let Approval::Approved { code } = &approval
         && !local
@@ -1344,7 +1414,11 @@ fn decide_call(
         in_home,
         env.ci.is_some(),
     );
-    let reason = halted.as_ref().map(halt_text).or(reason);
+    // The call that triggered the suspension keeps its own reason first.
+    let reason = match (halted.as_ref().map(halt_text), reason) {
+        (Some(h), Some(r)) if suspended_now => Some(format!("{r} {h}")),
+        (h, r) => h.or(r),
+    };
     let answer = match (&approval, reason.clone()) {
         (_, Some(r)) if halted.is_some() => Answer::Halt(r),
         (_, None) => Answer::Allow,
@@ -1393,6 +1467,9 @@ fn decide_call(
     meta.insert("verdict".into(), json!(answered));
     if let Some(h) = &halted {
         meta.insert("suspended".into(), json!(h.scope));
+    }
+    if let Some(t) = &would_suspend {
+        meta.insert("would_suspend".into(), json!(t));
     }
     meta.insert(
         "engine_verdict".into(),

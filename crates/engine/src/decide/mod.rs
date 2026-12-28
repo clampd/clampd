@@ -405,8 +405,13 @@ impl Engine {
         );
 
         // 7: combine.
+        // Probing and runaway judge the agent's own calls: the proxy's
+        // connections come from every process of the job (package managers,
+        // build tools), whose refusals and bursts are not the agent's.
         let cfg = &b.profile.containment;
+        let agent_call = req.surface != Surface::Proxy;
         let runaway = cfg.runaway
+            && agent_call
             && view
                 .anomalies
                 .iter()
@@ -563,7 +568,8 @@ impl Engine {
         let mut decision = out
             .finish(&action, obligations, findings)
             .with_approval(approval, input, &action, b);
-        trace.refusal = decision.verdict == Verdict::Deny
+        trace.refusal = agent_call
+            && decision.verdict == Verdict::Deny
             && decision
                 .reasons
                 .iter()

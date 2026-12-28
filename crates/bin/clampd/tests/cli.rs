@@ -257,7 +257,8 @@ fn hook_answers_on_stdout_and_records_evidence() {
     );
     let o = clampd(dir.path(), &["audit", "verify"]);
     assert_eq!(code(&o), 0);
-    assert!(stdout(&o).contains(": intact: 2 records"), "{}", stdout(&o));
+    // Two decisions, and the suspension `rm -rf /` triggered (doc 21).
+    assert!(stdout(&o).contains(": intact: 3 records"), "{}", stdout(&o));
     assert_eq!(
         code(&clampd(dir.path(), &["hook", "windsurf"])),
         2,

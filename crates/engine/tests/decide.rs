@@ -878,7 +878,10 @@ fn containment_settings_are_checked() {
         ("suspend_on = [\"bad rule!\"]", "suspend_on"),
         ("probing = { refusals = 1, within = \"10m\" }", "2 to 8"),
         ("probing = { refusals = 9, within = \"10m\" }", "2 to 8"),
-        ("probing = { refusals = 3, within = \"0s\" }", "out of range"),
+        (
+            "probing = { refusals = 3, within = \"0s\" }",
+            "out of range",
+        ),
         ("unknown = 1", "unknown"),
     ] {
         let mut s = sources();

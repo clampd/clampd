@@ -60,11 +60,15 @@ fn after_finalize_the_agents_session_risk_does_not_refuse_the_workflows_steps() 
             checks.decide(&request(&["auth_placeholder", "secret_job"])),
             Answer::Allow
         );
-        if let Answer::Deny(r) = checks.decide(&request(&["auth_placeholder"])) {
-            assert!(r.contains("risk"), "{r}");
-            refused_by_risk = true;
-            break;
+        // The session rules are attack rules: the refusal also suspends
+        // the job (doc 21), and every later request of the job is refused.
+        match checks.decide(&request(&["auth_placeholder"])) {
+            Answer::Deny(r) => assert!(r.contains("risk"), "{r}"),
+            Answer::Halt(r) => assert!(r.contains("This CI job was suspended"), "{r}"),
+            Answer::Allow | Answer::Ask(_) => continue,
         }
+        refused_by_risk = true;
+        break;
     }
     assert!(
         refused_by_risk,

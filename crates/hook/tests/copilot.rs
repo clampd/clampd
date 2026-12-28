@@ -188,7 +188,9 @@ fn a_patch_is_read_file_by_file() {
     ));
     let why = answer(&send(&h, Client::Copilot, &e)).expect("denied");
     assert!(why.contains("clampd.fs.agent_control"), "{why}");
-    // A secret in an added line: held.
+    assert!(why.contains("suspended automatically"), "an attack: {why}");
+    // A secret in an added line: held (in a session not suspended).
+    let h = self::h();
     let mut e = fixture(&h, "pre-apply_patch-add");
     e["toolCallId"] = json!("call_secret");
     e["toolArgs"] = json!(format!(

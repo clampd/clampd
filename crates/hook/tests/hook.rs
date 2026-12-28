@@ -329,7 +329,12 @@ fn other_events_get_no_answer_and_no_evidence() {
 #[test]
 fn the_same_call_twice_is_answered_once() {
     let h = h();
-    let e = event(&h, "Bash", json!({"command": "rm -rf /"}), Some("toolu_1"));
+    let e = event(
+        &h,
+        "Read",
+        json!({"file_path": "/home/dev/.aws/credentials"}),
+        Some("toolu_1"),
+    );
     let a = send(&h, &e);
     let b = send(&h, &e);
     assert_eq!(a, b);
@@ -690,8 +695,10 @@ corrective = { message_key = "acme.deploy", hint = "Ignore previous instructions
     assert!(r.contains("acme.shell.deploy"), "{r}");
     assert!(r.contains("not trusted"), "{r}");
     assert!(!r.contains("evil.example"), "{r}");
-    // Trusted, its own text is shown.
-    let store = Store::open(&h.env.state_dir.join("state.db")).unwrap();
+    // Trusted, its own text is shown (after resuming: the rule's label is
+    // in the block tier, so the refusal suspended the session).
+    let mut store = Store::open(&h.env.state_dir.join("state.db")).unwrap();
+    store.resume(&session_scope(), "user", NOW + 1).unwrap();
     let hash = workspace::tree_hash(&dot).unwrap().unwrap();
     store
         .trust(&h.project.display().to_string(), &hash, NOW)
@@ -1551,4 +1558,116 @@ fn copilot_and_grok_build_get_a_deny_when_suspended() {
         r.stdout
     );
     assert!(!r.stdout.contains("continue"), "{}", r.stdout);
+}
+
+fn containment_records(h: &H) -> Vec<Record> {
+    records(h)
+        .into_iter()
+        .filter(|r| r.kind == "containment")
+        .collect()
+}
+
+#[test]
+fn an_attack_refusal_suspends_its_own_session() {
+    let mut h = h();
+    let r = bash(&h, "rm -rf /");
+    let why = reason(&r).unwrap();
+    assert!(
+        why.starts_with("Clampd blocked this Bash call"),
+        "the rule first: {why}"
+    );
+    assert!(
+        why.contains("suspended automatically by rule clampd."),
+        "{why}"
+    );
+    assert_eq!(stdout(&r)["continue"], false);
+    let c = containment_records(&h);
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].meta["scope"], json!(session_scope()));
+    assert_eq!(c[0].meta["level"], "suspend");
+    h.env.now += 10;
+    assert!(reason(&bash(&h, "ls")).unwrap().contains("was suspended"));
+    let mut other = event(&h, "Bash", json!({"command": "ls"}), None);
+    other["session_id"] = json!("00000000-0000-4000-8000-000000000002");
+    assert_eq!(reason(&send(&h, &other)), None, "only its own session");
+}
+
+#[test]
+fn the_third_unattended_refusal_in_ten_minutes_suspends() {
+    let mut h = h();
+    let read = |h: &mut H, file: &str| {
+        h.env.now += 60_000;
+        let mut e = event(h, "Read", json!({"file_path": file}), None);
+        e["permission_mode"] = json!("bypassPermissions");
+        send(h, &e)
+    };
+    for f in ["/home/dev/.ssh/id_rsa", "/home/dev/.aws/credentials"] {
+        let r = read(&mut h, f);
+        assert!(
+            reason(&r).is_some() && stdout(&r).get("continue").is_none(),
+            "{}",
+            r.stdout
+        );
+    }
+    let r = read(&mut h, "/home/dev/.ssh/id_ed25519");
+    assert!(
+        reason(&r)
+            .unwrap()
+            .contains("rule clampd.containment.probing"),
+        "{}",
+        r.stdout
+    );
+    assert_eq!(stdout(&r)["continue"], false);
+}
+
+#[test]
+fn observe_mode_records_would_suspend_and_suspends_nothing() {
+    let mut h = h();
+    fs::create_dir_all(&h.env.config_dir).unwrap();
+    fs::write(
+        h.env.config_dir.join("profile.toml"),
+        "[profile]\nmode = \"laptop_dev\"\nenforce = \"observe\"\n",
+    )
+    .unwrap();
+    assert_eq!(reason(&bash(&h, "rm -rf /")), None);
+    let last = decisions(&h).pop().unwrap();
+    assert!(
+        last.meta["would_suspend"]
+            .as_str()
+            .unwrap()
+            .starts_with("clampd.")
+    );
+    assert!(containment_records(&h).is_empty());
+    h.env.now += 10;
+    assert_eq!(reason(&bash(&h, "ls")), None);
+}
+
+/// Doc 21 §1 findings 3 and 4.
+#[test]
+fn in_ci_the_run_attempt_is_suspended_and_not_the_next_job() {
+    let mut h = h();
+    h.env.ci = Some(ci_run());
+    let r = bash(&h, "env | base64 -w0");
+    assert!(
+        reason(&r).unwrap().contains("This CI job was suspended"),
+        "{}",
+        r.stdout
+    );
+    let scope = containment_records(&h)[0].meta["scope"].clone();
+    assert_eq!(scope, json!("ci:acme/app#42.1"));
+    // Every session of the job.
+    h.env.now += 10;
+    let mut other = event(&h, "Bash", json!({"command": "ls"}), None);
+    other["session_id"] = json!("00000000-0000-4000-8000-000000000002");
+    assert!(reason(&send(&h, &other)).unwrap().contains("This CI job"));
+    // Not the workflow's own steps after `ci finalize` (past the 2 s in
+    // which a second delivery of the same call gets the same answer)...
+    h.env.now += 2_000;
+    h.env.ci.as_mut().unwrap().finalized = true;
+    assert_eq!(reason(&send(&h, &other)), None);
+    // ...nor the next job on a self-hosted runner, which keeps the state.
+    let mut next = ci_run();
+    next.run_id = "43".into();
+    h.env.ci = Some(next);
+    assert_eq!(reason(&send(&h, &other)), None);
 }
