@@ -16,6 +16,12 @@ fn log(line: &str) {
     let _ = writeln!(std::io::stderr(), "clampd proxy: {line}");
 }
 
+/// The session the proxy decides in once the run is finalized.
+#[must_use]
+pub fn after_finalize(session: &str) -> String {
+    format!("{session}:after-finalize")
+}
+
 /// The checks of the hook.
 pub struct HookChecks {
     env: Box<dyn Fn() -> Option<Env> + Send + Sync>,
@@ -54,6 +60,20 @@ impl Checks for HookChecks {
             return Answer::Deny("HOME is not set".into());
         };
         let started = std::time::Instant::now();
+        // After `ci finalize` the agent is done: the workflow's own later
+        // steps (the evidence upload) are decided in a session of their
+        // own, so the agent's session risk does not refuse them; every rule
+        // still applies (clampd run 52303562049).
+        let after;
+        let call = match env.ci.as_ref() {
+            Some(run) if run.finalized => {
+                let mut c = call.clone();
+                c.session = after_finalize(&call.session);
+                after = c;
+                &after
+            }
+            _ => call,
+        };
         // A panic in a check must not stop the proxy: the connection is refused.
         let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             clampd_hook::run::decide(call, &env)

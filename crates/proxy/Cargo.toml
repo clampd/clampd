@@ -31,3 +31,6 @@ nix = { version = "0.30", default-features = false, features = ["socket", "net"]
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile = "3"
