@@ -53,8 +53,8 @@ pub fn to_call(conn: &Connection, session: &str, cwd: Option<&str>) -> HookCall 
     HookCall {
         client: Client::Proxy,
         session: session.to_owned(),
-        // Every connection is its own call: no id, so none is answered
-        // from the replay cache.
+        // Every connection is its own call: the hook never answers a proxy
+        // call from its replay cache (`run::call_key`).
         tool_use_id: None,
         tool: TOOL.to_owned(),
         args,

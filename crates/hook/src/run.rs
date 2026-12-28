@@ -454,12 +454,29 @@ fn answer_client(call: &HookCall) -> Client {
     }
 }
 
-/// The call key and its window for idempotency (doc 10 §4).
-fn call_key(call: &HookCall, binding: &Sha256Digest) -> (String, i64) {
-    match &call.tool_use_id {
-        Some(id) => (format!("id:{id}"), CALL_ID_WINDOW_MS),
-        None => (format!("bnd:{binding}"), BINDING_WINDOW_MS),
+/// The call key and its window for idempotency (doc 10 §4): the same call
+/// delivered twice (the hook installed twice) is answered once. `None` for
+/// the proxy: every connection, lookup and request is its own event, and an
+/// answer reused for one with the same arguments but other facts let a
+/// secret through (ci-demo run 52282295190: a second `POST /graphql` within
+/// 2 s took the first one's allow). The key always holds the arguments and
+/// the facts, so a reused call id is never answered for another call.
+fn call_key(call: &HookCall, binding: &Sha256Digest) -> Option<(String, i64)> {
+    if call.client == Client::Proxy {
+        return None;
     }
+    let mut h = Sha256::new();
+    for (k, v) in &call.facts {
+        h.update(k.len().to_be_bytes());
+        h.update(k.as_bytes());
+        h.update(v.len().to_be_bytes());
+        h.update(v.as_bytes());
+    }
+    let facts = hex::encode(h.finalize());
+    Some(match &call.tool_use_id {
+        Some(id) => (format!("id:{id}:{binding}:{facts}"), CALL_ID_WINDOW_MS),
+        None => (format!("bnd:{binding}:{facts}"), BINDING_WINDOW_MS),
+    })
 }
 
 /// Trust of the repository layer.
@@ -942,13 +959,12 @@ fn decide_call(
     let precheck_binding = CallBinding::compute(&call.tool, &call.args)
         .ok()
         .map(|b| Sha256Digest(*b.digest()));
-    if let (Some(store), Some(b)) = (local.store.as_ref(), precheck_binding.as_ref()) {
-        let (key, window) = call_key(call, b);
-        if let Ok(Some(earlier)) = store.seen(client.name(), &session_text, &key, window, env.now)
-            && let Ok(r) = serde_json::from_slice::<Rendered>(&earlier)
-        {
-            return r;
-        }
+    if let (Some(store), Some(b)) = (local.store.as_ref(), precheck_binding.as_ref())
+        && let Some((key, window)) = call_key(call, b)
+        && let Ok(Some(earlier)) = store.seen(client.name(), &session_text, &key, window, env.now)
+        && let Ok(r) = serde_json::from_slice::<Rendered>(&earlier)
+    {
+        return r;
     }
 
     let (engine, trust) = engine_for(call, env, managed, local.store.as_ref(), fails);
@@ -1185,15 +1201,14 @@ fn decide_call(
 
     // A second hook process that decided the same call first wins: its
     // answer is returned and this one writes no evidence.
-    if let Some(store) = local.store.as_mut() {
-        let (k, window) = call_key(call, &binding);
-        if let Ok(bytes) = serde_json::to_vec(&rendered)
-            && let Ok(Some(earlier)) =
-                store.remember((client.name(), &session_text, &k), &bytes, window, env.now)
-            && let Ok(r) = serde_json::from_slice::<Rendered>(&earlier)
-        {
-            return r;
-        }
+    if let Some(store) = local.store.as_mut()
+        && let Some((k, window)) = call_key(call, &binding)
+        && let Ok(bytes) = serde_json::to_vec(&rendered)
+        && let Ok(Some(earlier)) =
+            store.remember((client.name(), &session_text, &k), &bytes, window, env.now)
+        && let Ok(r) = serde_json::from_slice::<Rendered>(&earlier)
+    {
+        return r;
     }
 
     // Evidence: identifiers in meta, the masked summary in the body.

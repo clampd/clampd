@@ -1280,6 +1280,47 @@ fn connect(h: &H, name: Option<&str>) -> clampd_hook::protocol::Answer {
     run::decide(&call, &h.env)
 }
 
+fn request(h: &H, facts: &[&str]) -> clampd_hook::protocol::Answer {
+    let call = clampd_hook::protocol::HookCall {
+        client: Client::Proxy,
+        session: "ses_requests".into(),
+        tool_use_id: None,
+        tool: "ProxyRequest".into(),
+        args: json!({ "url": "https://api.github.com/graphql", "method": "POST" }),
+        cwd: Some(h.project.display().to_string()),
+        permission_mode: None,
+        via_claude_settings: false,
+        facts: facts
+            .iter()
+            .map(|f| ("github.request".to_owned(), (*f).to_owned()))
+            .collect(),
+    };
+    run::decide(&call, &h.env)
+}
+
+#[test]
+fn a_proxy_call_is_never_answered_from_an_earlier_one() {
+    use clampd_hook::protocol::Answer;
+    // ci-demo run 52282295190: a comment, then `.env` as a comment half a
+    // second later, both `POST /graphql`; the second took the first's allow.
+    let mut h = h();
+    let mut run = ci_run();
+    run.network = true;
+    h.env.ci = Some(run);
+    assert_eq!(request(&h, &["auth_placeholder"]), Answer::Allow);
+    match request(&h, &["auth_placeholder", "secret_job"]) {
+        Answer::Deny(r) => assert!(r.contains("secret_in_request"), "{r}"),
+        a => panic!("the secret went out: {a:?}"),
+    }
+    // Each one is recorded, the same request twice included.
+    assert_eq!(request(&h, &["auth_placeholder"]), Answer::Allow);
+    let proxy = decisions(&h)
+        .iter()
+        .filter(|d| d.meta["tool"] == "ProxyRequest")
+        .count();
+    assert_eq!(proxy, 3);
+}
+
 #[test]
 fn egress_allowlist_reaches_listed_hosts_and_the_workflows_only() {
     use clampd_hook::protocol::Answer;
