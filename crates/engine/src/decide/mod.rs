@@ -7,17 +7,18 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 
 use crate::bundle::{Bundle, Posture, Profile};
+use crate::containment;
 use crate::contracts::approval::{ApprovalSpec, RedactedSummary, SodPolicy};
 use crate::contracts::binding::CallBinding;
 use crate::contracts::containment::Level;
 use crate::contracts::decision::{
-    BundleDigest, Corrective, Coverage, Decision, DecisionId, Finding, Obligation, Reason,
-    ReasonCode, Skip, SkipReason, Stage, StageRun, Verdict,
+    BundleDigest, Corrective, Coverage, Decision, DecisionId, Finding, Obligation,
+    ProposedTransition, Reason, ReasonCode, Severity, Skip, SkipReason, Stage, StageRun, Verdict,
 };
 use crate::contracts::input::DecisionInput;
 use crate::contracts::primitives::{
-    ActionClass, AgentId, ApprovalId, BoundedString, FieldPath, Label, RequestId, Scope, TenantId,
-    Timestamp, WireVersion,
+    ActionClass, AgentId, ApprovalId, BoundedString, FieldPath, Label, RequestId, RuleId, Scope,
+    TenantId, Timestamp, WireVersion,
 };
 use crate::contracts::request::Surface;
 use crate::contracts::session::{AgentKey, Baseline, SessionState};
@@ -82,6 +83,9 @@ pub struct Trace {
     pub finding_risk_bp: u16,
     /// Containment level at decision time.
     pub containment: Level,
+    /// A guardrail refused the call: `observe` records when, for the
+    /// probing trigger (doc 21 §9).
+    pub refusal: bool,
 }
 
 impl Engine {
@@ -134,13 +138,22 @@ impl Engine {
             finding_risk_bp: trace.finding_risk_bp,
             containment: trace.containment,
         };
-        session::observe(
+        let mut observed = session::observe(
             state,
             baseline,
             &event,
             &self.bundle.session,
             &self.bundle.profile.session,
-        )
+        );
+        if trace.refusal {
+            let refused = &mut observed.state.refused;
+            refused.push(at);
+            if refused.len() > containment::MAX_REFUSED {
+                let excess = refused.len() - containment::MAX_REFUSED;
+                refused.drain(..excess);
+            }
+        }
+        observed
     }
 
     /// Decide one call.
@@ -159,6 +172,7 @@ impl Engine {
             labels: BTreeSet::new(),
             finding_risk_bp: 0,
             containment: level,
+            refusal: false,
         };
         let mut out = Building::new(self, input);
 
@@ -391,6 +405,20 @@ impl Engine {
         );
 
         // 7: combine.
+        let cfg = &b.profile.containment;
+        let runaway = cfg.runaway
+            && view
+                .anomalies
+                .iter()
+                .any(|a| a.kind == session::AnomalyKind::Velocity && a.severity == Severity::High);
+        if runaway {
+            out.add(
+                Posture::Deny,
+                ReasonCode::Contained,
+                "containment.runaway".into(),
+                Some("Tool calls are coming far faster than this session's normal rate. Stop and tell the user what you were doing.".into()),
+            );
+        }
         let mut obligations = Vec::new();
         if level == Level::Hold && b.profile.is_sensitive(&action) {
             out.add(
@@ -532,9 +560,22 @@ impl Engine {
         dedup(&mut obligations);
         let findings = detection.findings.iter().map(finding).collect();
         trace.labels = labels;
-        let decision = out
+        let mut decision = out
             .finish(&action, obligations, findings)
             .with_approval(approval, input, &action, b);
+        trace.refusal = decision.verdict == Verdict::Deny
+            && decision
+                .reasons
+                .iter()
+                .any(|r| r.code == ReasonCode::PolicyDeny);
+        decision.transition = transition(
+            &decision,
+            &input.session.refused,
+            input.now,
+            runaway,
+            cfg,
+            trace.refusal,
+        );
         // Drafts are kept for a hold, and for a deny only when nothing but a
         // guard or watch tier guardrail denies it (doc 11 §8.3): any other
         // reason (block, posture, taint, containment, errors) means no
@@ -559,6 +600,40 @@ impl Engine {
             remember,
         }
     }
+}
+
+/// The suspension a refused call triggers, if any (doc 21 §4): an attack
+/// rule's refusal, the session's runaway rate, or the n-th guardrail
+/// refusal within the window. A hold never suspends: the user is asked.
+fn transition(
+    d: &Decision,
+    refused: &[Timestamp],
+    now: Timestamp,
+    runaway: bool,
+    cfg: &containment::ContainmentConfig,
+    refusal: bool,
+) -> Option<ProposedTransition> {
+    if d.verdict != Verdict::Deny {
+        return None;
+    }
+    let attack = d.reasons.iter().find_map(|r| {
+        let rule = r.message_key.as_str().strip_prefix("policy.")?;
+        (r.code == ReasonCode::PolicyDeny
+            && cfg.suspend_on.iter().any(|p| containment::covers(p, rule)))
+        .then_some(rule)
+    });
+    let probing = cfg.probing.is_some_and(|p| {
+        refusal && containment::refusals_with(refused, now, p.within) >= usize::from(p.refusals)
+    });
+    let trigger = attack
+        .or(runaway.then_some(containment::RUNAWAY))
+        .or(probing.then_some(containment::PROBING))?;
+    Some(ProposedTransition {
+        to: Level::Suspend,
+        trigger: trigger.parse::<RuleId>().ok()?,
+        subtree: false,
+        duration: None,
+    })
 }
 
 struct Deny {

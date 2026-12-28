@@ -18,6 +18,7 @@
 pub use clampd_contracts as contracts;
 
 pub mod bundle;
+pub mod containment;
 pub mod decide;
 pub mod detect;
 pub mod extract;

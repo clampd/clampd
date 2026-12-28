@@ -6,6 +6,7 @@ use std::str::FromStr;
 
 use serde::Deserialize;
 
+use crate::containment::{ContainmentConfig, MAX_REFUSED, Probing};
 use crate::contracts::decision::EnforceMode;
 use crate::contracts::primitives::{ActionClass, DurationMs};
 use crate::extract::ExtractLimits;
@@ -69,6 +70,8 @@ pub struct Profile {
     pub extract: ExtractLimits,
     /// `[tiers]`: labels this profile raises to a stricter tier.
     pub tiers: Tiers,
+    /// `[containment]`: when a session suspends itself (doc 21 §9).
+    pub containment: ContainmentConfig,
 }
 
 /// `[tiers]` (doc 10 §10, OI-59): labels added to the baseline's tier sets.
@@ -170,6 +173,7 @@ impl Profile {
             normalize: Limits::default(),
             extract: ExtractLimits::default(),
             tiers: Tiers::default(),
+            containment: ContainmentConfig::default(),
         }
     }
 
@@ -208,6 +212,22 @@ struct File {
     session: Option<SessionSpec>,
     limits: Option<LimitsSpec>,
     tiers: Option<Tiers>,
+    containment: Option<ContainmentSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContainmentSpec {
+    suspend_on: Option<Vec<String>>,
+    probing: Option<ProbingSpec>,
+    runaway: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProbingSpec {
+    refusals: u8,
+    within: String,
 }
 
 #[derive(Deserialize)]
@@ -491,6 +511,43 @@ pub(crate) fn parse(text: &str, taxonomy: &Taxonomy) -> Result<Profile, String> 
     }
     if let Some(t) = file.tiers {
         p.tiers = t;
+    }
+    if let Some(c) = file.containment {
+        if let Some(rules) = c.suspend_on {
+            for r in &rules {
+                let id = r.strip_suffix(".*").unwrap_or(r);
+                if id.is_empty()
+                    || id.len() > 128
+                    || !id.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b':' | b'-')
+                    })
+                {
+                    return Err(format!(
+                        "containment.suspend_on: {r:?} must be a rule id, or a prefix ending in .*"
+                    ));
+                }
+            }
+            p.containment.suspend_on = rules;
+        }
+        if let Some(pr) = c.probing {
+            // `refusals = 0` turns it off.
+            if pr.refusals != 0
+                && !(2..=u8::try_from(MAX_REFUSED).unwrap_or(u8::MAX)).contains(&pr.refusals)
+            {
+                return Err(format!(
+                    "containment.probing.refusals must be 0 (off) or 2 to {MAX_REFUSED}"
+                ));
+            }
+            let within = pack::duration_ms(&pr.within)
+                .map_err(|e| format!("containment.probing.within: {e}"))?;
+            p.containment.probing = (pr.refusals != 0).then_some(Probing {
+                refusals: pr.refusals,
+                within: DurationMs(within),
+            });
+        }
+        if let Some(r) = c.runaway {
+            p.containment.runaway = r;
+        }
     }
     Ok(p)
 }

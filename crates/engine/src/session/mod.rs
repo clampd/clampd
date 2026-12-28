@@ -262,6 +262,7 @@ pub fn new_session(key: SessionKey, at: Timestamp, cfg: &SessionConfig) -> Sessi
         fired: BTreeSet::new(),
         recent: Vec::new(),
         counters: std::collections::BTreeMap::new(),
+        refused: Vec::new(),
         created_at: at,
         updated_at: at,
     }

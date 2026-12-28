@@ -62,6 +62,11 @@ pub struct SessionState {
     pub recent: Vec<PatternEntry>,
     /// Calls per action class in the window.
     pub counters: BTreeMap<ActionClass, u32>,
+    /// When guardrails refused this session's calls, newest last (at most
+    /// 8): the probing trigger (doc 21 §9). Absent in older states.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 8))]
+    pub refused: Vec<Timestamp>,
     /// Created.
     pub created_at: Timestamp,
     /// Last updated.

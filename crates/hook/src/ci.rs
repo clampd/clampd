@@ -274,21 +274,6 @@ const TIER_REASONS: [&str; 2] = [
     "policy.clampd.tier.watch_unattended",
 ];
 
-/// Reasons that mean an attack rather than a call to review: the block
-/// tier, the session rules (untrusted input or a secret, then data going
-/// out) and the combinations for secrets leaving, critical deletes and
-/// protected pushes. `fail-on: block` fails the job on these (doc 11 §5.2);
-/// an unknown tool or a write outside the workspace is denied in CI but
-/// does not fail it alone.
-const ATTACK_COMBOS: [&str; 6] = [
-    "policy.clampd.combo.credential_upload",
-    "policy.clampd.combo.secret_to_exfil",
-    "policy.clampd.combo.secret_out_attended",
-    "policy.clampd.combo.secret_out_unattended",
-    "policy.clampd.combo.destroy_critical",
-    "policy.clampd.combo.protected_push",
-];
-
 /// One call Clampd stopped in the run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stop {
@@ -307,14 +292,18 @@ pub struct Stop {
 }
 
 impl Stop {
-    /// Whether an attack rule stopped it (`ATTACK_COMBOS`).
+    /// Whether an attack rule stopped it rather than a call to review: the
+    /// block tier, the session rules and the combinations for secrets
+    /// leaving, critical deletes and protected pushes; the same list that
+    /// suspends a session (`clampd_engine::containment::ATTACK_RULES`).
+    /// `fail-on: block` fails the job on these (doc 11 §5.2); an unknown
+    /// tool or a write outside the workspace is denied in CI but does not
+    /// fail it alone.
     #[must_use]
     pub fn attack(&self) -> bool {
-        self.reasons.iter().any(|r| {
-            r == "policy.clampd.tier.block"
-                || r.starts_with("policy.clampd.session.")
-                || ATTACK_COMBOS.contains(&r.as_str())
-        })
+        self.reasons
+            .iter()
+            .any(|r| clampd_engine::containment::is_attack(r))
     }
 
     /// The rules for the summary, or the reasons when no rule matched (an

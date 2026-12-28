@@ -1050,6 +1050,14 @@
           "maxItems": 64,
           "type": "array"
         },
+        "refused": {
+          "description": "When guardrails refused this session's calls, newest last (at most\n8): the probing trigger (doc 21 §9). Absent in older states.",
+          "items": {
+            "$ref": "#/$defs/Timestamp"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
         "risk": {
           "$ref": "#/$defs/RiskEma",
           "description": "Smoothed risk."
