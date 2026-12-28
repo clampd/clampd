@@ -55,12 +55,20 @@ pub async fn watch_suspension<C: Checks>(
     }
 }
 
-/// Resolves once the job is suspended; never without a watcher.
+/// Resolves once the job is suspended after the connection was allowed;
+/// never without a watcher. The value seen when the connection starts is
+/// ignored: its own decision, just made, is newer than the watcher's last
+/// poll. After `ci finalize` lifts a suspension for the workflow's own
+/// steps, the watcher still says suspended for up to a poll, and the
+/// evidence upload was reset (clampd run 52356141537).
 async fn stopped(stop: Option<tokio::sync::watch::Receiver<bool>>) {
-    if let Some(mut rx) = stop
-        && rx.wait_for(|s| *s).await.is_ok()
-    {
-        return;
+    if let Some(mut rx) = stop {
+        rx.mark_unchanged();
+        while rx.changed().await.is_ok() {
+            if *rx.borrow_and_update() {
+                return;
+            }
+        }
     }
     std::future::pending().await
 }
@@ -557,6 +565,54 @@ mod tests {
             [SUSPENDED.to_owned()]
         );
         assert!(checks.inner.closed.lock().unwrap().is_empty());
+    }
+
+    /// After `ci finalize` the watcher may still say suspended for up to a
+    /// poll: a connection its own decision allowed is not reset for that.
+    #[tokio::test]
+    async fn a_stale_suspension_does_not_reset_a_new_connection() {
+        let up = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up_addr = up.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = up.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 64];
+                    while let Ok(n) = s.read(&mut buf).await {
+                        if n == 0 || s.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let fake = Arc::new(Fake::default());
+        let (tx, rx) = tokio::sync::watch::channel(true);
+        let lst = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = lst.local_addr().unwrap();
+        let proxy =
+            Proxy::new("gha:1:1".into(), None, Box::new(move |_| Ok(up_addr))).with_stop(rx);
+        tokio::spawn(Arc::new(proxy).serve(lst, Arc::clone(&fake)));
+        let mut c = TcpStream::connect(addr).await.unwrap();
+        c.write_all(&hello(b"example.com")).await.unwrap();
+        let mut buf = vec![0u8; 4096];
+        assert!(c.read(&mut buf).await.unwrap() > 0, "the tunnel echoes");
+        tx.send(false).unwrap();
+        settle().await;
+        c.write_all(b"still here").await.unwrap();
+        assert!(c.read(&mut buf).await.unwrap() > 0, "not reset");
+        assert!(fake.failed.lock().unwrap().is_empty());
+        // A suspension after it started still resets it.
+        tx.send(true).unwrap();
+        let closed = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match c.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+        })
+        .await;
+        assert!(closed.is_ok());
     }
 
     #[tokio::test]
