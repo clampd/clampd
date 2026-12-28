@@ -134,6 +134,18 @@ pub(crate) fn run(
         }
     };
     rt.block_on(async move {
+        // GitHub's hosts first: `ci init` takes the open port to mean
+        // ready, and then installs the CA certificate this writes.
+        let github = match marked.as_ref().filter(|r| r.github) {
+            Some(run) => match github(run).await {
+                Ok(gh) => Some(Arc::new(gh)),
+                Err(e) => {
+                    eprintln!("clampd proxy: GitHub's hosts: {e}");
+                    return 1;
+                }
+            },
+            None => None,
+        };
         let listener = match tokio::net::TcpListener::bind(listen).await {
             Ok(l) => l,
             Err(e) => {
@@ -209,14 +221,8 @@ pub(crate) fn run(
         if let Some(r) = resolved {
             proxy = proxy.with_resolved(r);
         }
-        if let Some(run) = marked.as_ref().filter(|r| r.github) {
-            match github(run).await {
-                Ok(gh) => proxy = proxy.with_github(Arc::new(gh)),
-                Err(e) => {
-                    eprintln!("clampd proxy: GitHub's hosts: {e}");
-                    return 1;
-                }
-            }
+        if let Some(gh) = github {
+            proxy = proxy.with_github(gh);
         }
         match Arc::new(proxy).serve(listener, checks).await {
             Ok(()) => 0,
