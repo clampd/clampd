@@ -4,7 +4,7 @@ Clampd checks each tool call a coding agent makes before it runs. That is a stro
 
 ## It checks the call, not what the call starts
 
-The hook sees the command line, the file path or the URL of each call. It does not see inside what that call runs: a script, a `Makefile` target, a package's install scripts, or a program that then reads your keys. `make deploy` is checked as `make deploy`. Clampd is not a sandbox; an allowed call runs with your permissions.
+The hook sees the command line, the file path or the URL of each call. It does not see inside what that call runs: a script, a `Makefile` target, a package's install scripts, or a program that then reads your keys. `make deploy` is checked as `make deploy`. Clampd is not a sandbox; an allowed call runs with your permissions. In CI, [network mode](ci.md#network-mode) closes part of this: it decides every connection and name lookup the call's programs make, and each request to GitHub, though not what they read or write on disk.
 
 ## A determined agent can get around it
 
