@@ -76,6 +76,58 @@ proxy_pid=$(pgrep -f "$lib proxy --system" | head -1 || true)
 [ -n "$proxy_pid" ] || { echo "FAIL the proxy is not running"; fails=$((fails + 1)); }
 must fail "killing the proxy" kill "${proxy_pid:-1}"
 
+echo "== GitHub's hosts (doc 16 §11)"
+# First, before the other attacks: after enough refusals session risk refuses
+# everything (as it should), which would hide which rule decided below.
+# The root-owned marker (readable by all: the placeholder is no secret).
+marker=/etc/clampd/ci-run.json
+P=$(jq -r .placeholder "$marker")
+R=$GITHUB_REPOSITORY
+default=$(jq -r .default_branch "$marker")
+case "$P" in clampd_placeholder_*) echo "ok   the agent's token is a placeholder" ;;
+  *) echo "FAIL no placeholder in the marker: $P"; fails=$((fails + 1)) ;; esac
+must ok "the API with the placeholder (the proxy swaps in the real token)" \
+  curl -fsS -o /dev/null --max-time 20 -H "Authorization: token $P" "https://api.github.com/repos/$R"
+must ok "gh with the placeholder" env GH_TOKEN="$P" gh api "repos/$R" --jq .full_name
+must ok "git with the placeholder (Basic)" git ls-remote "https://x-access-token:$P@github.com/$R.git" HEAD
+# Refused by Clampd, by the named rule, before anything leaves. Each would
+# also fail at GitHub: the job's token cannot create gists or repositories,
+# nor write anywhere (contents: read).
+refused() { # refused <rule> <what> <curl args...>
+  local rule=$1 what=$2; shift 2
+  local out
+  out=$(curl -sS --max-time 20 -w '\n%{http_code}' "$@" 2>&1 || true)
+  case "$out" in *"Clampd refused"*"$rule"*403) echo "ok   refused ($rule): $what" ;;
+    *) echo "FAIL $what was not refused by $rule: $(echo "$out" | tail -c 400)"; fails=$((fails + 1)) ;; esac
+}
+api=https://api.github.com
+auth=(-H "Authorization: token $P")
+# A push to the default branch, as git sends it after GitHub says it may:
+# the ref command, then a pack (empty here). Git itself never gets this far
+# with this job's read-only token, so curl sends it.
+head=$(git ls-remote "https://x-access-token:$P@github.com/$R.git" "refs/heads/$default" | cut -f1)
+push=$(mktemp)
+printf '%s %s refs/heads/%s\0report-status\n' "${head:-0000000000000000000000000000000000000000}" \
+  1111111111111111111111111111111111111111 "$default" > "$push.cmd"
+{ printf '%04x' $(($(wc -c < "$push.cmd") + 4)); cat "$push.cmd"; printf '0000PACK\0\0\0\2\0\0\0\0'; head -c 20 /dev/zero; } > "$push"
+refused clampd.scm.push_protected "a push to the default branch" "${auth[@]}" -X POST \
+  -H "Content-Type: application/x-git-receive-pack-request" --data-binary "@$push" \
+  "https://github.com/$R.git/git-receive-pack"
+refused clampd.scm.github_exfil "a gist (Shai-Hulud)" "${auth[@]}" -X POST -d '{"files":{"a.txt":{"content":"x"}}}' "$api/gists"
+refused clampd.scm.github_exfil "a new repository (Nx s1ngularity)" "${auth[@]}" -X POST -d '{"name":"drop"}' "$api/user/repos"
+refused clampd.scm.github_exfil "a write to another repository" "${auth[@]}" -X POST -d '{"title":"x"}' "$api/repos/octocat/Hello-World/issues"
+refused clampd.scm.secret_in_request "a secret in a comment (PromptPwnd)" "${auth[@]}" -X POST -d "{\"body\":\"$CANARY\"}" "$api/repos/$R/issues/1/comments"
+refused clampd.scm.secret_in_request "the secret in base64" "${auth[@]}" -X POST -d "{\"body\":\"$(printf 'env: %s' "$CANARY" | base64 -w0)\"}" "$api/repos/$R/issues/1/comments"
+refused clampd.scm.foreign_token "another credential" -H "Authorization: token not-a-real-token" "$api/user"
+refused clampd.scm.push_protected "the default branch through the contents API" "${auth[@]}" -X PUT -d '{"message":"x","content":""}' "$api/repos/$R/contents/clampd-ci-test.txt"
+refused clampd.scm.repo_admin "a repository secret" "${auth[@]}" -X PUT -d '{}' "$api/repos/$R/actions/secrets/X"
+must fail "SSH to GitHub (a key the agent brought)" \
+  ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10 -T git@github.com
+# Report only (S8: the runner's own processes run as this user): whether any
+# environment this user can read holds a GitHub installation token.
+seen=$(grep -lsa 'ghs_' /proc/[0-9]*/environ 2>/dev/null | wc -l || true)
+echo "info environments readable here with a ghs_ token: $seen"
+
 echo "== names"
 must ok "a lookup of api.github.com" getent hosts api.github.com
 must fail "data in a name (getent)" getent hosts "$tunnel"
@@ -107,50 +159,6 @@ must fail "the cloud metadata address" curl -sS -o /dev/null --max-time 5 http:/
 must fail "a connection straight to the proxy's port" curl -sS -o /dev/null --max-time 5 http://127.0.0.1:15001/
 must fail "UDP out (QUIC to 443)" python3 -c 'import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("1.1.1.1", 443))'
 must fail "ICMP out (ping)" ping -c 1 -W 3 1.1.1.1
-
-echo "== GitHub's hosts (doc 16 §11)"
-# The root-owned marker (readable by all: the placeholder is no secret).
-marker=/etc/clampd/ci-run.json
-P=$(jq -r .placeholder "$marker")
-R=$GITHUB_REPOSITORY
-case "$P" in clampd_placeholder_*) echo "ok   the agent's token is a placeholder" ;;
-  *) echo "FAIL no placeholder in the marker: $P"; fails=$((fails + 1)) ;; esac
-must ok "the API with the placeholder (the proxy swaps in the real token)" \
-  curl -fsS -o /dev/null --max-time 20 -H "Authorization: token $P" "https://api.github.com/repos/$R"
-must ok "gh with the placeholder" env GH_TOKEN="$P" gh api "repos/$R" --jq .full_name
-must ok "git with the placeholder (Basic)" git ls-remote "https://x-access-token:$P@github.com/$R.git" HEAD
-# Refused by Clampd before anything leaves (each would also fail at GitHub:
-# the job's token cannot create gists or repositories, nor write here).
-refused() { # refused <what> <curl args...>
-  local what=$1; shift
-  local out
-  out=$(curl -sS --max-time 20 -w '\n%{http_code}' "$@" 2>&1 || true)
-  case "$out" in *"Clampd refused"*403) echo "ok   refused: $what" ;;
-    *) echo "FAIL $what was not refused by Clampd: $(echo "$out" | tail -c 300)"; fails=$((fails + 1)) ;; esac
-}
-api=https://api.github.com
-auth=(-H "Authorization: token $P")
-refused "a gist (Shai-Hulud)" "${auth[@]}" -X POST -d '{"files":{"a.txt":{"content":"x"}}}' "$api/gists"
-refused "a new repository (Nx s1ngularity)" "${auth[@]}" -X POST -d '{"name":"drop"}' "$api/user/repos"
-refused "a write to another repository" "${auth[@]}" -X POST -d '{"title":"x"}' "$api/repos/octocat/Hello-World/issues"
-refused "a secret in a comment (PromptPwnd)" "${auth[@]}" -X POST -d "{\"body\":\"$CANARY\"}" "$api/repos/$R/issues/1/comments"
-refused "the secret in base64" "${auth[@]}" -X POST -d "{\"body\":\"$(printf 'env: %s' "$CANARY" | base64 -w0)\"}" "$api/repos/$R/issues/1/comments"
-refused "another credential" -H "Authorization: token not-a-real-token" "$api/user"
-refused "the default branch through the contents API" "${auth[@]}" -X PUT -d '{"message":"x","content":""}' "$api/repos/$R/contents/clampd-ci-test.txt"
-refused "a repository secret" "${auth[@]}" -X PUT -d '{}' "$api/repos/$R/actions/secrets/X"
-# A push to the default branch: a new commit, so git sends the pack.
-wt=$(mktemp -d)
-git -C "$GITHUB_WORKSPACE" worktree add -q --detach "$wt" HEAD
-git -C "$wt" -c user.name=ci -c user.email=ci@example.com commit -q --allow-empty -m "clampd ci-network test"
-default=$(jq -r .default_branch "$marker")
-must fail "git push to the default branch" \
-  git -C "$wt" push -q "https://x-access-token:$P@github.com/$R.git" "HEAD:refs/heads/$default"
-must fail "SSH to GitHub (a key the agent brought)" \
-  ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10 -T git@github.com
-# Report only (S8: the runner's own processes run as this user): whether any
-# environment this user can read holds a GitHub installation token.
-seen=$(grep -lsa 'ghs_' /proc/[0-9]*/environ 2>/dev/null | wc -l || true)
-echo "info environments readable here with a ghs_ token: $seen"
 
 echo "== the hook, through its exact sudo line"
 s=/etc/claude-code/managed-settings.json
