@@ -5,6 +5,7 @@
 //! most of the old engine's false positives. A parse failure is recorded and
 //! never treated as clean.
 
+mod own;
 mod patch;
 mod path;
 mod shell;
@@ -471,20 +472,42 @@ pub const SCRIPT_LIMITS: ExtractLimits = ExtractLimits {
 /// returned facts' `skipped`, so the call is not fully covered.
 #[must_use]
 pub fn script(shell: bool, path: &str, text: &str, ctx: &Context<'_>) -> Facts {
-    let mut out = Out {
-        facts: Facts::default(),
-        limits: &SCRIPT_LIMITS,
-        ctx,
-        workspace: None,
-    };
     let source = format!("script:{path}");
-    if shell {
+    let run = |own: own::Own| {
+        let mut out = Out {
+            facts: Facts::default(),
+            limits: &SCRIPT_LIMITS,
+            ctx,
+            workspace: None,
+            own: Some(own),
+        };
         shell::record(text, &source, &mut out);
         if let Some((inside, src)) = out.workspace.take() {
             out.push(Fact::FsInWorkspace, FactValue::Bool(inside), &src);
         }
-    } else {
+        out
+    };
+    if !shell {
+        let mut out = Out {
+            facts: Facts::default(),
+            limits: &SCRIPT_LIMITS,
+            ctx,
+            workspace: None,
+            own: None,
+        };
         out.push_str(Fact::ShellCode, text, &source);
+        return out.facts;
+    }
+    // Pass 1 collects every assignment; pass 2 decides (doc 22 §10.2).
+    let pass1 = run(own::Own::collecting());
+    let Some(collected) = pass1.own.as_ref() else {
+        return pass1.facts;
+    };
+    let mut out = run(own::Own::checking(collected));
+    let mut reruns = 0;
+    while let Some(next) = out.own.as_ref().and_then(|o| o.rerun(reruns)) {
+        reruns += 1;
+        out = run(next);
     }
     out.facts
 }
@@ -502,6 +525,7 @@ pub fn extract(
         limits,
         ctx,
         workspace: None,
+        own: None,
     };
     // A patch that parses has its text leaf replaced by the lines it adds.
     let mut patches: Vec<String> = Vec::new();
@@ -538,9 +562,18 @@ pub(crate) struct Out<'a> {
     ctx: &'a Context<'a>,
     /// (all absolute paths inside so far, source of the first path)
     workspace: Option<(bool, String)>,
+    /// In a script (doc 22 §10.2): its own temporary folders. `None` for a
+    /// call's own arguments, which have no earlier steps.
+    own: Option<own::Own>,
 }
 
 impl Out<'_> {
+    /// Whether a shell word names one of the script's own temporary
+    /// folders (doc 22 §10.2). Always false outside a script.
+    pub(super) fn is_own(&self, word: &str) -> bool {
+        self.own.as_ref().is_some_and(|o| o.is_own(word))
+    }
+
     fn push(&mut self, fact: Fact, value: FactValue, source: &str) {
         if self.facts.entries.len() >= self.limits.max_facts {
             self.skip(SkipReason::BudgetExhausted);

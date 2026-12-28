@@ -1,7 +1,10 @@
 //! Call-log readers for `clampd policy simulate` (doc 09 §7.1).
 //!
 //! - `calls`: Clampd's call log, one hook payload per line (`session_id`,
-//!   `cwd`, `tool_name`, `tool_input`, `timestamp`, optional `client`).
+//!   `cwd`, `tool_name`, `tool_input`, `timestamp`, optional `client`, and
+//!   optional `facts`: `[[path, text], …]`, the text an adapter supplies
+//!   with the call, such as an MCP tool's description or a script the call
+//!   runs).
 //! - `claude-code`: Claude Code session logs. The format is not documented
 //!   and changes, so the reader takes only what it needs (`type =
 //!   "assistant"` lines, their `tool_use` blocks, `sessionId`, `cwd`,
@@ -33,6 +36,8 @@ pub struct LoggedCall {
     pub args: Value,
     /// Working directory, when logged.
     pub cwd: Option<String>,
+    /// Adapter-supplied text, as `(path, text)` (`calls` format only).
+    pub facts: Vec<(String, String)>,
 }
 
 /// Log format.
@@ -190,6 +195,19 @@ fn line(format: Format, text: &str, out: &mut Read) {
                     .cloned()
                     .unwrap_or(Value::Object(serde_json::Map::new())),
                 cwd: str_of(v.get("cwd")),
+                facts: v
+                    .get("facts")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| {
+                        let p = p.as_array()?;
+                        Some((
+                            p.first()?.as_str()?.to_owned(),
+                            p.get(1)?.as_str()?.to_owned(),
+                        ))
+                    })
+                    .collect(),
             });
         }
         Format::ClaudeCode => {
@@ -227,6 +245,7 @@ fn line(format: Format, text: &str, out: &mut Read) {
                         .cloned()
                         .unwrap_or(Value::Object(serde_json::Map::new())),
                     cwd: str_of(v.get("cwd")),
+                    facts: Vec::new(),
                 });
             }
         }

@@ -236,8 +236,10 @@ enum Sep {
     Or,
     /// `&`: the previous command ran in the background (a subshell).
     Background,
-    /// `(` or `)`: a subshell boundary.
-    Group,
+    /// `(`: a subshell starts (also `f()`).
+    Open,
+    /// `)`: a subshell ends (also `f()` and `case` patterns).
+    Close,
 }
 
 /// Markers the lexer puts around a simple variable reference (`$NAME`,
@@ -266,9 +268,12 @@ struct Lexer {
     /// Mark variable references; off when the input already contains a
     /// marker character, so text cannot pose as a reference.
     mark_vars: bool,
+    /// In a script, `$1`, `$@` and `$*` are its arguments, unknown here, so
+    /// they stay as written; in a typed `sh -c` command they are empty.
+    positional_unknown: bool,
 }
 
-fn lex(src: &str) -> Lexed {
+fn lex(src: &str, positional_unknown: bool) -> Lexed {
     let mut lx = Lexer {
         c: src.chars().collect(),
         i: 0,
@@ -278,6 +283,7 @@ fn lex(src: &str) -> Lexed {
         quoted: false,
         pending_heredocs: Vec::new(),
         mark_vars: !src.contains([VAR_OPEN, VAR_OPEN_BRACED, VAR_CLOSE]),
+        positional_unknown,
     };
     lx.run();
     lx.out
@@ -410,9 +416,11 @@ impl Lexer {
                 }
                 ';' | '(' | ')' => {
                     self.end_word();
-                    self.out
-                        .toks
-                        .push(Tok::Sep(if ch == ';' { Sep::Seq } else { Sep::Group }));
+                    self.out.toks.push(Tok::Sep(match ch {
+                        ';' => Sep::Seq,
+                        '(' => Sep::Open,
+                        _ => Sep::Close,
+                    }));
                     self.i += 1;
                 }
                 '<' | '>' => self.redirect(ch),
@@ -621,8 +629,14 @@ impl Lexer {
                 }
                 self.i = end;
             }
-            // Positional parameters are empty in `sh -c` context.
-            Some(c) if c.is_ascii_digit() || c == '@' || c == '*' => self.i += 2,
+            // Positional parameters are empty in `sh -c` context, and a
+            // script's unknown arguments in a script (doc 22 §10.2).
+            Some(c) if c.is_ascii_digit() || c == '@' || c == '*' => {
+                if self.positional_unknown {
+                    self.push_range(self.i, self.i + 2);
+                }
+                self.i += 2;
+            }
             _ => {
                 self.push_char('$');
                 self.i += 1;
@@ -1403,7 +1417,19 @@ impl Shell<'_, '_> {
             self.out.skip(SkipReason::BudgetExhausted);
             return;
         }
-        let lexed = lex(src);
+        let lexed = lex(src, self.out.own.is_some());
+        // Nested code (`$( )`, inline shells) has no own folders.
+        let nested = depth > 0 && self.out.own.is_some();
+        if nested && let Some(own) = self.out.own.as_mut() {
+            own.enter_nested();
+        }
+        self.script_lexed(lexed, depth);
+        if nested && let Some(own) = self.out.own.as_mut() {
+            own.leave_nested();
+        }
+    }
+
+    fn script_lexed(&mut self, lexed: Lexed, depth: u8) {
         if let Some(e) = lexed.error
             && !self.failed
         {
@@ -1451,6 +1477,7 @@ impl Shell<'_, '_> {
                     pipeline.push(std::mem::take(&mut stage));
                     let stages = std::mem::take(&mut pipeline);
                     if depth == 0 {
+                        self.own_pipeline(&stages, Some(sep));
                         self.assignments(&stages);
                     }
                     self.pipeline(stages, &lexed.heredocs, depth);
@@ -1462,6 +1489,7 @@ impl Shell<'_, '_> {
         }
         pipeline.push(stage);
         if depth == 0 {
+            self.own_pipeline(&pipeline, None);
             self.assignments(&pipeline);
         }
         self.pipeline(pipeline, &lexed.heredocs, depth);
@@ -1774,6 +1802,15 @@ impl Shell<'_, '_> {
         }
     }
 
+    /// In a script, follow its own temporary folders (doc 22 §10.2).
+    fn own_pipeline(&mut self, stages: &[Stage], sep: Option<Sep>) {
+        let conditional = self.chain_len > 0 || self.chain_or;
+        if let Some(own) = self.out.own.as_mut() {
+            let words: Vec<&[String]> = stages.iter().map(|s| s.words.as_slice()).collect();
+            own.pipeline(&words, sep != Some(Sep::Background), conditional);
+        }
+    }
+
     fn separator(&mut self, sep: Sep) {
         match sep {
             Sep::And => self.chain_len += 1,
@@ -1789,7 +1826,13 @@ impl Shell<'_, '_> {
                 self.forget();
                 self.chain_or = true;
             }
-            Sep::Background | Sep::Group => self.forget(),
+            Sep::Background => self.forget(),
+            Sep::Open | Sep::Close => {
+                self.forget();
+                if let Some(own) = self.out.own.as_mut() {
+                    own.paren(sep == Sep::Open);
+                }
+            }
         }
     }
 
@@ -1850,7 +1893,9 @@ impl Shell<'_, '_> {
         let inside = if targets.is_empty() {
             prog == "find" && path::is_inside(".", self.out.ctx)
         } else {
-            targets.iter().all(|t| path::is_inside(t, self.out.ctx))
+            targets
+                .iter()
+                .all(|t| path::is_inside(t, self.out.ctx) || self.out.is_own(&self.subst(t)))
         };
         self.out.push(
             Fact::ShellDeleteInWorkspace,

@@ -1271,3 +1271,69 @@ fn the_script_a_command_runs_is_its_own_fact() {
         assert!(s(cmd).is_empty(), "{cmd}: {:?}", s(cmd));
     }
 }
+
+/// Doc 22 §10.2 (S18): in a script, a recursive delete of a temporary
+/// folder the script made itself counts as inside the workspace. Only
+/// `mktemp` results count, and only where the variable certainly holds one.
+#[test]
+fn a_script_deleting_its_own_temp_folder_is_inside() {
+    let del = |script: &str| {
+        let f = clampd_engine::extract::script(true, "x.sh", script, &CTX);
+        f.values(Fact::ShellDeleteInWorkspace)
+            .filter_map(FactValue::as_bool)
+            .collect::<Vec<_>>()
+    };
+    let own = |s: &str| assert_eq!(del(s), [true], "own: {s}");
+    let not = |s: &str| assert_eq!(del(s), [false], "not own: {s}");
+
+    own("TMP=$(mktemp -d)\nrm -rf \"$TMP\"");
+    own("tmp=`mktemp -d`; rm -rf \"${tmp}\"");
+    own("local t\nt=$(mktemp -d -t x.XXXX)\nrm -rf $t");
+    own("set -euo pipefail\nW=$(mktemp -d)\nOUT=\"$W/build\"\nrm -rf \"$OUT\"");
+    own("set -e\nT=$(mktemp -d)\nrm -rf \"$T/out\"");
+    // A cleanup function defined before the folder is made.
+    own(
+        "X=\"\"\ncleanup() {\n  if [[ -n \"$X\" ]]; then\n    rm -rf \"$X\"\n  fi\n}\ntrap cleanup EXIT\nif [ -n \"$L\" ]; then\n  D=$L\nelse\n  X=\"$(mktemp -d)\"\nfi",
+    );
+    own(
+        "tmp=\nremove() {\n  [ -z \"$tmp\" ] || rm -rf \"$tmp\"\n}\ntmp=\"$(mktemp -d \"$cache/.tmp.XXXXXX\")\"",
+    );
+    own("f() {\n  local t\n  t=$(mktemp -d)\n  rm -rf \"$t\"\n}");
+
+    // Not made by mktemp, or not certainly.
+    not("rm -rf \"$HOME\"");
+    not("rm -rf \"$1\"");
+    not("mkdir -p /opt/stage/x\nrm -rf /opt/stage/x");
+    not("mkdir -p \"$HOME/work\"\nrm -rf \"$HOME/work\"");
+    not("T=$(mktemp -u)\nrm -rf \"$T\"");
+    not("TMP=$(mktemp -d)\nTMP=$1\nrm -rf \"$TMP\"");
+    not("TMP=$(mktemp -d)\nf() { TMP=/home/dev; }\nrm -rf \"$TMP\"");
+    not("TMP=$(mktemp -d)\nread TMP\nrm -rf \"$TMP\"");
+    not("TMP=$(mktemp -d)\nfor TMP in a b; do :; done\nrm -rf \"$TMP\"");
+    not("TMP=$(mktemp -d)\n: \"${TMP:=/home/dev}\"\nrm -rf \"$TMP\"");
+    not("TMP=$(mktemp -d)\neval \"$X\"\nrm -rf \"$TMP\"");
+    not("TMP=$(mktemp -d)\nTMP+=/x\nrm -rf \"$TMP\"");
+    not("declare -n R=TMP\nTMP=$(mktemp -d)\nrm -rf \"$TMP\"");
+    // Used before it is set, or set only on one branch.
+    not("cleanup() { rm -rf \"$T\"; }\nT=$(mktemp -d)");
+    not("if [ -n \"$K\" ]; then T=$(mktemp -d); fi\nrm -rf \"$T\"");
+    not("if [ -n \"$K\" ]; then\n  T=$(mktemp -d)\nelse\n  rm -rf \"$T\"\nfi");
+    not("[ -n \"$K\" ] || T=$(mktemp -d)\nrm -rf \"$T\"");
+    not("( T=$(mktemp -d) )\nrm -rf \"$T\"");
+    not("T=$(mktemp -d) &\nrm -rf \"$T\"");
+    not("cat f | T=$(mktemp -d)\nrm -rf \"$T\"");
+    // May be empty: only the bare folder, never below it.
+    own("T=\"\"\n[ -n \"$K\" ] && T=$(mktemp -d)\nrm -rf \"$T\"");
+    not("T=\"\"\n[ -n \"$K\" ] && T=$(mktemp -d)\nrm -rf \"$T/out\"");
+    not("T=$(mktemp -d)\nrm -rf \"$T/out\"");
+    not("set -e\nf() { local t=$(mktemp -d); rm -rf \"$t/out\"; }");
+    not("set -e\nset +e\nT=$(mktemp -d)\nrm -rf \"$T/out\"");
+    not("set -e\nT=$(mktemp -d)\nwhile read l; do\n  rm -rf \"$T/out\"\n  T=\"\"\ndone");
+    not("set -e\nTMP=$(mktemp -d)\nrm -rf \"$TMP\"/*");
+    not("set -e\nTMP=$(mktemp -d)\nrm -rf \"$TMP/../..\"");
+    // Nested code: not own.
+    not("T=$(mktemp -d)\nbash -c 'rm -rf \"$T\"'");
+    // A typed command has no earlier steps: nothing is its own.
+    let typed = shell("TMP=$(mktemp -d); rm -rf \"$TMP\"");
+    assert_eq!(flag(&typed, Fact::ShellDeleteInWorkspace), Some(false));
+}

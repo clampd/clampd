@@ -78,7 +78,8 @@ pub(super) fn record(p: &str, source: &str, out: &mut Out<'_>) {
         && let Some(ws) = out.ctx.workspace
     {
         let root = canonical(ws, &Context::default());
-        let this = inside(&canon, &root)
+        let this = out.is_own(p)
+            || inside(&canon, &root)
             || out
                 .ctx
                 .extra_roots

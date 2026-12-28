@@ -294,6 +294,18 @@ fn call_logs_are_read_and_detected() {
     assert_eq!(r.calls[1].client, "cursor");
     assert_eq!(r.calls[1].at, 2_000);
     assert_eq!(r.skipped.values().sum::<u64>(), 1);
+    assert!(r.calls[0].facts.is_empty());
+    // Adapter facts ride along (doc 22: a script a call runs).
+    let mut r = logs::Read::default();
+    logs::read_text(
+        r#"{"session_id":"a","tool_name":"Bash","tool_input":{"command":"bash b.sh"},"timestamp":1,"facts":[["script.shell:b.sh","echo hi"],["bad"]]}"#,
+        Some(Format::Calls),
+        &mut r,
+    );
+    assert_eq!(
+        r.calls[0].facts,
+        [("script.shell:b.sh".to_owned(), "echo hi".to_owned())]
+    );
     assert_eq!(logs::detect(&json!({"tool_name": "x"})), Format::Calls);
     assert_eq!(logs::detect(&json!({"type": "user"})), Format::ClaudeCode);
     assert_eq!(
@@ -313,6 +325,7 @@ fn call(session: &str, at: i64, tool: &str, args: Value) -> LoggedCall {
         tool: tool.into(),
         args,
         cwd: Some("/work/repo".into()),
+        facts: Vec::new(),
     }
 }
 
