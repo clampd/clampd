@@ -217,7 +217,14 @@ pub(crate) fn run(
                 Ok(d)
             }),
         };
-        let mut proxy = Proxy::new(session, cwd, dest);
+        // A suspension resets the job's open connections (doc 21 §10).
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        tokio::spawn(clampd_proxy::relay::watch_suspension(
+            Arc::clone(&checks),
+            stop_tx,
+            std::time::Duration::from_secs(1),
+        ));
+        let mut proxy = Proxy::new(session, cwd, dest).with_stop(stop_rx);
         if let Some(r) = resolved {
             proxy = proxy.with_resolved(r);
         }

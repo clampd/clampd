@@ -26,6 +26,43 @@ pub trait Checks: Send + Sync + 'static {
     /// A connection was reset without a policy decision (no destination,
     /// an invalid server name, a decision that failed, no upstream).
     fn failed(&self, conn: Option<&Connection>, why: &str);
+    /// The job is suspended now (blocking; polled by [`watch_suspension`]).
+    fn suspended(&self) -> bool {
+        false
+    }
+}
+
+/// Why open connections were reset when the job was suspended (doc 21 §10).
+pub const SUSPENDED: &str = "suspended";
+
+/// Poll `checks.suspended()` every `every` and publish changes on `tx`:
+/// what [`Proxy::with_stop`] listens to. Runs until every receiver is gone.
+pub async fn watch_suspension<C: Checks>(
+    checks: Arc<C>,
+    tx: tokio::sync::watch::Sender<bool>,
+    every: Duration,
+) {
+    loop {
+        let c = Arc::clone(&checks);
+        let now = tokio::task::spawn_blocking(move || c.suspended())
+            .await
+            .unwrap_or(false);
+        tx.send_if_modified(|was| std::mem::replace(was, now) != now);
+        if tx.is_closed() {
+            return;
+        }
+        tokio::time::sleep(every).await;
+    }
+}
+
+/// Resolves once the job is suspended; never without a watcher.
+async fn stopped(stop: Option<tokio::sync::watch::Receiver<bool>>) {
+    if let Some(mut rx) = stop
+        && rx.wait_for(|s| *s).await.is_ok()
+    {
+        return;
+    }
+    std::future::pending().await
 }
 
 /// Where a redirected connection was going.
@@ -67,6 +104,8 @@ pub struct Proxy {
     pub peek_timeout: Duration,
     /// How long to wait for the upstream to accept.
     pub connect_timeout: Duration,
+    /// Set when the job is suspended: open connections are reset.
+    stop: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
 impl std::fmt::Debug for Proxy {
@@ -91,7 +130,16 @@ impl Proxy {
             github: None,
             peek_timeout: Duration::from_secs(5),
             connect_timeout: Duration::from_secs(10),
+            stop: None,
         }
+    }
+
+    /// Reset open connections when `stop` turns true (a suspension, doc 21
+    /// §10); new ones are refused by their decision anyway.
+    #[must_use]
+    pub fn with_stop(mut self, stop: tokio::sync::watch::Receiver<bool>) -> Self {
+        self.stop = Some(stop);
+        self
     }
 
     /// Check each named connection against the job resolver's answers.
@@ -166,9 +214,11 @@ impl Proxy {
                 cwd: self.cwd.clone(),
             };
             let started = Instant::now();
-            if let Err(e) =
-                intercept::serve(Arc::clone(gh), stream, target, Arc::clone(&checks)).await
-            {
+            let served = tokio::select! {
+                r = intercept::serve(Arc::clone(gh), stream, target, Arc::clone(&checks)) => r,
+                () = stopped(self.stop.clone()) => Err(SUSPENDED.to_owned()),
+            };
+            if let Err(e) = served {
                 checks.failed(Some(&conn), &e);
                 return;
             }
@@ -226,9 +276,15 @@ impl Proxy {
             }
         }
         let (mut a, mut b) = (stream, upstream);
-        let (bytes_out, bytes_in) = tokio::io::copy_bidirectional(&mut a, &mut b)
-            .await
-            .unwrap_or((0, 0));
+        let copied = tokio::select! {
+            r = tokio::io::copy_bidirectional(&mut a, &mut b) => Some(r.unwrap_or((0, 0))),
+            () = stopped(self.stop.clone()) => None,
+        };
+        let Some((bytes_out, bytes_in)) = copied else {
+            checks.failed(Some(&conn), SUSPENDED);
+            reset(b);
+            return reset(a);
+        };
         let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         checks.closed(
             &conn,
@@ -427,6 +483,80 @@ mod tests {
 
     async fn settle() {
         tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    /// Doc 21 §10: a suspension resets the job's open tunnels, through the
+    /// watcher polling `Checks::suspended`.
+    #[tokio::test]
+    async fn a_suspension_resets_open_connections() {
+        #[derive(Default)]
+        struct Stoppable {
+            inner: Fake,
+            on: std::sync::atomic::AtomicBool,
+        }
+        impl Checks for Stoppable {
+            fn decide(&self, call: &HookCall) -> Answer {
+                self.inner.decide(call)
+            }
+            fn closed(&self, conn: &Connection, closed: &Closed) {
+                self.inner.closed(conn, closed);
+            }
+            fn failed(&self, conn: Option<&Connection>, why: &str) {
+                self.inner.failed(conn, why);
+            }
+            fn suspended(&self) -> bool {
+                self.on.load(std::sync::atomic::Ordering::SeqCst)
+            }
+        }
+        let up = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up_addr = up.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = up.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 64];
+                    while let Ok(n) = s.read(&mut buf).await {
+                        if n == 0 || s.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let checks = Arc::new(Stoppable::default());
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        tokio::spawn(watch_suspension(
+            Arc::clone(&checks),
+            tx,
+            Duration::from_millis(20),
+        ));
+        let lst = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = lst.local_addr().unwrap();
+        let proxy =
+            Proxy::new("gha:1:1".into(), None, Box::new(move |_| Ok(up_addr))).with_stop(rx);
+        tokio::spawn(Arc::new(proxy).serve(lst, Arc::clone(&checks)));
+
+        let mut c = TcpStream::connect(addr).await.unwrap();
+        c.write_all(&hello(b"example.com")).await.unwrap();
+        let mut buf = vec![0u8; 4096];
+        let n = c.read(&mut buf).await.unwrap();
+        assert!(n > 0, "the tunnel echoes");
+        checks.on.store(true, std::sync::atomic::Ordering::SeqCst);
+        let closed = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match c.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+        })
+        .await;
+        assert!(closed.is_ok(), "the tunnel was not closed");
+        settle().await;
+        assert_eq!(
+            checks.inner.failed.lock().unwrap().as_slice(),
+            [SUSPENDED.to_owned()]
+        );
+        assert!(checks.inner.closed.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

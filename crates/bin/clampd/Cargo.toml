@@ -21,7 +21,7 @@ clampd-hook.workspace = true
 clampd-local.workspace = true
 clampd-mcp.workspace = true
 clampd-proxy.workspace = true
-tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
 clampd-policy.workspace = true
 clap = { version = "4", features = ["derive"] }
 serde = "1"

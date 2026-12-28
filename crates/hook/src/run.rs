@@ -958,6 +958,24 @@ fn containment_scope(session: &str, env: &Env) -> Option<String> {
     }
 }
 
+/// Whether a session's calls are suspended now: the machine's flag file,
+/// or its scope's row (the run attempt's in CI). For the proxy's watcher,
+/// which resets open connections on a suspension (doc 21 §10).
+#[must_use]
+pub fn suspended(client: Client, session: &str, env: &Env) -> bool {
+    if containment::machine_flag(&env.state_dir).is_some() {
+        return true;
+    }
+    let db = env.state_dir.join("state.db");
+    if !db.exists() {
+        return false;
+    }
+    let scope = containment_scope(&ids::session(client.name(), session).to_string(), env);
+    Store::open(&db)
+        .and_then(|s| s.containment(scope.as_deref().unwrap_or(MACHINE), env.now))
+        .is_ok_and(|c| c.suspended().is_some())
+}
+
 /// A suspension in force for a call.
 #[derive(Debug, Clone)]
 struct Halted {

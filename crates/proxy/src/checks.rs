@@ -115,6 +115,16 @@ impl Checks for HookChecks {
         self.record(Some(conn), meta);
     }
 
+    fn suspended(&self) -> bool {
+        let Some(env) = (self.env)() else {
+            return false;
+        };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            clampd_hook::run::suspended(clampd_hook::protocol::Client::Proxy, &self.session, &env)
+        }))
+        .unwrap_or(false)
+    }
+
     fn failed(&self, conn: Option<&Connection>, why: &str) {
         log(&format!(
             "reset {} {}: {why}",

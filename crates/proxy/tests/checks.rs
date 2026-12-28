@@ -74,9 +74,13 @@ fn after_finalize_the_agents_session_risk_does_not_refuse_the_workflows_steps() 
         refused_by_risk,
         "the session's risk never refused a harmless request"
     );
+    // The secret going out is an attack: the job is suspended, and the
+    // proxy's watcher sees it (doc 21 §10).
+    assert!(checks.suspended(), "the job is suspended");
     // ...then `ci finalize`: the workflow's own steps are decided afresh,
     // and every rule still applies.
     *finalized.lock().unwrap() = true;
+    assert!(!checks.suspended(), "not after finalize");
     assert_eq!(
         checks.decide(&request(&["auth_placeholder"])),
         Answer::Allow
