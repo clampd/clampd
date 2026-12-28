@@ -15,7 +15,7 @@ fn opens_owner_only_with_wal_and_migrates_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("clampd").join("state.db");
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 2);
+    assert_eq!(s.schema_version().unwrap(), 3);
     let mode: String = rusqlite_mode(&path);
     assert_eq!(mode, "wal");
     #[cfg(unix)]
@@ -66,7 +66,7 @@ fn a_newer_schema_is_refused() {
     match Store::open(&path) {
         Err(StoreError::NewerSchema {
             found: 99,
-            known: 2,
+            known: 3,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -457,12 +457,13 @@ fn mcp_pins_keep_the_first_sighting_and_survive_an_upgrade() {
     {
         let c = rusqlite::Connection::open(&path).unwrap();
         c.execute_batch(
-            "DROP TABLE mcp_tools; UPDATE meta SET value = '1' WHERE key = 'schema_version';",
+            "DROP TABLE mcp_tools; DROP TABLE containment;
+             UPDATE meta SET value = '1' WHERE key = 'schema_version';",
         )
         .unwrap();
     }
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 2);
+    assert_eq!(s.schema_version().unwrap(), 3);
     assert!(s.mcp_pins("srv").unwrap().is_empty());
     s.mcp_pin("srv", "echo", "h1", 10).unwrap();
     s.mcp_pin("srv", "deploy", "h2", 10).unwrap();
@@ -480,4 +481,127 @@ fn mcp_pins_keep_the_first_sighting_and_survive_an_upgrade() {
         )
         .unwrap();
     assert_eq!((first, pinned), (10, 20));
+}
+
+// ------------------------------------------------------------ containment (doc 21 §7)
+
+use clampd_local::containment::{self, MACHINE};
+
+#[test]
+fn a_database_from_0_3_7_gains_the_containment_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    drop(Store::open(&path).unwrap());
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "DROP TABLE containment; UPDATE meta SET value = '2' WHERE key = 'schema_version';",
+        )
+        .unwrap();
+    }
+    let mut s = Store::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 3);
+    s.suspend(SES, "user", "by hand", Some("claude-code"), NOW)
+        .unwrap();
+    assert!(s.containment(SES, NOW).unwrap().suspended().is_some());
+}
+
+#[test]
+fn suspend_and_resume_raise_one_epoch_and_record_when() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Store::open(&dir.path().join("state.db")).unwrap();
+    assert_eq!(
+        s.containment(SES, NOW).unwrap(),
+        containment::Containment::default()
+    );
+    assert_eq!(s.containment(SES, NOW).unwrap().changed_at(), i64::MIN);
+
+    let e1 = s
+        .suspend(SES, "user", "by hand", Some("claude-code"), NOW)
+        .unwrap();
+    let c = s.containment(SES, NOW + 1).unwrap();
+    let held = c.suspended().unwrap();
+    assert_eq!(
+        (held.scope.as_str(), held.epoch, held.since),
+        (SES, e1, NOW)
+    );
+    assert_eq!(held.client.as_deref(), Some("claude-code"));
+
+    // Another session is not affected.
+    let other = "ses_0193f7c2a1b27c3d8e4f5a6b7c8d9e05";
+    assert!(s.containment(other, NOW + 1).unwrap().suspended().is_none());
+
+    let e2 = s.resume(SES, "user", NOW + 5).unwrap().unwrap();
+    assert!(e2 > e1);
+    let c = s.containment(SES, NOW + 6).unwrap();
+    assert!(c.suspended().is_none());
+    // The resume is a change: approvals from before it are void.
+    assert_eq!(c.changed_at(), NOW + 5);
+    // Resuming again changes nothing.
+    assert_eq!(s.resume(SES, "user", NOW + 7).unwrap(), None);
+    // The resumed row is kept a day, then pruned with the sessions.
+    assert!(
+        s.containment(SES, NOW + 5 + SESSION_TTL_MS + 1)
+            .unwrap()
+            .session
+            .is_none()
+    );
+}
+
+#[test]
+fn the_machine_covers_every_session_and_has_a_flag_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Store::open(&dir.path().join("state.db")).unwrap();
+    assert_eq!(containment::machine_flag(dir.path()), None);
+    s.suspend(MACHINE, "user", "stop everything", None, NOW)
+        .unwrap();
+    let c = s.containment(SES, NOW).unwrap();
+    assert_eq!(c.suspended().unwrap().scope, MACHINE);
+    assert_eq!(
+        containment::machine_flag(dir.path()).as_deref(),
+        Some("stop everything")
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.path().join(containment::FLAG_FILE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    // A suspension never expires on its own.
+    assert!(
+        s.containment(SES, NOW + 365 * SESSION_TTL_MS)
+            .unwrap()
+            .suspended()
+            .is_some()
+    );
+    s.resume(MACHINE, "user", NOW + 1).unwrap().unwrap();
+    assert_eq!(containment::machine_flag(dir.path()), None);
+    assert!(s.containment(SES, NOW + 2).unwrap().suspended().is_none());
+}
+
+#[test]
+fn a_flag_file_left_behind_is_resumed_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Store::open(&dir.path().join("state.db")).unwrap();
+    std::fs::write(dir.path().join(containment::FLAG_FILE), "old").unwrap();
+    assert!(containment::machine_flag(dir.path()).is_some());
+    assert!(s.resume(MACHINE, "user", NOW).unwrap().is_some());
+    assert_eq!(containment::machine_flag(dir.path()), None);
+}
+
+#[test]
+fn an_unknown_stored_level_reads_as_suspended() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    let mut s = Store::open(&path).unwrap();
+    s.suspend(SES, "user", "x", None, NOW).unwrap();
+    s.resume(SES, "user", NOW + 1).unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE containment SET level = 'quarantine_v9'", [])
+        .unwrap();
+    assert!(s.containment(SES, NOW + 2).unwrap().suspended().is_some());
 }

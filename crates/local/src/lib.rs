@@ -4,6 +4,7 @@
 //! - [`Store`]: `~/.clampd/state.db` (SQLite, WAL): sessions and baselines
 //!   with a compare-and-swap on `seq`, the idempotency table, approvals,
 //!   repository trust, verified bundle digests and erasable evidence bodies.
+//! - [`containment`]: suspended sessions and the suspended machine (doc 21).
 //! - [`evidence`]: one JSONL file per day, each record hash-chained to the
 //!   previous one; [`evidence::verify`] recomputes the chain.
 //!
@@ -13,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 mod approvals;
+pub mod containment;
 pub mod evidence;
 mod fsutil;
 mod store;

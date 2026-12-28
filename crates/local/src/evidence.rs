@@ -72,6 +72,9 @@ pub enum Kind {
     /// The network proxy closed or reset a connection (doc 16): where it
     /// went, bytes each way, or why it was reset. Never its content.
     Connection,
+    /// A session or the machine was suspended or resumed (doc 21): the
+    /// scope, level, epoch and who; the reason in the body.
+    Containment,
 }
 
 impl Kind {
@@ -88,6 +91,7 @@ impl Kind {
             Self::PolicyChanged => "policy_changed",
             Self::Redacted => "redacted",
             Self::Connection => "connection",
+            Self::Containment => "containment",
         }
     }
 }

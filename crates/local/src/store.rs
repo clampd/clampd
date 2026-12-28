@@ -73,6 +73,14 @@ CREATE TABLE mcp_tools (
   PRIMARY KEY (server, tool)
 ) WITHOUT ROWID;
 ",
+    // Doc 21 §7: suspended sessions and the suspended machine ('*').
+    r"
+CREATE TABLE containment (
+  scope TEXT PRIMARY KEY, level TEXT NOT NULL, epoch INTEGER NOT NULL,
+  since INTEGER NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL, client TEXT,
+  expires_at INTEGER NOT NULL
+) WITHOUT ROWID;
+",
 ];
 
 /// Why a store call failed. The hook maps every variant to its fail matrix
@@ -716,7 +724,8 @@ fn surface_text(key: &AgentKey) -> Result<String> {
     serde_json::to_string(&key.surface).map_err(|e| StoreError::Corrupt(format!("surface: {e}")))
 }
 
-/// Remove expired sessions, remembered answers and approvals, at most once
+/// Remove expired sessions, remembered answers, approvals and resumed
+/// containment rows, at most once
 /// an hour (`meta.last_prune`).
 fn prune_in(tx: &rusqlite::Transaction<'_>, now: Millis) -> Result<()> {
     let last: Option<String> = tx
@@ -735,6 +744,10 @@ fn prune_in(tx: &rusqlite::Transaction<'_>, now: Millis) -> Result<()> {
     )?;
     tx.execute(
         "DELETE FROM approvals_local WHERE expires_at <= ?1",
+        params![now],
+    )?;
+    tx.execute(
+        "DELETE FROM containment WHERE expires_at <= ?1",
         params![now],
     )?;
     tx.execute(
