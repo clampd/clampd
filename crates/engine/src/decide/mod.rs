@@ -798,6 +798,22 @@ fn facts(spec: Option<&ExtractSpec>, input: &DecisionInput, profile: &Profile) -
         &profile.extract,
     );
     for t in &input.request.text_fields {
+        let path = t.path.as_str();
+        let script = path
+            .strip_prefix(extract::SCRIPT_SHELL)
+            .map(|p| (true, p))
+            .or_else(|| path.strip_prefix(extract::SCRIPT_CODE).map(|p| (false, p)));
+        if let Some((shell, file)) = script {
+            let mut s = extract::script(shell, file, &t.text, &ctx);
+            facts.entries.append(&mut s.entries);
+            facts.failures.append(&mut s.failures);
+            for r in s.skipped {
+                if !facts.skipped.contains(&r) {
+                    facts.skipped.push(r);
+                }
+            }
+            continue;
+        }
         facts.entries.push(FactEntry {
             fact: Fact::of_text_field(t.path.as_str()),
             value: FactValue::Str(t.text.clone()),

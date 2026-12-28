@@ -63,6 +63,10 @@ pub enum Fact {
     /// `deno` and `bun` without inline code or a module. `?` when the path
     /// comes from a variable or a substitution the extractor cannot resolve.
     ShellScript,
+    /// What the hook found about a script a call runs (doc 22 §4), from the
+    /// text field `script.state`: `known`, `modified_after_check`,
+    /// `unknown_origin`, `written_then_run`, or `unread:<why>`.
+    ScriptState,
     /// Lexically canonical paths.
     FsPath,
     /// Every absolute path is inside the workspace.
@@ -128,6 +132,7 @@ impl Fact {
         Self::ShellWriteTarget,
         Self::ShellCode,
         Self::ShellScript,
+        Self::ScriptState,
         Self::FsPath,
         Self::FsInWorkspace,
         Self::UrlFull,
@@ -165,6 +170,7 @@ impl Fact {
             Self::ShellWriteTarget => "shell.write_target[*]",
             Self::ShellCode => "shell.code[*]",
             Self::ShellScript => "shell.script[*]",
+            Self::ScriptState => "script.state[*]",
             Self::FsPath => "fs.path[*]",
             Self::FsInWorkspace => "fs.in_workspace",
             Self::UrlFull => "url.full[*]",
@@ -196,6 +202,7 @@ impl Fact {
             "net.sni_mismatch" => Self::NetSniMismatch,
             "github.request" => Self::GithubRequest,
             "net.name" => Self::NetName,
+            "script.state" => Self::ScriptState,
             _ => Self::Text,
         }
     }
@@ -439,6 +446,47 @@ impl Default for ExtractLimits {
             sql_recursion: 32,
         }
     }
+}
+
+/// The text-field prefixes that carry a script a call runs (doc 22 §5.1):
+/// the hook reads the file and sends its text under one of these, followed
+/// by the path.
+pub const SCRIPT_SHELL: &str = "script.shell:";
+/// A non-shell script (Python, Node, Perl, …): checked as `shell.code`.
+pub const SCRIPT_CODE: &str = "script.code:";
+
+/// The work limits for one script, separate from the call's own (doc 22 §6).
+pub const SCRIPT_LIMITS: ExtractLimits = ExtractLimits {
+    max_facts: 8192,
+    max_shell_words: 16_384,
+    max_depth: 4,
+    max_json_depth: 32,
+    max_text_leaves: 1024,
+    sql_recursion: 32,
+};
+
+/// Facts from a script the call runs: a shell script parsed as commands, a
+/// non-shell one as `shell.code`. Every fact's source is `script:<path>`.
+/// The script has its own budget; a budget it exhausts is reported in the
+/// returned facts' `skipped`, so the call is not fully covered.
+#[must_use]
+pub fn script(shell: bool, path: &str, text: &str, ctx: &Context<'_>) -> Facts {
+    let mut out = Out {
+        facts: Facts::default(),
+        limits: &SCRIPT_LIMITS,
+        ctx,
+        workspace: None,
+    };
+    let source = format!("script:{path}");
+    if shell {
+        shell::record(text, &source, &mut out);
+        if let Some((inside, src)) = out.workspace.take() {
+            out.push(Fact::FsInWorkspace, FactValue::Bool(inside), &src);
+        }
+    } else {
+        out.push_str(Fact::ShellCode, text, &source);
+    }
+    out.facts
 }
 
 /// Extract facts from a call's arguments.
