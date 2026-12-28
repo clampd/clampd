@@ -57,6 +57,12 @@ pub enum Fact {
     /// Shell scripts are parsed as commands instead; data here-documents are
     /// not code.
     ShellCode,
+    /// The script file a command runs (doc 22 §4): `./x.sh` (a path as the
+    /// program), the first operand of a shell without `-c` or `-s`, of
+    /// `source` and `.`, and of `python`, `node`, `perl`, `ruby`, `php`,
+    /// `deno` and `bun` without inline code or a module. `?` when the path
+    /// comes from a variable or a substitution the extractor cannot resolve.
+    ShellScript,
     /// Lexically canonical paths.
     FsPath,
     /// Every absolute path is inside the workspace.
@@ -121,6 +127,7 @@ impl Fact {
         Self::ShellDeleteInWorkspace,
         Self::ShellWriteTarget,
         Self::ShellCode,
+        Self::ShellScript,
         Self::FsPath,
         Self::FsInWorkspace,
         Self::UrlFull,
@@ -157,6 +164,7 @@ impl Fact {
             Self::ShellDeleteInWorkspace => "shell.delete_in_workspace[*]",
             Self::ShellWriteTarget => "shell.write_target[*]",
             Self::ShellCode => "shell.code[*]",
+            Self::ShellScript => "shell.script[*]",
             Self::FsPath => "fs.path[*]",
             Self::FsInWorkspace => "fs.in_workspace",
             Self::UrlFull => "url.full[*]",
@@ -343,6 +351,7 @@ impl Parser {
                 F::ShellDeleteInWorkspace,
                 F::ShellWriteTarget,
                 F::ShellCode,
+                F::ShellScript,
                 F::FsPath,
                 F::FsInWorkspace,
                 F::UrlFull,

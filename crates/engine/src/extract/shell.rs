@@ -1286,6 +1286,70 @@ fn inline_code<'a>(prog: &str, args: &'a [String]) -> Option<&'a String> {
     None
 }
 
+/// The script file a command runs (doc 22 §4), if any: the program itself
+/// when it is a path (`./build.sh`, `scripts/x`), else the first operand of
+/// a shell, `source`, `.` or a non-shell interpreter, unless the program
+/// comes from `-c`/`-e`, stdin (`-s`, `-`) or a module (`python -m`).
+fn script_operand<'a>(first: &'a String, prog: &str, args: &'a [String]) -> Option<&'a String> {
+    if first.contains('/') && !INTERPRETERS.contains(&prog) {
+        return Some(first);
+    }
+    // Options that take a value, so their value is not the script.
+    let (inline, valued): (&[&str], &[&str]) = match prog {
+        "sh" | "bash" | "zsh" | "dash" | "ksh" | "ash" => (
+            &["-c", "-s"],
+            &["-o", "+o", "--rcfile", "--init-file", "-O", "+O"],
+        ),
+        "source" | "." => (&[], &[]),
+        "python" | "python2" | "python3" => (&["-c", "-m"], &["-W", "-X", "-Q"]),
+        "perl" => (&["-e", "-E"], &["-I", "-M", "-m"]),
+        "ruby" => (&["-e"], &["-I", "-r"]),
+        "node" | "bun" => (
+            &["-e", "--eval", "-p", "--print"],
+            &["-r", "--require", "--import", "--loader", "--inspect-port"],
+        ),
+        "deno" => (&["eval"], &[]),
+        "php" => (&["-r"], &["-c", "-d"]),
+        _ => return None,
+    };
+    let shell = matches!(prog, "sh" | "bash" | "zsh" | "dash" | "ksh" | "ash");
+    let mut it = args.iter().peekable();
+    // `deno run x.ts`, `bun run x.ts`: the subcommand comes first.
+    if matches!(prog, "deno" | "bun") && it.peek().is_some_and(|a| *a == "run") {
+        it.next();
+    }
+    while let Some(a) = it.next() {
+        if a == "--" {
+            return it.next().filter(|s| *s != "-");
+        }
+        if inline.contains(&a.as_str()) {
+            return None;
+        }
+        // A short-option bundle that holds the inline flag: `bash -lc`, `sh -ec`.
+        if shell
+            && a.len() > 2
+            && a.starts_with('-')
+            && !a.starts_with("--")
+            && a[1..].chars().all(|c| c.is_ascii_alphabetic())
+            && a[1..].contains(['c', 's'])
+        {
+            return None;
+        }
+        if valued.contains(&a.as_str()) {
+            it.next();
+            continue;
+        }
+        if a.starts_with('-') || a.starts_with('+') {
+            if a == "-" {
+                return None;
+            }
+            continue;
+        }
+        return Some(a);
+    }
+    None
+}
+
 fn basename(w: &str) -> &str {
     w.rsplit('/').next().unwrap_or(w)
 }
@@ -1463,6 +1527,14 @@ impl Shell<'_, '_> {
             self.write_targets(&prog, eff);
             if let Some(code) = inline_code(&prog, args) {
                 self.out.push_str(Fact::ShellCode, code, self.source);
+            }
+            if let Some(script) = script_operand(first, &prog, args) {
+                let resolved = if script.contains(['$', '`']) {
+                    "?"
+                } else {
+                    script.as_str()
+                };
+                self.out.push_str(Fact::ShellScript, resolved, self.source);
             }
             self.embedded_sql(&prog, eff);
             self.nested(&prog, eff, depth);

@@ -1237,3 +1237,37 @@ fn interpreter_code_is_its_own_fact() {
     assert!(c("cat > notes.md <<'EOF'\nopen('a','w')\nEOF").is_empty());
     assert!(c("bash -c 'rm x'").is_empty());
 }
+
+/// `shell.script`: the script file a command runs (doc 22 §4).
+#[test]
+fn the_script_a_command_runs_is_its_own_fact() {
+    let s = |cmd: &str| strs(&shell(cmd), Fact::ShellScript);
+    assert_eq!(s("./build.sh --fast"), ["./build.sh"]);
+    assert_eq!(s("scripts/release"), ["scripts/release"]);
+    assert_eq!(s("bash build.sh"), ["build.sh"]);
+    assert_eq!(s("sh -x ./ci/run.sh arg"), ["./ci/run.sh"]);
+    assert_eq!(s("bash -o pipefail x.sh"), ["x.sh"]);
+    assert_eq!(s("source env.sh && . ./more.sh"), ["env.sh", "./more.sh"]);
+    assert_eq!(s("python3 -u tools/gen.py --out x"), ["tools/gen.py"]);
+    assert_eq!(s("node -r ts-node/register src/x.ts"), ["src/x.ts"]);
+    assert_eq!(s("deno run -A main.ts"), ["main.ts"]);
+    assert_eq!(s("perl -I lib bin/tool.pl"), ["bin/tool.pl"]);
+    assert_eq!(s("sudo bash ./install.sh"), ["./install.sh"]);
+    assert_eq!(s("cd ci && bash \"$SCRIPT\""), ["?"]);
+    // Not a script file.
+    for cmd in [
+        "bash -c 'rm x'",
+        "bash -lc 'make'",
+        "sh -s < x.sh",
+        "python3 -c 'print(1)'",
+        "python3 -m pytest",
+        "node -e 'x'",
+        "deno eval 'x'",
+        "python3 - <<'PY'\nprint(1)\nPY",
+        "ls x.sh",
+        "cat ./build.sh",
+        "bash",
+    ] {
+        assert!(s(cmd).is_empty(), "{cmd}: {:?}", s(cmd));
+    }
+}
