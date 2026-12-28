@@ -84,6 +84,10 @@ In GitHub Copilot:
 - Copilot also runs a repository's Claude Code hooks (`.claude/settings.json`) in a trusted folder; Clampd's entry there decides Copilot's calls too, and steps aside when the Copilot entry is installed.
 - Copilot in VS Code is not checked yet. JetBrains IDEs and Visual Studio have no hooks, so Clampd cannot protect Copilot there.
 
+## Suspending stops Claude Code; it only refuses the others
+
+`clampd suspend`, and the automatic suspension after an attack, end Claude Code's turn. Copilot and Grok Build have no answer that stops the agent, so it is refused call after call until you resume, and it may keep trying (OI-152). Copilot's `interrupt` is not used yet. A call that was already running when you suspended runs to its end; only open network connections in CI are reset.
+
 ## Rules are patterns
 
 Rules match command lines, paths and hosts. They will miss things phrased in ways they do not know, and they will sometimes stop something harmless. Start with `clampd install --observe`, look at `clampd status` after a few days of normal work, and report anything that would have stopped harmless work. What each rule does: [rules.md](rules.md).

@@ -48,6 +48,34 @@ Now dangerous calls are blocked, and risky ones are held:
 
 The agent cannot approve its own calls: Clampd blocks `clampd approve` from the agent, and `clampd` refuses it inside an agent's shell.
 
+## Stopping an agent
+
+```sh
+clampd status            # the sessions of the last 24 hours, each with a short ID
+clampd suspend a41f9c    # stop that session: every call is refused, and the agent is told to stop
+clampd suspend --last    # the session with the most recent call
+clampd suspend --all     # every session on this machine, and new ones
+clampd resume a41f9c     # in your own terminal; `clampd resume --all` for the machine
+```
+
+Suspending needs no terminal, so a script or a hotkey can run it. Claude Code ends the agent's turn at once. Copilot and Grok Build have no way to be stopped, so their calls are refused until you resume. Approvals given before a suspension do not carry over: after `resume`, a held call needs a new code.
+
+Clampd also suspends a session by itself:
+- **an attack:** a call refused by a block-tier rule (a reverse shell, deleting your home folder, the agent turning Clampd off) or by an attack combination (a credential uploaded, a secret sent out);
+- **probing:** the third call a rule refuses within 10 minutes;
+- **a runaway:** tool calls more than 10 times faster than the agent's normal rate.
+
+In observe mode nothing is suspended: `clampd watch` shows `would_suspend` instead. A hold never suspends: you are being asked. To change these, in `~/.config/clampd/profile.toml`:
+
+```toml
+[containment]
+suspend_on = ["clampd.tier.block"]               # rule ids or prefixes ending in .*; [] turns it off
+probing = { refusals = 5, within = "10m" }       # refusals = 0 turns it off
+runaway = false
+```
+
+The agent cannot resume itself: Clampd blocks `clampd resume` from the agent, and asks you before an agent's `clampd suspend` runs.
+
 ## Tuning
 
 - `clampd enforce <rule>` makes one rule stricter (record → hold → block).

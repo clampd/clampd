@@ -22,6 +22,7 @@ steps:
 - **Exceptions are reviewed code.** If an agent needs a denied call, a maintainer merges an `[[exception]]` with `tier = "guard"` on the default branch. The job summary prints a draft for each denied call that can have one. Block-tier calls cannot be allowed by any file.
 - **Root-owned hook.** On runners with passwordless `sudo`, the hook goes into Claude Code's managed settings (`/etc/claude-code/managed-settings.json`), and the record into `/var/lib/clampd/state`, both owned by root. The workflow cannot switch the hook off, and the agent's commands cannot rewrite the record.
 - **Evidence.** `clampd ci finalize` checks the record's hash chain, writes the job summary, and the action uploads the run's records with a checksum manifest. The job fails when a block-tier or attack rule denied a call (`fail-on: block`).
+- **An attack stops the job.** The first call an attack rule refuses, the third refusal within 10 minutes, or a runaway rate suspends the whole job: every later call of every agent session in it, and with network mode every connection and lookup, is refused, and open connections are reset. Claude Code ends its turn. The summary says when and by which rule, and the job fails (any `fail-on` but `never`). The workflow's own steps after `ci finalize`, such as the evidence upload, are not suspended, and the next job on the same runner starts afresh.
 
 ## Network mode
 
@@ -33,7 +34,7 @@ Since 0.3.7, `network: "on"` in [`clampd/action`](https://github.com/clampd/acti
 - **Root stays out of reach.** The job's user keeps only two `sudo` commands (the hook and `ci finalize`), and cannot change the firewall, stop the proxy or read its state.
 - **After the agent,** `clampd/action/finalize` ends what the agent left running, and the workflow's later steps are decided in a session of their own, so an attack the agent's session was cut off for does not stop the evidence upload.
 
-Two attempts to send a secret make the session's risk high, and from then on every connection and lookup of the agent's session is refused: one stopped attack does not leave the agent free to try others.
+An attack refused here suspends the job like one the hook refused: from then on every connection and lookup of the job is refused, open ones are reset, and the agent is stopped. One stopped attack does not leave the agent free to try others. Probing and runaway count only the agent's own tool calls: a package install's refused hosts or bursts of connections do not suspend the job.
 
 **What it was tested against:** [ci-demo](https://github.com/clampd/ci-demo#network-mode-the-agents-own-scripts) has the runs: a compromised test dependency that Claude ran in good faith while fixing a bug (all five of its attempts refused), and a check of 12 routes out on every release.
 
