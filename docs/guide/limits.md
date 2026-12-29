@@ -9,7 +9,7 @@ The hook sees the command line, the file path or the URL of each call. It also r
 What it does not see:
 - inside a `Makefile` target, an `npm run` script or a package's install scripts (OI-154): `make deploy` is checked as `make deploy`;
 - a script that changes after it was read, code a script downloads while it runs, and compiled programs (OI-155);
-- a variable the agent sets in the same command and the script then uses (`DIR=~ bash clean.sh`, OI-156).
+- a variable the agent exported in an earlier call. One set in the same command (`DIR=~ bash clean.sh`) is followed into the script.
 
 Clampd is not a sandbox; an allowed call runs with your permissions.
 
