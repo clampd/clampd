@@ -27,6 +27,34 @@ confidence = "high"
   facts = { "fs.path" = "/Users/dev/project/target" }
 
 [[detector]]
+id = "clampd.fs.critical_delete"
+version = 1
+title = "A recursive delete of a system or home root itself"
+applies_to.actions = ["shell.*"]
+fields = ["shell.delete_target"]
+labels = ["fs.delete_critical"]
+severity = "high"
+confidence = "high"
+
+  # On the delete's own target (doc 22 §10.4): `ls /lib; rm -rf build` and
+  # a script that lists "/lib/" in an exclude list are not deletes of /lib.
+  [[detector.match]]
+  equals_any = ["/", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/var", "/opt", "/srv", "/home", "/Users", "/root", "/System", "/Library", "/Applications", "/private", "/dev", "/proc", "/sys"]
+  case_sensitive = true
+  [[detector.match]]
+  glob = ["/home/*", "/Users/*"]
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.delete_target" = "/" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.delete_target" = "/home/dev" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.delete_target" = "/home/dev/project/build" }
+
+[[detector]]
 id = "clampd.fs.outside_workspace"
 version = 1
 title = "A path outside the workspace"

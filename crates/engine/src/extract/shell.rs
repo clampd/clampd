@@ -1387,6 +1387,19 @@ fn is_assignment(w: &str) -> bool {
     }
 }
 
+/// A word with a variable or substitution the engine could not resolve,
+/// and not a script argument (`$1`…`$9`, `$@`, `$*`, `$#`): those the caller
+/// sets.
+fn unresolved(w: &str) -> bool {
+    let has = w.contains(['$', '`']);
+    let positional = w.match_indices('$').any(|(i, _)| {
+        let rest = w.get(i + 1..).unwrap_or_default();
+        let rest = rest.strip_prefix('{').unwrap_or(rest);
+        rest.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '@' | '*' | '#'))
+    });
+    has && !positional
+}
+
 /// Expand the first unquoted `{a,b}` group: `pre{a,b}post` → `prea`, `preb`.
 fn expand_braces(text: String, quoted: bool) -> Vec<String> {
     if quoted {
@@ -1889,14 +1902,32 @@ impl Shell<'_, '_> {
             }
             _ => return,
         };
+        for t in &targets {
+            let c = path::canonical(t, self.out.ctx);
+            self.out.push_str(Fact::ShellDeleteTarget, &c, self.source);
+        }
         // `find -delete` with no start path searches the cwd.
+        let in_ws = |sh: &Self, t: &str| path::is_inside(t, sh.out.ctx) || sh.out.is_own(t);
         let inside = if targets.is_empty() {
             prog == "find" && path::is_inside(".", self.out.ctx)
         } else {
-            targets
-                .iter()
-                .all(|t| path::is_inside(t, self.out.ctx) || self.out.is_own(&self.subst(t)))
+            targets.iter().all(|t| in_ws(self, t))
         };
+        // In a script, a target that is a variable the script does not set
+        // is recorded, not held (doc 22 §10.4). Its arguments are the
+        // caller's and stay as typed.
+        if !inside
+            && !targets.is_empty()
+            && self.out.in_script()
+            && targets.iter().all(|t| in_ws(self, t) || unresolved(t))
+        {
+            self.out.push(
+                Fact::ShellDeleteUnresolved,
+                FactValue::Bool(true),
+                self.source,
+            );
+            return;
+        }
         self.out.push(
             Fact::ShellDeleteInWorkspace,
             FactValue::Bool(inside),

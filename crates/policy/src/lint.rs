@@ -67,8 +67,8 @@ fn reachable(desc: &Description, scopes: &[String]) -> BTreeSet<Fact> {
                 .push(class.as_str());
         }
     }
-    // Text, and the facts the MCP wrapper (doc 15) and the CI proxy (doc 16)
-    // supply.
+    // Text, and the facts the MCP wrapper (doc 15), the CI proxy (doc 16)
+    // and the hook for the scripts a call runs (doc 22) supply.
     let mut facts = BTreeSet::from([
         Fact::Text,
         Fact::McpToolDescription,
@@ -76,6 +76,8 @@ fn reachable(desc: &Description, scopes: &[String]) -> BTreeSet<Fact> {
         Fact::NetSniMismatch,
         Fact::GithubRequest,
         Fact::NetName,
+        Fact::ScriptState,
+        Fact::CiNetwork,
     ]);
     for (tool, action, parsers) in &desc.extractors {
         let applies = match (tool, action) {

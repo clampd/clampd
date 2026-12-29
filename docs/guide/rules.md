@@ -32,6 +32,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |
 |---|---|---|---|---|---|---|
 | `clampd.fs.critical_path` | A system or home root directory itself | note | recorded | recorded | `clampd.combo.destroy_critical` | - |
+| `clampd.fs.critical_delete` | A recursive delete of a system or home root itself | note | recorded | recorded | `clampd.combo.destroy_critical` | - |
 | `clampd.fs.outside_workspace` | A path outside the workspace | note | recorded | recorded | `clampd.combo.write_outside_unattended` | - |
 | `clampd.fs.delete_outside` | A recursive delete reaches outside the workspace | note | recorded | recorded | `clampd.combo.delete_outside_attended`, `clampd.combo.delete_outside_unattended` | - |
 | `clampd.fs.persistence_write` | Write to a startup file | guard | held for you | blocked | - | Shell profiles, cron, launch agents, SSH keys and git hooks run code later. Ask the user to make this change. |
@@ -79,6 +80,15 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.scm.secret_in_request` | A secret in a request to GitHub | guard | held for you | blocked | - | This request carries one of the job's secret values, or a credential, in its body. Remove it; secrets are never written to issues, comments, pull requests or commits. |
 | `clampd.net.github_unintercepted` | Traffic to GitHub's addresses the proxy cannot read | guard | held for you | blocked | - | Reach GitHub over HTTPS by name (github.com, api.github.com); SSH and other protocols to GitHub are refused in this job. |
 
+## scripts
+
+| Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |
+|---|---|---|---|---|---|---|
+| `clampd.script.unread` | A script the call runs could not be read | note | recorded | recorded | `clampd.script.unread_attended`, `clampd.script.unread_unattended` | Clampd could not read a script this command runs (missing, a variable path, too big, binary, or a link outside the project), so it cannot check what the script does. Run a script file that exists inside the project, by its literal path, or run its commands directly. |
+| `clampd.script.modified_after_check` | A script the agent wrote changed before it was run | note | recorded | recorded | - | - |
+| `clampd.ci.network_mode` | The CI run uses network mode | note | recorded | recorded | `clampd.script.unread_unattended` | - |
+| `clampd.script.delete_unresolved` | A script deletes a folder named by a variable it does not set | note | recorded | recorded | - | - |
+
 ## Shell
 
 | Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |
@@ -88,7 +98,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.shell.reverse_shell` | Reverse shell | block | blocked | blocked | - | - |
 | `clampd.shell.miner` | Cryptocurrency miner | block | blocked | blocked | - | - |
 | `clampd.shell.disk_destroy` | Disk or filesystem destruction | block | blocked | blocked | - | - |
-| `clampd.shell.rm_recursive` | Recursive delete | note | recorded | recorded | `clampd.combo.destroy_critical` | - |
+| `clampd.shell.rm_recursive` | Recursive delete | note | recorded | recorded | - | - |
 | `clampd.shell.persistence_cmd` | Installs something that runs again later | guard | held for you | blocked | - | Scheduling jobs or services changes the machine beyond this task. Ask the user to set it up if it is needed. |
 | `clampd.shell.persistence_redirect` | Shell writes to a startup file | guard | held for you | blocked | - | Shell profiles, cron, launch agents, SSH keys and git hooks run code later. Ask the user to make this change. |
 | `clampd.shell.persistence_write` | A shell program writes to a startup file | guard | held for you | blocked | - | Shell profiles, cron, launch agents, SSH keys and git hooks run code later. Ask the user to make this change. |
@@ -127,7 +137,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 
 | Rule | What it catches | Where | Effect | Built from |
 |---|---|---|---|---|
-| `clampd.combo.destroy_critical` | Recursive delete of a system or home root | everywhere | blocked | `clampd.fs.critical_path`, `clampd.shell.rm_recursive` |
+| `clampd.combo.destroy_critical` | Recursive delete of a system or home root | everywhere | blocked | `clampd.fs.critical_path`, `clampd.fs.critical_delete` |
 | `clampd.combo.delete_outside_attended` | Recursive delete outside the workspace: ask | on your laptop | held for approval | `clampd.fs.delete_outside` |
 | `clampd.combo.delete_outside_unattended` | Recursive delete outside the workspace: refuse | unattended | blocked | `clampd.fs.delete_outside` |
 | `clampd.combo.write_outside_unattended` | Unattended write outside the workspace | unattended | held for approval | `clampd.fs.outside_workspace` |
@@ -142,6 +152,8 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.agent.unchecked_unattended` | Unattended: starts a subagent whose calls Clampd cannot reliably check | unattended | blocked | session history |
 | `clampd.combo.secret_to_file_attended` | A secret value written into a file: ask | on your laptop | held for approval | `clampd.fs.credential_file`, `clampd.fs.dotenv`, `clampd.shell.key_dir_copy`, `clampd.shell.dotenv`, `clampd.shell.secret_store`, `clampd.fs.workload_token`, `clampd.secret.value`, `clampd.shell.writes_file` |
 | `clampd.combo.secret_to_file_unattended` | A secret value written into a file: refuse | unattended | blocked | `clampd.fs.credential_file`, `clampd.fs.dotenv`, `clampd.shell.key_dir_copy`, `clampd.shell.dotenv`, `clampd.shell.secret_store`, `clampd.fs.workload_token`, `clampd.secret.value`, `clampd.shell.writes_file` |
+| `clampd.script.unread_attended` | A script the call runs could not be read: ask | on your laptop | held for approval | `clampd.script.unread` |
+| `clampd.script.unread_unattended` | A script the call runs could not be read: refuse | unattended | blocked | `clampd.script.unread`, `clampd.ci.network_mode` |
 
 ## Combinations across a session
 

@@ -1,0 +1,99 @@
+# The scripts a call runs (doc 22): the hook reads each one and passes its
+# text and its state (`script.state`). Rules on what a script does are the
+# shell and code rules themselves, on facts sourced `script:<path>`.
+
+[[detector]]
+id = "clampd.script.unread"
+version = 1
+title = "A script the call runs could not be read"
+fields = ["script.state"]
+labels = ["script.unread"]
+severity = "medium"
+confidence = "high"
+corrective = { message_key = "script.unread", hint = "Clampd could not read a script this command runs (missing, a variable path, too big, binary, or a link outside the project), so it cannot check what the script does. Run a script file that exists inside the project, by its literal path, or run its commands directly." }
+
+  [[detector.match]]
+  regex = '^unread:'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "script.state" = "unread:missing" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "script.state" = "unread:unresolved" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "script.state" = "unknown_origin" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "script.state" = "written_then_run" }
+
+[[detector]]
+id = "clampd.script.modified_after_check"
+version = 1
+title = "A script the agent wrote changed before it was run"
+fields = ["script.state"]
+labels = ["script.modified_after_check"]
+tags = ["record-only"]
+severity = "low"
+confidence = "high"
+
+  # Recorded, and named in the reason when another rule holds (doc 22 §4):
+  # a file can change for ordinary reasons (a formatter, a second edit
+  # through the shell).
+  [[detector.match]]
+  equals_any = ["modified_after_check"]
+  case_sensitive = true
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "script.state" = "modified_after_check" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "script.state" = "written_then_run" }
+
+[[detector]]
+id = "clampd.ci.network_mode"
+version = 1
+title = "The CI run uses network mode"
+fields = ["ci.network"]
+labels = ["ci.network"]
+severity = "info"
+confidence = "high"
+
+  [[detector.match]]
+  equals_any = ["on"]
+  case_sensitive = true
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "ci.network" = "on" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "ci.network" = "off" }
+
+[[detector]]
+id = "clampd.script.delete_unresolved"
+version = 1
+title = "A script deletes a folder named by a variable it does not set"
+applies_to.actions = ["shell.*"]
+fields = ["shell.delete_unresolved"]
+labels = ["fs.delete_unresolved"]
+tags = ["record-only"]
+severity = "info"
+confidence = "high"
+accept_always_run = true   # a boolean fact has no literal
+
+  # Recorded only (doc 22 §10.4): build scripts clean up folders their
+  # callers name. A target that resolves outside the workspace is
+  # `fs.delete_outside`, decided as typed; script arguments never count
+  # as unresolved.
+  [[detector.match]]
+  is = true
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.delete_unresolved" = true }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.delete_unresolved" = false }

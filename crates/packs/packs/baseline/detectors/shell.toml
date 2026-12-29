@@ -240,6 +240,7 @@ title = "Recursive delete"
 applies_to.actions = ["shell.*"]
 fields = ["shell.command"]
 labels = ["fs.delete_recursive"]
+tags = ["record-only"]   # the critical and outside-the-workspace rules decide (doc 22 §10.4)
 severity = "low"
 confidence = "high"
 accept_always_run = true   # program-anchored; runs on shell facts only

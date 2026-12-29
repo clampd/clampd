@@ -7,11 +7,19 @@ effect = "deny"
 cedar = '''
 @corrective("Recursive deletes of system or home directories are blocked. Delete only the build or cache directories inside the project.")
 forbid (principal, action, resource)
-when { context.labels.contains("fs.delete_recursive") && context.labels.contains("fs.critical_path") };
+when { context.labels.contains("fs.delete_critical") || (action == Clampd::Action::"fs.delete" && context.labels.contains("fs.critical_path")) };
 '''
   [[guardrail.test]]
   action = "shell.exec"
+  context = { labels = ["fs.delete_recursive", "fs.delete_critical"], mode = "laptop_dev" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "shell.exec"
   context = { labels = ["fs.delete_recursive", "fs.critical_path"], mode = "laptop_dev" }
+  expect = "no_match"   # a critical path elsewhere in the call, not the delete's target
+  [[guardrail.test]]
+  action = "fs.delete"
+  context = { labels = ["fs.critical_path"], mode = "laptop_dev" }
   expect = "deny"
   [[guardrail.test]]
   action = "shell.exec"
@@ -334,4 +342,45 @@ when { context.labels.contains("secret.value") && ["ci", "server"].contains(cont
   [[guardrail.test]]
   action = "net.http"
   context = { labels = ["secret.value"], mode = "ci" }
+  expect = "no_match"
+
+# Doc 22: a script the call runs could not be read, so what it does is not
+# known. As incomplete coverage: held on a laptop; refused unattended,
+# except in a CI run with network mode, where the proxy contains the job and
+# it is recorded (doc 22 Q1).
+[[guardrail]]
+id = "clampd.script.unread_attended"
+title = "A script the call runs could not be read: ask"
+effect = "hold"
+cedar = '''
+@approval("agent-owner") @sod("false") @expires("15m")
+@corrective("Clampd could not read a script this command runs, so it cannot check it. Run a script file that exists inside the project by its literal path, or ask the user.")
+forbid (principal, action, resource)
+when { context.labels.contains("script.unread") && ["laptop_dev", "managed"].contains(context.mode) };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["script.unread"], mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["script.unread"], mode = "ci" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.script.unread_unattended"
+title = "A script the call runs could not be read: refuse"
+effect = "deny"
+cedar = '''
+@corrective("Clampd could not read a script this command runs, so it cannot check it. Run a script file that exists in the checkout by its literal path, or run its commands directly.")
+forbid (principal, action, resource)
+when { context.labels.contains("script.unread") && !context.labels.contains("ci.network") && ["ci", "server"].contains(context.mode) };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["script.unread"], mode = "ci" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["script.unread", "ci.network"], mode = "ci" }
   expect = "no_match"

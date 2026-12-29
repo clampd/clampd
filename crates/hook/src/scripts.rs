@@ -242,6 +242,9 @@ pub fn collect(
             }
         }
     }
+    if !out.scripts.is_empty() && env.ci.as_ref().is_some_and(|r| r.network) {
+        out.fields.push(("ci.network".into(), "on".into()));
+    }
     out
 }
 

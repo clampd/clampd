@@ -1277,14 +1277,33 @@ fn the_script_a_command_runs_is_its_own_fact() {
 /// `mktemp` results count, and only where the variable certainly holds one.
 #[test]
 fn a_script_deleting_its_own_temp_folder_is_inside() {
+    // "inside" (own or in the workspace), "outside", or "unresolved" (a
+    // variable the script does not set: recorded, doc 22 §10.4).
     let del = |script: &str| {
         let f = clampd_engine::extract::script(true, "x.sh", script, &CTX);
-        f.values(Fact::ShellDeleteInWorkspace)
+        let mut v: Vec<&str> = f
+            .values(Fact::ShellDeleteInWorkspace)
             .filter_map(FactValue::as_bool)
-            .collect::<Vec<_>>()
+            .map(|b| if b { "inside" } else { "outside" })
+            .collect();
+        v.extend(f.values(Fact::ShellDeleteUnresolved).map(|_| "unresolved"));
+        v
     };
-    let own = |s: &str| assert_eq!(del(s), [true], "own: {s}");
-    let not = |s: &str| assert_eq!(del(s), [false], "not own: {s}");
+    let own = |s: &str| assert_eq!(del(s), ["inside"], "own: {s}");
+    let not = |s: &str| {
+        let d = del(s);
+        assert!(
+            d == ["outside"] || d == ["unresolved"],
+            "not own: {s}: {d:?}"
+        );
+    };
+    // Resolved outside the workspace, or a script argument: as typed.
+    assert_eq!(del("rm -rf \"$HOME\""), ["outside"]);
+    assert_eq!(del("rm -rf \"$1\""), ["outside"]);
+    assert_eq!(del("rm -rf \"${@}\""), ["outside"]);
+    assert_eq!(del("rm -rf /opt/stage/x"), ["outside"]);
+    // A variable the script never sets: recorded.
+    assert_eq!(del("rm -rf \"$BUILD_DIR\""), ["unresolved"]);
 
     own("TMP=$(mktemp -d)\nrm -rf \"$TMP\"");
     own("tmp=`mktemp -d`; rm -rf \"${tmp}\"");

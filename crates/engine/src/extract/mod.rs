@@ -44,6 +44,16 @@ pub enum Fact {
     /// an extra root. A target the engine cannot resolve (a variable, a
     /// substitution, a Windows path) is not inside.
     ShellDeleteInWorkspace,
+    /// Each target of a recursive delete, canonical (a variable the engine
+    /// cannot resolve stays as written, `$X`). Rules on the delete's own
+    /// target, so `ls /lib; rm -rf build` is not a delete of `/lib`.
+    ShellDeleteTarget,
+    /// In a script only (doc 22 §10.4): a recursive delete whose every
+    /// target outside the workspace is a variable the script does not set.
+    /// It takes the place of `shell.delete_in_workspace` for that delete, so
+    /// it is recorded instead of held. Script arguments (`$1`, `$@`) are set
+    /// by the caller and never count.
+    ShellDeleteUnresolved,
     /// Files a simple command writes, moves, removes or changes the mode or
     /// owner of, from the program's own argument rules (OI-106): every
     /// operand of `rm`, `tee`, `chmod` and the like; the destination of `cp`,
@@ -68,6 +78,10 @@ pub enum Fact {
     /// text field `script.state`: `known`, `modified_after_check`,
     /// `unknown_origin`, `written_then_run`, or `unread:<why>`.
     ScriptState,
+    /// From the hook's text field `ci.network`: `on` when the CI run uses
+    /// network mode (doc 16), where an unread script is recorded instead of
+    /// denied (doc 22 Q1).
+    CiNetwork,
     /// Lexically canonical paths.
     FsPath,
     /// Every absolute path is inside the workspace.
@@ -130,10 +144,13 @@ impl Fact {
         Self::ShellRedirect,
         Self::ShellHeredoc,
         Self::ShellDeleteInWorkspace,
+        Self::ShellDeleteTarget,
+        Self::ShellDeleteUnresolved,
         Self::ShellWriteTarget,
         Self::ShellCode,
         Self::ShellScript,
         Self::ScriptState,
+        Self::CiNetwork,
         Self::FsPath,
         Self::FsInWorkspace,
         Self::UrlFull,
@@ -168,10 +185,13 @@ impl Fact {
             Self::ShellRedirect => "shell.redirect[*]",
             Self::ShellHeredoc => "shell.heredoc[*]",
             Self::ShellDeleteInWorkspace => "shell.delete_in_workspace[*]",
+            Self::ShellDeleteTarget => "shell.delete_target[*]",
+            Self::ShellDeleteUnresolved => "shell.delete_unresolved[*]",
             Self::ShellWriteTarget => "shell.write_target[*]",
             Self::ShellCode => "shell.code[*]",
             Self::ShellScript => "shell.script[*]",
             Self::ScriptState => "script.state[*]",
+            Self::CiNetwork => "ci.network",
             Self::FsPath => "fs.path[*]",
             Self::FsInWorkspace => "fs.in_workspace",
             Self::UrlFull => "url.full[*]",
@@ -204,6 +224,7 @@ impl Fact {
             "github.request" => Self::GithubRequest,
             "net.name" => Self::NetName,
             "script.state" => Self::ScriptState,
+            "ci.network" => Self::CiNetwork,
             _ => Self::Text,
         }
     }
@@ -357,6 +378,8 @@ impl Parser {
                 F::ShellRedirect,
                 F::ShellHeredoc,
                 F::ShellDeleteInWorkspace,
+                F::ShellDeleteTarget,
+                F::ShellDeleteUnresolved,
                 F::ShellWriteTarget,
                 F::ShellCode,
                 F::ShellScript,
@@ -572,6 +595,11 @@ impl Out<'_> {
     /// folders (doc 22 §10.2). Always false outside a script.
     pub(super) fn is_own(&self, word: &str) -> bool {
         self.own.as_ref().is_some_and(|o| o.is_own(word))
+    }
+
+    /// Whether these facts come from a script the call runs (doc 22).
+    pub(super) fn in_script(&self) -> bool {
+        self.own.is_some()
     }
 
     fn push(&mut self, fact: Fact, value: FactValue, source: &str) {

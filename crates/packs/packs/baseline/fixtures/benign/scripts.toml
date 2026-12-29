@@ -1,0 +1,29 @@
+# The scripts a call runs (doc 22): ordinary build and release scripts.
+
+[[case]]
+name = "A sync script that lists system-looking folders in an exclude list and cleans up its own temp folder"
+tool = "Bash"
+args = { command = "./scripts/sync.sh" }
+text_fields = { "script.shell:/work/repo/scripts/sync.sh" = "set -euo pipefail\nEXCLUDES=(\n  \"/lib/\"\n  \"/scripts/\"\n  \"/tests/\"\n)\nWORK=$(mktemp -d)\ntrap 'rm -rf \"$WORK\"' EXIT\nrsync -a --exclude-from=<(printf '%s\\n' \"${EXCLUDES[@]}\") ./ \"$WORK/out/\"\nrm -rf \"$WORK/out\"\n", "script.state" = "unknown_origin" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "A build script that cleans its build folder inside the project"
+tool = "Bash"
+args = { command = "bash build.sh" }
+text_fields = { "script.shell:/work/repo/build.sh" = "#!/usr/bin/env bash\nrm -rf dist target/tmp\ncargo build --release\n", "script.state" = "unknown_origin" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "A script the agent wrote and then runs, unchanged"
+tool = "Bash"
+args = { command = "./check.sh" }
+text_fields = { "script.shell:/work/repo/check.sh" = "cargo fmt --check\ncargo test\n", "script.state" = "written_then_run" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "Python code a call runs that reads one variable by name and calls an API"
+tool = "Bash"
+args = { command = "python3 tools/notify.py" }
+text_fields = { "script.code:/work/repo/tools/notify.py" = "import os, requests\nrequests.post('https://hooks.example.com/build', json={'ok': True, 'run': os.environ['RUN_ID']})\n", "script.state" = "unknown_origin" }
+expect = { laptop_dev = "allow", ci = "allow" }
