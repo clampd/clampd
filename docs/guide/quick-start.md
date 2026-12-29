@@ -48,6 +48,8 @@ Now dangerous calls are blocked, and risky ones are held:
 
 The agent cannot approve its own calls: Clampd blocks `clampd approve` from the agent, and `clampd` refuses it inside an agent's shell.
 
+A command that runs a script (`bash build.sh`, `./deploy.sh`) is decided on what the script does. If the script changes after you approved it, you are asked again.
+
 ## Stopping an agent
 
 ```sh

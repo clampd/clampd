@@ -2,9 +2,20 @@
 
 Clampd checks each tool call a coding agent makes before it runs. That is a strong place to stop accidents and prompt-injected actions, and a weak place to stop a determined attacker. These are the limits we know about. Each links to its open item where there is one.
 
-## It checks the call, not what the call starts
+## It reads the scripts a call runs, not everything the call starts
 
-The hook sees the command line, the file path or the URL of each call. It does not see inside what that call runs: a script, a `Makefile` target, a package's install scripts, or a program that then reads your keys. `make deploy` is checked as `make deploy`. Clampd is not a sandbox; an allowed call runs with your permissions. In CI, [network mode](ci.md#network-mode) closes part of this: it decides every connection and name lookup the call's programs make, and each request to GitHub, though not what they read or write on disk.
+The hook sees the command line, the file path or the URL of each call. It also reads the script files a command runs and decides on what they contain: `bash build.sh`, `./deploy.sh`, `source env.sh`, `python3 tools/report.py`, and the shell scripts those run in turn. That covers up to 8 files per call, 3 levels deep, and 64 KB per file. A script you approved that changes afterwards is held again with a new code.
+
+What it does not see:
+- inside a `Makefile` target, an `npm run` script or a package's install scripts (OI-154): `make deploy` is checked as `make deploy`;
+- a script that changes after it was read, code a script downloads while it runs, and compiled programs (OI-155);
+- a variable the agent sets in the same command and the script then uses (`DIR=~ bash clean.sh`, OI-156).
+
+Clampd is not a sandbox; an allowed call runs with your permissions.
+
+A script Clampd cannot read is held on a laptop and refused in CI. That covers a missing file, a path held in a variable, a file over 64 KB, a binary, or a link that leads outside the project. In CI with [network mode](ci.md#network-mode) it is only recorded. Network mode decides every connection and name lookup the call's programs make, and each request to GitHub, though not what they read or write on disk.
+
+Inside a script, the clean-up steps of ordinary build scripts are judged more leniently. A recursive delete of the script's own `mktemp` folder counts as inside the project. A delete of a folder named by a variable the script never sets is recorded, not held. A delete that resolves outside the project, such as `$HOME`, `/opt/x` or a folder passed as the script's argument, is decided as if you had typed it.
 
 ## A determined agent can get around it
 
