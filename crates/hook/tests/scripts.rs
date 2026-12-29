@@ -26,7 +26,8 @@ fn h() -> H {
         home: PathBuf::from("/home/dev"),
         state_dir: dir.path().join("state"),
         config_dir: dir.path().join("config"),
-        tmp_roots: vec!["/tmp".into()],
+        // Its own, so a test folder under /tmp (Linux) is not a temp root.
+        tmp_roots: vec![dir.path().join("tmp").display().to_string()],
         now: NOW,
         attended: None,
         ci: None,
