@@ -989,7 +989,19 @@ struct Stage {
     words: Vec<String>,
     redirects: Vec<String>,
     proc_sub: bool,
+    /// The first program of the stage's first process substitution
+    /// (`bash <(curl …)` has `curl`).
+    proc_lead: Option<String>,
     heredocs: Vec<usize>,
+}
+
+/// The program a process substitution's code starts with, past `sudo`,
+/// `env` and assignments: a cheap look, for `shell.pipeline` only (the
+/// code itself is parsed as commands).
+fn proc_lead(src: &str) -> Option<String> {
+    src.split_whitespace()
+        .find(|w| !is_assignment(w) && !matches!(*w, "sudo" | "env" | "command" | "exec"))
+        .map(|w| basename(w.trim_matches(['"', '\''])).to_owned())
 }
 
 struct Shell<'o, 'a> {
@@ -1533,9 +1545,27 @@ impl Shell<'_, '_> {
                 Tok::ProcSub(src) => {
                     stage.words.push("/dev/fd/63".to_owned());
                     stage.proc_sub = true;
+                    if stage.proc_lead.is_none() {
+                        stage.proc_lead = proc_lead(&src);
+                    }
                     proc_subs.push(src);
                 }
                 Tok::Redirect { path } => {
+                    // `cmd < <(…)`, `cmd > >(…)`: the substitution is where
+                    // input comes from or output goes, not a word of the
+                    // command (a loop fed by one is not a program
+                    // `/dev/fd/63`). Its commands are still parsed, and an
+                    // interpreter reading from it still counts as one.
+                    if matches!(toks.peek(), Some(Tok::ProcSub(_)))
+                        && let Some(Tok::ProcSub(src)) = toks.next()
+                    {
+                        stage.proc_sub = true;
+                        if stage.proc_lead.is_none() {
+                            stage.proc_lead = proc_lead(&src);
+                        }
+                        proc_subs.push(src);
+                        continue;
+                    }
                     if matches!(toks.peek(), Some(Tok::Word { .. }))
                         && let Some(Tok::Word { text, .. }) = toks.next()
                         && path
@@ -1629,13 +1659,20 @@ impl Shell<'_, '_> {
                 self.out.push_str(Fact::ShellCode, code, self.source);
             }
             if let Some(script) = script_operand(first, &prog, args) {
-                let resolved = if script.contains(['$', '`']) {
+                // `bash <(curl …)`: code from a substitution, already parsed
+                // as commands and counted as piped into an interpreter; not
+                // a file the hook could read.
+                let resolved = if script.starts_with("/dev/fd/") {
+                    ""
+                } else if script.contains(['$', '`']) {
                     "?"
                 } else {
                     script.as_str()
                 };
-                self.out.push_str(Fact::ShellScript, resolved, self.source);
-                if resolved != "?" {
+                if !resolved.is_empty() {
+                    self.out.push_str(Fact::ShellScript, resolved, self.source);
+                }
+                if !resolved.is_empty() && resolved != "?" {
                     self.script_env(script, &stage.words, eff.len());
                 }
             }
@@ -1647,6 +1684,17 @@ impl Shell<'_, '_> {
             if interpreter {
                 if (k > 0 && stdin_program) || stage.proc_sub {
                     self.pipes_to_interpreter = true;
+                }
+                // `bash <(curl …)` and `bash < <(curl …)` run what `curl`
+                // prints, as `curl … | bash` does: the same pipeline form.
+                if stage.proc_sub
+                    && let Some(lead) = &stage.proc_lead
+                {
+                    self.out.push_str(
+                        Fact::ShellPipeline,
+                        &format!("{lead} | {prog}"),
+                        self.source,
+                    );
                 }
                 self.executed.extend(operands.iter().map(|w| (*w).clone()));
             }

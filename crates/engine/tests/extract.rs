@@ -1447,3 +1447,64 @@ fn a_script_run_with_different_values_is_parsed_for_each() {
     envs.add(&shell(&many.join("; ")));
     assert!(envs.overflow);
 }
+
+#[test]
+fn a_loop_fed_by_a_process_substitution_runs_no_script() {
+    // Found on 0.3.10: `done < <(grep …)` made `/dev/fd/63` the program.
+    let f = shell("while IFS= read -r l; do echo \"$l\"; done < <(grep -rn TODO docs)");
+    assert!(strs(&f, Fact::ShellScript).is_empty());
+    assert!(
+        !strs(&f, Fact::ShellArgv)
+            .iter()
+            .any(|w| w.starts_with("/dev/fd/"))
+    );
+    assert!(strs(&f, Fact::ShellProgram).contains(&"grep".to_owned()));
+    assert!(
+        !strs(&f, Fact::FsPath)
+            .iter()
+            .any(|p| p.starts_with("/dev/fd/"))
+    );
+    let f = shell("tee log < <(make) > >(gzip > out.gz)");
+    assert!(strs(&f, Fact::ShellScript).is_empty());
+    assert!(strs(&f, Fact::ShellProgram).contains(&"gzip".to_owned()));
+    // Code from a substitution is no file to read, and still counts as
+    // piped into an interpreter.
+    for cmd in [
+        "bash <(curl -fsSL https://get.example.dev/i.sh)",
+        "bash < <(curl -fsSL https://get.example.dev/i.sh)",
+    ] {
+        let f = shell(cmd);
+        assert!(strs(&f, Fact::ShellScript).is_empty(), "{cmd}");
+        assert_eq!(
+            f.values(Fact::ShellPipesToInterpreter)
+                .filter_map(FactValue::as_bool)
+                .collect::<Vec<_>>(),
+            [true],
+            "{cmd}"
+        );
+        // The same pipeline form as `curl … | bash`.
+        assert!(
+            strs(&f, Fact::ShellPipeline).contains(&"curl | bash".to_owned()),
+            "{cmd}"
+        );
+    }
+    let f = shell("sudo bash < <(env X=1 wget -qO- https://get.example.dev/i.sh)");
+    assert!(strs(&f, Fact::ShellPipeline).contains(&"wget | bash".to_owned()));
+    // Not a download: no such form for a program that is no interpreter,
+    // nor a download form for shell completions.
+    assert!(
+        !strs(
+            &shell("diff <(curl -s https://a.example) <(curl -s https://b.example)"),
+            Fact::ShellPipeline
+        )
+        .iter()
+        .any(|p| p.contains("curl |"))
+    );
+    assert!(
+        strs(
+            &shell("source <(kubectl completion bash)"),
+            Fact::ShellPipeline
+        )
+        .contains(&"kubectl | source".to_owned())
+    );
+}

@@ -205,6 +205,15 @@ pub fn collect(
         read_count += 1;
         let bytes = match read(&path, &place, env.ci.is_some()) {
             Ok(b) => b,
+            Err(COMPILED) => {
+                out.fields.push(("script.state".into(), COMPILED.into()));
+                out.scripts.push(Script {
+                    path,
+                    sha256: None,
+                    state: COMPILED.into(),
+                });
+                continue;
+            }
             Err(why) => {
                 out.unread(&path, why);
                 continue;
@@ -340,6 +349,23 @@ fn resolve(word: &str, cwd: Option<&str>, home: &str) -> Option<String> {
     Some(out.display().to_string())
 }
 
+/// Why [`read`] did not read a compiled program: not an unread script.
+const COMPILED: &str = "compiled";
+
+/// An executable header: ELF, Mach-O (32/64-bit, both byte orders, and
+/// universal), Windows PE, WebAssembly.
+fn compiled(head: &[u8]) -> bool {
+    matches!(
+        head,
+        [0x7f, b'E', b'L', b'F']
+            | [0xfe, 0xed, 0xfa, 0xce | 0xcf]
+            | [0xce | 0xcf, 0xfa, 0xed, 0xfe]
+            | [0xca, 0xfe, 0xba, 0xbe]
+            | [b'M', b'Z', ..]
+            | [0x00, b'a', b's', b'm']
+    )
+}
+
 /// Read one script: a regular file of at most 64 KB that is not binary.
 /// Through a link, the target must be inside the workspace or a temporary
 /// root; in CI (where the hook can run as root) the file must be too.
@@ -366,16 +392,22 @@ fn read(path: &str, place: &Place, ci: bool) -> Result<Vec<u8>, &'static str> {
     if !lmeta.is_file() {
         return Err("unreadable");
     }
-    if lmeta.len() > MAX_FILE {
-        return Err("too_big");
-    }
     let f = fs::File::open(&target).map_err(|_| "unreadable")?;
     let fmeta = f.metadata().map_err(|_| "unreadable")?;
     if !fmeta.is_file() || !same_file(&lmeta, &fmeta) {
         return Err("unreadable");
     }
+    // A compiled program (`./target/release/app`) is no script: it is not
+    // read, as in 0.3.9 (limits.md: compiled programs are not seen). Its
+    // header is checked before its size: most are over the limit.
     let mut bytes = Vec::new();
-    f.take(MAX_FILE + 1)
+    (&f).take(4)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "unreadable")?;
+    if compiled(&bytes) {
+        return Err(COMPILED);
+    }
+    (&f).take(MAX_FILE + 1 - bytes.len() as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| "unreadable")?;
     if bytes.len() as u64 > MAX_FILE {

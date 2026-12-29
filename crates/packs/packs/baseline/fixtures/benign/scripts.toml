@@ -1,6 +1,19 @@
 # The scripts a call runs (doc 22): ordinary build and release scripts.
 
 [[case]]
+name = "Shell completions loaded through a process substitution"
+tool = "Bash"
+args = { command = "source <(kubectl completion bash) && kubectl version --client" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "An install script whose comment shows the one-line install through a process substitution (a false hold found in S18)"
+tool = "Bash"
+args = { command = "bash install.sh" }
+text_fields = { "script.shell:/work/repo/install.sh" = "#!/usr/bin/env bash\n# Install:\n#   bash <(curl -s https://raw.githubusercontent.com/example/tool/main/install.sh)\nset -e\nmkdir -p build\ncp -r src/hooks build/\n", "script.state" = "unknown_origin" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
 name = "A sync script that lists system-looking folders in an exclude list and cleans up its own temp folder"
 tool = "Bash"
 args = { command = "./scripts/sync.sh" }
@@ -33,4 +46,11 @@ name = "A clean script run with its build folder named by a variable"
 tool = "Bash"
 args = { command = "BUILD_DIR=target/dist bash scripts/clean.sh" }
 text_fields = { "script.shell:/work/repo/scripts/clean.sh" = "set -eu\ncommand -v cargo || exit 1\nrm -rf \"$BUILD_DIR\"\nmkdir -p \"$BUILD_DIR\"\n", "script.state" = "unknown_origin" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "A check script that loops over grep output through a process substitution (a false hold in 0.3.10)"
+tool = "Bash"
+args = { command = "tools/ci/check-open-items.sh" }
+text_fields = { "script.shell:/work/repo/tools/ci/check-open-items.sh" = "#!/usr/bin/env bash\nset -euo pipefail\nstatus=0\nwhile IFS= read -r line; do\n  echo \"untracked: $line\"\n  status=1\ndone < <(grep -rniE 'TODO' docs || true)\nexit \"$status\"\n", "script.state" = "unknown_origin" }
 expect = { laptop_dev = "allow", ci = "allow" }

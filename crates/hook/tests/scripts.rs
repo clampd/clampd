@@ -163,9 +163,32 @@ fn scripts_that_cannot_be_read_say_why() {
     fs::write(h.project.join("big.sh"), "#".repeat(64 * 1024 + 1)).unwrap();
     bash(&mut h, "bash big.sh");
     assert_eq!(states(&h), ["unread:too_big"]);
-    fs::write(h.project.join("bin.sh"), b"\x7fELF\0\0").unwrap();
+    fs::write(h.project.join("bin.sh"), b"\x01\x02\0\0data").unwrap();
     bash(&mut h, "bash bin.sh");
     assert_eq!(states(&h), ["unread:binary"]);
+    // A compiled program run by its path is no script (a false hold in
+    // 0.3.10): recorded, not read, even past the size limit.
+    let mut elf = b"\x7fELF\x02\x01\x01\0".to_vec();
+    elf.resize(200 * 1024, 0);
+    fs::create_dir_all(h.project.join("target/release")).unwrap();
+    fs::write(h.project.join("target/release/app"), &elf).unwrap();
+    let e = event(
+        &h,
+        "PreToolUse",
+        "Bash",
+        json!({ "command": "./target/release/app --check" }),
+    );
+    let r = send(&mut h, &e);
+    let decision = serde_json::from_str::<Value>(&r.stdout).ok().and_then(|v| {
+        v["hookSpecificOutput"]["permissionDecision"]
+            .as_str()
+            .map(str::to_owned)
+    });
+    assert!(
+        matches!(decision.as_deref(), None | Some("allow")),
+        "{decision:?}"
+    );
+    assert_eq!(states(&h), ["compiled"]);
     #[cfg(unix)]
     {
         let outside = tempfile::tempdir_in(h.project.parent().unwrap()).unwrap();
