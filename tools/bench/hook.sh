@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Hook latency (doc 10 §11): `clampd hook claude-code` on an allowed `ls`
-# and a 28 KB Write, warm, baseline policy only, a fresh call id per run.
+# Hook latency (doc 10 §11): `clampd hook claude-code` on an allowed `ls`,
+# a 28 KB Write and `bash build.sh` with a 32 KB script (doc 22 S17), warm,
+# baseline policy only, a fresh call id per run.
 # Usage: tools/bench/hook.sh [path to clampd]   (default: target/release/clampd)
 # Needs hyperfine and python3. Prints p50 and p95 per case.
 set -euo pipefail
@@ -9,7 +10,7 @@ bin="$(cd "$(dirname "${1:-target/release/clampd}")" && pwd)/$(basename "${1:-ta
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/home" "$work/project/.git" "$work/project/src"
-for kind in ls write; do
+for kind in ls write script; do
   python3 "$here/hook-event.py" "$kind" "$work/ev.json" "$work/project"
   HOME="$work/home" hyperfine -N --warmup 5 --runs 100 \
     --prepare "python3 $here/hook-event.py $kind $work/ev.json $work/project" \
