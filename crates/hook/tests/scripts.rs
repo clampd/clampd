@@ -195,6 +195,25 @@ fn nested_scripts_are_read_three_deep() {
     );
 }
 
+#[test]
+fn a_script_named_by_the_callers_variable_is_read_and_decided_on_it() {
+    // OI-156: `a.sh` runs `"$DIR/b.sh"`, with `DIR` from the command.
+    let mut h = h();
+    fs::create_dir_all(h.project.join("sub")).unwrap();
+    fs::write(h.project.join("a.sh"), "bash \"$DIR/b.sh\"\n").unwrap();
+    fs::write(h.project.join("sub/b.sh"), "rm -rf \"$TARGET\"\n").unwrap();
+    bash(&mut h, "bash a.sh");
+    assert_eq!(states(&h), ["unknown_origin", "unread:unresolved"]);
+    let e = event(
+        &h,
+        "PreToolUse",
+        "Bash",
+        json!({ "command": "DIR=sub TARGET=~ bash a.sh" }),
+    );
+    assert!(denied(&send(&mut h, &e)));
+    assert_eq!(states(&h), ["unknown_origin", "unknown_origin"]);
+}
+
 fn code_in(r: &Rendered) -> Option<String> {
     let v: Value = serde_json::from_str(&r.stdout).ok()?;
     let reason = v["hookSpecificOutput"]["permissionDecisionReason"].as_str()?;

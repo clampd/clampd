@@ -1356,3 +1356,94 @@ fn a_script_deleting_its_own_temp_folder_is_inside() {
     let typed = shell("TMP=$(mktemp -d); rm -rf \"$TMP\"");
     assert_eq!(flag(&typed, Fact::ShellDeleteInWorkspace), Some(false));
 }
+
+#[test]
+fn a_script_is_given_the_variables_of_the_command_that_runs_it() {
+    // What the command gives each script (OI-156).
+    let env = |cmd: &str| shell(cmd).script_env;
+    let one = |cmd: &str, vars: &[(&str, &str)]| {
+        let want: Vec<(String, String)> = vars
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        assert_eq!(
+            env(cmd),
+            [("/work/proj/clean.sh".to_owned(), want)],
+            "{cmd}"
+        );
+    };
+    one("DIR=~ bash clean.sh", &[("DIR", "~")]);
+    one("env DIR=/opt/x bash ./clean.sh", &[("DIR", "/opt/x")]);
+    one("export DIR=/opt/x; bash clean.sh", &[("DIR", "/opt/x")]);
+    one("DIR=/opt/x; bash clean.sh", &[("DIR", "/opt/x")]);
+    one("DIR=/opt/x; DIR=build bash clean.sh", &[("DIR", "build")]);
+    one("DIR=/opt/x; DIR=\"$X\" bash clean.sh", &[]);
+    one("bash clean.sh", &[]);
+    assert!(env("bash \"$S\"").is_empty());
+
+    // And a delete in the script is decided on those values.
+    let del = |script: &str, vars: &[(&str, &str)]| {
+        let vars: Vec<(String, String)> = vars
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        let f =
+            clampd_engine::extract::script_with_env(true, "/work/proj/c.sh", script, &CTX, &vars);
+        let mut v: Vec<&str> = f
+            .values(Fact::ShellDeleteInWorkspace)
+            .filter_map(FactValue::as_bool)
+            .map(|b| if b { "inside" } else { "outside" })
+            .collect();
+        v.extend(f.values(Fact::ShellDeleteUnresolved).map(|_| "unresolved"));
+        (v, strs(&f, Fact::ShellDeleteTarget))
+    };
+    let rm = "rm -rf \"$DIR\"\n";
+    assert_eq!(
+        del(rm, &[("DIR", "~")]),
+        (vec!["outside"], vec!["/home/dev".to_owned()])
+    );
+    assert_eq!(del(rm, &[("DIR", "build")]).0, ["inside"]);
+    assert_eq!(del(rm, &[]).0, ["unresolved"]);
+    // Kept past `||`, `&` and subshells, which forget assigned variables,
+    // when the script never changes it.
+    let guarded = "command -v cargo || exit 1\n(cd sub && make) &\nrm -rf \"${DIR}/out\"\n";
+    assert_eq!(del(guarded, &[("DIR", "~")]).0, ["outside"]);
+    // Not when it might: then it is unknown again.
+    for changes in [
+        "read DIR || true\nrm -rf \"$DIR\"\n",
+        "for DIR in a b; do :; done || true\nrm -rf \"$DIR\"\n",
+        "f() { DIR=x; }\nf || true\nrm -rf \"$DIR\"\n",
+        ": \"${DIR:=build}\" || true\nrm -rf \"$DIR\"\n",
+        "eval \"$CMD\" || true\nrm -rf \"$DIR\"\n",
+        ". ./env.sh || true\nrm -rf \"$DIR\"\n",
+    ] {
+        assert_eq!(del(changes, &[("DIR", "~")]).0, ["unresolved"], "{changes}");
+    }
+    // `find . -name` is not the `.` command.
+    assert_eq!(
+        del(
+            "find . -name '*.o' || true\nrm -rf \"$DIR\"\n",
+            &[("DIR", "~")]
+        )
+        .0,
+        ["outside"]
+    );
+}
+
+#[test]
+fn a_script_run_with_different_values_is_parsed_for_each() {
+    let mut envs = clampd_engine::extract::ScriptEnvs::default();
+    envs.add(&shell(
+        "DIR=build bash c.sh; DIR=~ bash c.sh; DIR=build bash c.sh",
+    ));
+    let sets = envs.of("/work/proj/c.sh");
+    assert_eq!(sets.len(), 2);
+    assert_eq!(
+        envs.of("/work/proj/other.sh"),
+        [Vec::<(String, String)>::new()]
+    );
+    assert!(!envs.overflow);
+    let many: Vec<String> = (0..9).map(|i| format!("D=d{i} bash c.sh")).collect();
+    envs.add(&shell(&many.join("; ")));
+    assert!(envs.overflow);
+}

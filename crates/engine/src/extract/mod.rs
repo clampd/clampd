@@ -14,6 +14,7 @@ mod urls;
 
 use crate::contracts::decision::SkipReason;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// A typed fact. [`Fact::name`] is the name detectors use in `fields`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -308,6 +309,11 @@ pub struct Facts {
     pub failures: Vec<ParseFailure>,
     /// Limits hit.
     pub skipped: Vec<SkipReason>,
+    /// The variables with a known value at each script the command runs,
+    /// by the script's absolute path (OI-156): its prefix assignments and
+    /// the command's earlier literal assignments, sorted by name. Not a
+    /// fact: it seeds the script's own parse (`ScriptEnvs`).
+    pub script_env: Vec<(String, Vec<(String, String)>)>,
 }
 
 impl Facts {
@@ -495,6 +501,20 @@ pub const SCRIPT_LIMITS: ExtractLimits = ExtractLimits {
 /// returned facts' `skipped`, so the call is not fully covered.
 #[must_use]
 pub fn script(shell: bool, path: &str, text: &str, ctx: &Context<'_>) -> Facts {
+    script_with_env(shell, path, text, ctx, &[])
+}
+
+/// [`script`], with the variables the command that runs it gives it
+/// (OI-156, from [`ScriptEnvs::of`]): a delete of `"$DIR"` in the script
+/// is then decided on `DIR`'s value, as if typed.
+#[must_use]
+pub fn script_with_env(
+    shell: bool,
+    path: &str,
+    text: &str,
+    ctx: &Context<'_>,
+    env: &[(String, String)],
+) -> Facts {
     let source = format!("script:{path}");
     let run = |own: own::Own| {
         let mut out = Out {
@@ -503,6 +523,7 @@ pub fn script(shell: bool, path: &str, text: &str, ctx: &Context<'_>) -> Facts {
             ctx,
             workspace: None,
             own: Some(own),
+            inherited: env,
         };
         shell::record(text, &source, &mut out);
         if let Some((inside, src)) = out.workspace.take() {
@@ -517,6 +538,7 @@ pub fn script(shell: bool, path: &str, text: &str, ctx: &Context<'_>) -> Facts {
             ctx,
             workspace: None,
             own: None,
+            inherited: &[],
         };
         out.push_str(Fact::ShellCode, text, &source);
         return out.facts;
@@ -549,6 +571,7 @@ pub fn extract(
         ctx,
         workspace: None,
         own: None,
+        inherited: &[],
     };
     // A patch that parses has its text leaf replaced by the lines it adds.
     let mut patches: Vec<String> = Vec::new();
@@ -588,6 +611,49 @@ pub(crate) struct Out<'a> {
     /// In a script (doc 22 §10.2): its own temporary folders. `None` for a
     /// call's own arguments, which have no earlier steps.
     own: Option<own::Own>,
+    /// In a script: the variables the command that runs it gives it.
+    inherited: &'a [(String, String)],
+}
+
+/// Distinct variable sets one script is run with, at most this many; more
+/// and the call is not fully covered.
+pub const MAX_SCRIPT_ENVS: usize = 8;
+
+/// The variables each script is run with (OI-156), gathered from the call's
+/// facts and then from each script's, parents before children. A script run
+/// twice with different values is parsed once per set.
+#[derive(Debug, Default)]
+pub struct ScriptEnvs {
+    by_path: BTreeMap<String, Vec<Vec<(String, String)>>>,
+    /// More than [`MAX_SCRIPT_ENVS`] sets for one script.
+    pub overflow: bool,
+}
+
+impl ScriptEnvs {
+    /// Record the sets these facts give the scripts they run.
+    pub fn add(&mut self, facts: &Facts) {
+        for (path, env) in &facts.script_env {
+            let sets = self.by_path.entry(path.clone()).or_default();
+            if sets.contains(env) {
+                continue;
+            }
+            if sets.len() >= MAX_SCRIPT_ENVS {
+                self.overflow = true;
+            } else {
+                sets.push(env.clone());
+            }
+        }
+    }
+
+    /// The sets to parse the script at `path` with: one empty set when
+    /// nothing named it (a path the hook resolved differently).
+    #[must_use]
+    pub fn of(&self, path: &str) -> Vec<Vec<(String, String)>> {
+        match self.by_path.get(path) {
+            Some(sets) if !sets.is_empty() => sets.clone(),
+            _ => vec![Vec::new()],
+        }
+    }
 }
 
 impl Out<'_> {

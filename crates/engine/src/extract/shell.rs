@@ -141,12 +141,21 @@ pub(super) fn record(cmd: &str, source: &str, out: &mut Out<'_>) {
         chain_vars: Vec::new(),
         chain_len: 0,
         chain_or: false,
+        keep: Vec::new(),
     };
     if let Some(h) = sh.out.ctx.home {
         sh.vars.insert("HOME".into(), h.to_owned());
     }
     if let Some(c) = sh.out.ctx.cwd {
         sh.vars.insert("PWD".into(), c.to_owned());
+    }
+    // A script's inherited variables (OI-156); those the script cannot
+    // change survive the points where assignments are forgotten.
+    for (name, value) in sh.out.inherited {
+        sh.vars.insert(name.clone(), value.clone());
+        if stable(name, cmd) {
+            sh.keep.push(name.clone());
+        }
     }
     sh.script(cmd, 0);
     let data: Vec<String> = std::mem::take(&mut sh.data_heredocs)
@@ -1005,6 +1014,49 @@ struct Shell<'o, 'a> {
     /// The current chain has an `||`: its commands may or may not run
     /// (`a || b && c` is `(a || b) && c`), so its assignments are unknown.
     chain_or: bool,
+    /// Inherited variables the script never changes (OI-156): kept when
+    /// assignments are forgotten.
+    keep: Vec<String>,
+}
+
+/// Whether a script cannot change the variable `name` (OI-156): every use
+/// of the name is a read (`$NAME`, `${NAME}`, `${NAME:-x}`), and the script
+/// has no `eval`, `source` or `.` that could run unseen code. A bare name
+/// (`read NAME`, `for NAME`, `NAME=`, `unset NAME`, `local NAME`,
+/// `declare -n r=NAME`) and `${NAME=x}` or `${NAME:=x}` count as changes.
+fn stable(name: &str, text: &str) -> bool {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut prev_tok = "";
+    for line in text.lines() {
+        for tok in line.split_whitespace() {
+            let cmd_pos = prev_tok.is_empty()
+                || prev_tok.ends_with([';', '|', '&', '(', '{'])
+                || matches!(prev_tok, "then" | "do" | "else" | "!");
+            if matches!(tok, "eval" | "source") || (tok == "." && cmd_pos) {
+                return false;
+            }
+            prev_tok = tok;
+        }
+        prev_tok = "";
+    }
+    let mut from = 0;
+    while let Some(at) = text.get(from..).and_then(|t| t.find(name)) {
+        let start = from + at;
+        let end = start + name.len();
+        from = end;
+        let before = text.get(..start).unwrap_or_default();
+        let after = text.get(end..).unwrap_or_default();
+        if before.chars().next_back().is_some_and(ident) || after.chars().next().is_some_and(ident)
+        {
+            continue; // part of a longer name
+        }
+        let read = before.ends_with('$')
+            || (before.ends_with("${") && !after.starts_with('=') && !after.starts_with(":="));
+        if !read {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether an interpreter stage reads its program from stdin. `false` when
@@ -1368,6 +1420,13 @@ fn basename(w: &str) -> &str {
     w.rsplit('/').next().unwrap_or(w)
 }
 
+/// A known value for an assignment: no variable, substitution or space.
+fn literal(value: &str) -> bool {
+    !value.is_empty()
+        && !value.contains(['$', '`', VAR_OPEN, VAR_OPEN_BRACED, VAR_CLOSE])
+        && !value.chars().any(char::is_whitespace)
+}
+
 fn is_name(s: &str) -> bool {
     s.chars()
         .next()
@@ -1576,6 +1635,9 @@ impl Shell<'_, '_> {
                     script.as_str()
                 };
                 self.out.push_str(Fact::ShellScript, resolved, self.source);
+                if resolved != "?" {
+                    self.script_env(script, &stage.words, eff.len());
+                }
             }
             self.embedded_sql(&prog, eff);
             self.nested(&prog, eff, depth);
@@ -1600,6 +1662,40 @@ impl Shell<'_, '_> {
         if !programs.is_empty() {
             self.out
                 .push_str(Fact::ShellPipeline, &programs.join(" | "), self.source);
+        }
+    }
+
+    /// The variables a script this command runs is given (OI-156): every
+    /// variable with a known value here, then the stage's own prefix
+    /// assignments (`DIR=~ bash x.sh`, `env DIR=~ bash x.sh`). Passing a
+    /// value the script would not see is safe: a path outside the workspace
+    /// is held, as typed; one inside is allowed, as an unknown one was.
+    fn script_env(&mut self, script: &str, words: &[String], eff_len: usize) {
+        let mut env: BTreeMap<String, String> = self
+            .vars
+            .iter()
+            .filter(|(k, _)| k.as_str() != "HOME" && k.as_str() != "PWD")
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let prefix = words
+            .get(..words.len().saturating_sub(eff_len))
+            .unwrap_or_default();
+        for w in prefix.iter().filter(|w| is_assignment(w)) {
+            let Some((name, value)) = w.split_once('=') else {
+                continue;
+            };
+            if literal(value) {
+                env.insert(name.to_owned(), value.to_owned());
+            } else {
+                env.remove(name);
+            }
+        }
+        let path = super::path::canonical(script, self.out.ctx);
+        if path.starts_with('/') {
+            self.out
+                .facts
+                .script_env
+                .push((path, env.into_iter().collect()));
         }
     }
 
@@ -1801,10 +1897,7 @@ impl Shell<'_, '_> {
             let Some((name, value)) = w.split_once('=') else {
                 continue;
             };
-            let literal = !value.is_empty()
-                && !value.contains(['$', '`', VAR_OPEN, VAR_OPEN_BRACED, VAR_CLOSE])
-                && !value.chars().any(char::is_whitespace);
-            if literal && !self.chain_or {
+            if literal(value) && !self.chain_or {
                 self.vars.insert(name.to_owned(), value.to_owned());
                 if self.chain_len > 0 {
                     self.chain_vars.push(name.to_owned());
@@ -1850,9 +1943,11 @@ impl Shell<'_, '_> {
     }
 
     /// Forget every assigned variable; only the context's `HOME` and `PWD`
-    /// stay. Later assignments are still tracked.
+    /// stay, and in a script the inherited variables it never changes. Later assignments are still tracked.
     fn forget(&mut self) {
-        self.vars.retain(|k, _| k == "HOME" || k == "PWD");
+        let keep = &self.keep;
+        self.vars
+            .retain(|k, _| k == "HOME" || k == "PWD" || keep.contains(k));
         self.chain_vars.clear();
         self.chain_len = 0;
     }

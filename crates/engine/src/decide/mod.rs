@@ -797,6 +797,9 @@ fn facts(spec: Option<&ExtractSpec>, input: &DecisionInput, profile: &Profile) -
         &ctx,
         &profile.extract,
     );
+    // Each script is parsed with the variables its caller gives it (OI-156).
+    let mut envs = extract::ScriptEnvs::default();
+    envs.add(&facts);
     for t in &input.request.text_fields {
         let path = t.path.as_str();
         let script = path
@@ -804,12 +807,15 @@ fn facts(spec: Option<&ExtractSpec>, input: &DecisionInput, profile: &Profile) -
             .map(|p| (true, p))
             .or_else(|| path.strip_prefix(extract::SCRIPT_CODE).map(|p| (false, p)));
         if let Some((shell, file)) = script {
-            let mut s = extract::script(shell, file, &t.text, &ctx);
-            facts.entries.append(&mut s.entries);
-            facts.failures.append(&mut s.failures);
-            for r in s.skipped {
-                if !facts.skipped.contains(&r) {
-                    facts.skipped.push(r);
+            for env in envs.of(file) {
+                let mut s = extract::script_with_env(shell, file, &t.text, &ctx, &env);
+                envs.add(&s);
+                facts.entries.append(&mut s.entries);
+                facts.failures.append(&mut s.failures);
+                for r in s.skipped {
+                    if !facts.skipped.contains(&r) {
+                        facts.skipped.push(r);
+                    }
                 }
             }
             continue;
@@ -819,6 +825,9 @@ fn facts(spec: Option<&ExtractSpec>, input: &DecisionInput, profile: &Profile) -
             value: FactValue::Str(t.text.clone()),
             source: t.path.as_str().to_owned(),
         });
+    }
+    if envs.overflow && !facts.skipped.contains(&SkipReason::BudgetExhausted) {
+        facts.skipped.push(SkipReason::BudgetExhausted);
     }
     facts
 }

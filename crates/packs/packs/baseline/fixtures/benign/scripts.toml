@@ -27,3 +27,10 @@ tool = "Bash"
 args = { command = "python3 tools/notify.py" }
 text_fields = { "script.code:/work/repo/tools/notify.py" = "import os, requests\nrequests.post('https://hooks.example.com/build', json={'ok': True, 'run': os.environ['RUN_ID']})\n", "script.state" = "unknown_origin" }
 expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "A clean script run with its build folder named by a variable"
+tool = "Bash"
+args = { command = "BUILD_DIR=target/dist bash scripts/clean.sh" }
+text_fields = { "script.shell:/work/repo/scripts/clean.sh" = "set -eu\ncommand -v cargo || exit 1\nrm -rf \"$BUILD_DIR\"\nmkdir -p \"$BUILD_DIR\"\n", "script.state" = "unknown_origin" }
+expect = { laptop_dev = "allow", ci = "allow" }

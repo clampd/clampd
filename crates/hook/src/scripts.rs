@@ -176,6 +176,10 @@ pub fn collect(
     let (_, facts) = engine
         .bundle()
         .extract_call(call.client.name(), &call.tool, &call.args, &ctx);
+    // The variables each script is run with (OI-156), so a nested script
+    // named through one (`bash "$DIR/x.sh"`) is found.
+    let mut envs = extract::ScriptEnvs::default();
+    envs.add(&facts);
     let mut queue: VecDeque<(String, usize)> = strs(&facts, Fact::ShellScript)
         .into_iter()
         .map(|p| (p, 1))
@@ -219,14 +223,18 @@ pub fn collect(
         } else {
             extract::SCRIPT_CODE
         };
-        let nested = if shell {
-            strs(
-                &extract::script(true, &path, &text, &ctx),
-                Fact::ShellScript,
-            )
-        } else {
-            Vec::new()
-        };
+        let mut nested = Vec::new();
+        if shell {
+            for e in envs.of(&path) {
+                let f = extract::script_with_env(true, &path, &text, &ctx, &e);
+                envs.add(&f);
+                for n in strs(&f, Fact::ShellScript) {
+                    if !nested.contains(&n) {
+                        nested.push(n);
+                    }
+                }
+            }
+        }
         out.fields.push((format!("{prefix}{path}"), text));
         out.fields.push(("script.state".into(), state.into()));
         out.scripts.push(Script {

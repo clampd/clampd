@@ -505,6 +505,7 @@ impl Bundle {
             }],
             failures: Vec::new(),
             skipped: Vec::new(),
+            script_env: Vec::new(),
         };
         self.detectors
             .detect(
