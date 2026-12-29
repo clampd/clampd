@@ -72,9 +72,26 @@ while IFS= read -r line; do
   esac
 done
 SH
-mcp() { # mcp <request-json>...: one MCP session, as a client sends them
-  for m in "$@"; do printf '%s\n' "$m"; sleep 0.3; done |
-    "$bin" mcp --name filesystem -- sh "$root/server.sh" "$root/changed"
+mcp() { # mcp <request-json>...: one MCP session, as a client sends them:
+  # each request after the answer to the one before (a timed gap raced on
+  # slow runners: a call could arrive before the list was answered).
+  local m id line pid
+  rm -f "$root/mcp.in" "$root/mcp.out"
+  mkfifo "$root/mcp.in" "$root/mcp.out"
+  "$bin" mcp --name filesystem -- sh "$root/server.sh" "$root/changed" \
+    <"$root/mcp.in" >"$root/mcp.out" &
+  pid=$!
+  exec 7>"$root/mcp.in" 8<"$root/mcp.out"
+  for m in "$@"; do
+    printf '%s\n' "$m" >&7
+    id=$(sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p' <<<"$m")
+    while IFS= read -r -t 20 line <&8; do
+      printf '%s\n' "$line"
+      [[ "$line" == *"\"id\":$id,"* || "$line" == *"\"id\":$id}"* ]] && break
+    done
+  done
+  exec 7>&- 8<&-
+  wait "$pid" 2>/dev/null || true
 }
 answer() { grep "\"id\":$1[,}]" <<<"$2" || true; } # answer <id> <output>
 list='{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
