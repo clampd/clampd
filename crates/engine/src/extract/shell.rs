@@ -1458,6 +1458,18 @@ fn script_operand<'a>(first: &'a String, prog: &str, args: &'a [String]) -> Opti
         {
             return None;
         }
+        // `bash -n x.sh`, `sh -o noexec x.sh`: the syntax is checked, nothing
+        // runs, so there is no script to read (OI-162).
+        if shell
+            && ((a.len() > 1
+                && a.starts_with('-')
+                && !a.starts_with("--")
+                && a[1..].chars().all(|c| c.is_ascii_alphabetic())
+                && a[1..].contains('n'))
+                || (a == "-o" && it.peek().is_some_and(|v| *v == "noexec")))
+        {
+            return None;
+        }
         if valued.contains(&a.as_str()) {
             it.next();
             continue;

@@ -1781,3 +1781,16 @@ fn a_venv_made_in_the_same_line_is_activated_without_a_script() {
     );
     assert_eq!(scripts(". .venv/bin/activate"), [".venv/bin/activate"]);
 }
+
+/// OI-162: a shell that only checks a script's syntax runs nothing.
+#[test]
+fn a_syntax_check_does_not_run_the_script() {
+    let scripts = |cmd: &str| strs(&shell(cmd), Fact::ShellScript);
+    assert!(scripts("bash -n src/install.sh").is_empty());
+    assert!(scripts("sh -nx install.sh").is_empty());
+    assert!(scripts("bash -o noexec install.sh").is_empty());
+    assert!(scripts("git diff --stat && bash -n src/clampd/install.sh && echo ok").is_empty());
+    // Other flags still run it.
+    assert_eq!(scripts("bash -x install.sh"), ["install.sh"]);
+    assert_eq!(scripts("bash -e install.sh"), ["install.sh"]);
+}

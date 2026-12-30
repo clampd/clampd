@@ -359,3 +359,15 @@ fn a_delete_through_a_symlink_is_decided_on_where_it_leads() {
     e["cwd"] = json!(alias.display().to_string());
     assert!(denied(&send(&mut h, &e)));
 }
+
+/// OI-162: `bash -n` checks a script's syntax and runs nothing, so what the
+/// script would do is not decided on (seen 2026-12-30: a release edit
+/// ending in `bash -n install.sh` was held for the script's own deletes).
+#[test]
+fn a_syntax_check_does_not_read_the_script() {
+    let mut h = h();
+    fs::write(h.project.join("install.sh"), "rm -rf /opt/clampd\n").unwrap();
+    assert!(!denied(&bash(&mut h, "bash -n install.sh && echo ok")));
+    assert!(last_decision(&h).meta.get("scripts").is_none());
+    assert!(denied(&bash(&mut h, "bash install.sh")));
+}
