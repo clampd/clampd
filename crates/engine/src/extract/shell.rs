@@ -1968,8 +1968,10 @@ impl Shell<'_, '_> {
         if script.starts_with("/dev/fd/") {
             return;
         }
+        // A path the engine cannot resolve stays as written, so the hook
+        // can say which script it could not read (doc 27 A11).
         if script.contains(['$', '`']) {
-            self.out.push_str(Fact::ShellScript, "?", self.source);
+            self.out.push_str(Fact::ShellScript, script, self.source);
             return;
         }
         if let Some((dir, name)) = script.rsplit_once("/bin/")

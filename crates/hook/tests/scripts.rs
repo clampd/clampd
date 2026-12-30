@@ -225,8 +225,14 @@ fn a_script_named_by_the_callers_variable_is_read_and_decided_on_it() {
     fs::create_dir_all(h.project.join("sub")).unwrap();
     fs::write(h.project.join("a.sh"), "bash \"$DIR/b.sh\"\n").unwrap();
     fs::write(h.project.join("sub/b.sh"), "rm -rf \"$TARGET\"\n").unwrap();
-    bash(&mut h, "bash a.sh");
+    let r = bash(&mut h, "bash a.sh");
     assert_eq!(states(&h), ["unknown_origin", "unread:unresolved"]);
+    // Doc 27 A11: the answer names the script it could not read, and why.
+    assert!(
+        r.stdout.contains("Not read: $DIR/b.sh (unresolved)."),
+        "{}",
+        r.stdout
+    );
     let e = event(
         &h,
         "PreToolUse",

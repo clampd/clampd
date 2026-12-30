@@ -991,6 +991,23 @@ fn reason_text(
     }
 }
 
+/// ` Not read: <path> (<why>), …` for the scripts the hook could not read,
+/// at most three; empty when it read them all.
+fn unread_note(scripts: &[crate::scripts::Script]) -> String {
+    let unread: Vec<String> = scripts
+        .iter()
+        .filter_map(|s| {
+            let why = s.state.strip_prefix("unread:")?;
+            Some(format!("{} ({why})", s.path))
+        })
+        .collect();
+    match unread.len() {
+        0 => String::new(),
+        1..=3 => format!(" Not read: {}.", unread.join(", ")),
+        n => format!(" Not read: {}, and {} more.", unread[..3].join(", "), n - 3),
+    }
+}
+
 fn internal_error(tool: &str) -> Answer {
     Answer::Deny(format!(
         "Clampd could not check this {tool} call because of an internal error, so it is blocked. Tell the user."
@@ -1553,6 +1570,10 @@ fn decide_call(
         in_home,
         env.ci.is_some(),
     );
+    // Which scripts went unread and why (doc 27 A11): the rule's text says
+    // only that one did, which reads as wrong when the script typed was read
+    // and one it runs was not.
+    let reason = reason.map(|r| r + &unread_note(&scripts.scripts));
     // The call that triggered the suspension keeps its own reason first.
     let reason = match (halted.as_ref().map(halt_text), reason) {
         (Some(h), Some(r)) if suspended_now => Some(format!("{r} {h}")),

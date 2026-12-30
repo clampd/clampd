@@ -1286,7 +1286,7 @@ fn the_script_a_command_runs_is_its_own_fact() {
     assert_eq!(s("deno run -A main.ts"), ["main.ts"]);
     assert_eq!(s("perl -I lib bin/tool.pl"), ["bin/tool.pl"]);
     assert_eq!(s("sudo bash ./install.sh"), ["./install.sh"]);
-    assert_eq!(s("cd ci && bash \"$SCRIPT\""), ["?"]);
+    assert_eq!(s("cd ci && bash \"$SCRIPT\""), ["$SCRIPT"]);
     // Not a script file.
     for cmd in [
         "bash -c 'rm x'",
