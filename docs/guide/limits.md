@@ -38,7 +38,12 @@ Limits:
 
 ## The workspace is where the session started
 
-The hook knows the folder the agent session started in, not a `cd` inside a command. If you start Claude Code in a parent folder, files in the repository below it count as outside the workspace. Start sessions inside the repository.
+The workspace is the repository the agent session started in. If you start Claude Code in a parent folder, files in the repository below it count as outside the workspace. Start sessions inside the repository.
+
+A `cd` inside a command is followed (since 0.3.12). In `cd ~/.ssh && cat id_ed25519` the file is `~/.ssh/id_ed25519`, and in `cd sub && ./build.sh` the script read is `sub/build.sh`. That script then runs in `sub` as well. A `cd` in a subshell `( … )` or in a `$( … )` does not move what comes after it.
+
+- When a `cd` can fail and the command carries on, the paths after it are checked from both folders. That covers `cd sub; …`, and a `cd` on its own line in a script without `set -e`. So `cd sub; make; cd ..; rm -rf sub/build` is held: if `sub` were missing, that delete would be outside the project. With `&&`, `set -e` or `cd sub || exit` it is not. `cd ..`, `cd ~` and a script's `cd "$(dirname "$0")"` cannot fail.
+- After a `cd` to a folder Clampd cannot know, such as `cd "$DIR"` or `cd -`, relative paths are unresolved, like a path held in a variable. A script run there by a relative path is held as unread.
 
 A session started in your home folder, or a folder above it, has no workspace: otherwise everything in your home would count as inside the project. There, deletes and writes anywhere in your home are held (blocked when unattended), the hold says why, and `clampd status` counts such calls. Temp folders still count as inside.
 

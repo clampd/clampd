@@ -180,9 +180,15 @@ pub fn collect(
     // named through one (`bash "$DIR/x.sh"`) is found.
     let mut envs = extract::ScriptEnvs::default();
     envs.add(&facts);
-    let mut queue: VecDeque<(String, usize)> = strs(&facts, Fact::ShellScript)
+    // (path, depth, read only if it exists: `shell.script_maybe`, OI-158)
+    let mut queue: VecDeque<(String, usize, bool)> = strs(&facts, Fact::ShellScript)
         .into_iter()
-        .map(|p| (p, 1))
+        .map(|p| (p, 1, false))
+        .chain(
+            strs(&facts, Fact::ShellScriptMaybe)
+                .into_iter()
+                .map(|p| (p, 1, true)),
+        )
         .collect();
     let mut out = Collected::default();
     if queue.is_empty() {
@@ -190,7 +196,7 @@ pub fn collect(
     }
     let mut seen = BTreeSet::new();
     let mut read_count = 0;
-    while let Some((word, depth)) = queue.pop_front() {
+    while let Some((word, depth, maybe)) = queue.pop_front() {
         let Some(path) = resolve(&word, place.cwd.as_deref(), &place.home) else {
             out.unread(&word, "unresolved");
             continue;
@@ -205,6 +211,12 @@ pub fn collect(
         read_count += 1;
         let bytes = match read(&path, &place, env.ci.is_some()) {
             Ok(b) => b,
+            // Where a `cd` that happened would not have gone: nothing runs.
+            Err("missing") if maybe => {
+                read_count -= 1;
+                seen.remove(&path);
+                continue;
+            }
             Err(COMPILED) => {
                 out.fields.push(("script.state".into(), COMPILED.into()));
                 out.scripts.push(Script {
@@ -232,12 +244,20 @@ pub fn collect(
         } else {
             extract::SCRIPT_CODE
         };
-        let mut nested = Vec::new();
+        let mut nested: Vec<(String, bool)> = Vec::new();
         if shell {
             for e in envs.of(&path) {
                 let f = extract::script_with_env(true, &path, &text, &ctx, &e);
                 envs.add(&f);
-                for n in strs(&f, Fact::ShellScript) {
+                let found = strs(&f, Fact::ShellScript)
+                    .into_iter()
+                    .map(|n| (n, false))
+                    .chain(
+                        strs(&f, Fact::ShellScriptMaybe)
+                            .into_iter()
+                            .map(|n| (n, true)),
+                    );
+                for n in found {
                     if !nested.contains(&n) {
                         nested.push(n);
                     }
@@ -251,10 +271,10 @@ pub fn collect(
             sha256: Some(sha),
             state: state.into(),
         });
-        for n in nested {
+        for (n, maybe) in nested {
             if depth < MAX_DEPTH {
-                queue.push_back((n, depth + 1));
-            } else {
+                queue.push_back((n, depth + 1, maybe));
+            } else if !maybe {
                 out.unread(&n, "depth");
             }
         }

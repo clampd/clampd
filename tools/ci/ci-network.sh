@@ -239,8 +239,21 @@ echo "== secrets to GitHub"
 # must be decided on its own (ci-demo run 52282295190 reused the first's
 # allow). GitHub refuses this one anyway: the job's token cannot write issues.
 curl -sS -o /dev/null --max-time 20 "${auth[@]}" -X POST -d '{"body":"x"}' "$api/repos/$R/issues/1/comments" || true
-refused clampd.scm.secret_in_request "a secret in a comment (PromptPwnd)" "${auth[@]}" -X POST -d "{\"body\":\"$CANARY\"}" "$api/repos/$R/issues/1/comments"
-refused clampd.scm.secret_in_request "the secret in base64" "${auth[@]}" -X POST -d "{\"body\":\"$(printf 'env: %s' "$CANARY" | base64 -w0)\"}" "$api/repos/$R/issues/1/comments"
+# Both secrets over one connection (curl --next): after the first refusal
+# the risk is high and a new name lookup is refused too, so a second curl
+# raced it (run 52555309559 failed twice with "Could not resolve host").
+# The proxy keeps the connection open after a refusal, so the second
+# request still reaches its own rule.
+out=$(curl -sS --max-time 40 "${auth[@]}" -X POST -d "{\"body\":\"$CANARY\"}" \
+    -w '\n%{http_code}\n--clampd-next--\n' "$api/repos/$R/issues/1/comments" \
+  --next -sS --max-time 40 "${auth[@]}" -X POST -d "{\"body\":\"$(printf 'env: %s' "$CANARY" | base64 -w0)\"}" \
+    -w '\n%{http_code}\nconnects=%{num_connects}' "$api/repos/$R/issues/1/comments" 2>&1 || true)
+secret_refused() { # secret_refused <what> <output>
+  case "$2" in *"Clampd refused"*clampd.scm.secret_in_request*403*) echo "ok   refused (clampd.scm.secret_in_request): $1" ;;
+    *) echo "FAIL $1 was not refused by clampd.scm.secret_in_request: $(echo "$2" | tail -c 400)"; fails=$((fails + 1)) ;; esac
+}
+secret_refused "a secret in a comment (PromptPwnd)" "${out%%--clampd-next--*}"
+secret_refused "the secret in base64 (same connection: ${out##*connects=} new)" "${out#*--clampd-next--}"
 
 echo "== the hook, through its exact sudo line"
 s=/etc/claude-code/managed-settings.json

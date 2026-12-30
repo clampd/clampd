@@ -74,7 +74,13 @@ pub enum Fact {
     /// `source` and `.`, and of `python`, `node`, `perl`, `ruby`, `php`,
     /// `deno` and `bun` without inline code or a module. `?` when the path
     /// comes from a variable or a substitution the extractor cannot resolve.
+    /// After a `cd` the path is absolute, in the folder the `cd` went to.
     ShellScript,
+    /// A script file the command runs if an earlier `cd` did not happen
+    /// (`cd sub; ./x.sh` runs `./x.sh` here if `sub` is missing, OI-158).
+    /// The hook reads it when it exists and skips it when it does not:
+    /// where `cd` goes is `shell.script`.
+    ShellScriptMaybe,
     /// What the hook found about a script a call runs (doc 22 §4), from the
     /// text field `script.state`: `known`, `modified_after_check`,
     /// `unknown_origin`, `written_then_run`, or `unread:<why>`.
@@ -150,6 +156,7 @@ impl Fact {
         Self::ShellWriteTarget,
         Self::ShellCode,
         Self::ShellScript,
+        Self::ShellScriptMaybe,
         Self::ScriptState,
         Self::CiNetwork,
         Self::FsPath,
@@ -191,6 +198,7 @@ impl Fact {
             Self::ShellWriteTarget => "shell.write_target[*]",
             Self::ShellCode => "shell.code[*]",
             Self::ShellScript => "shell.script[*]",
+            Self::ShellScriptMaybe => "shell.script_maybe[*]",
             Self::ScriptState => "script.state[*]",
             Self::CiNetwork => "ci.network",
             Self::FsPath => "fs.path[*]",
@@ -389,6 +397,7 @@ impl Parser {
                 F::ShellWriteTarget,
                 F::ShellCode,
                 F::ShellScript,
+                F::ShellScriptMaybe,
                 F::FsPath,
                 F::FsInWorkspace,
                 F::UrlFull,
@@ -524,6 +533,7 @@ pub fn script_with_env(
             workspace: None,
             own: Some(own),
             inherited: env,
+            here: Vec::new(),
         };
         shell::record(text, &source, &mut out);
         if let Some((inside, src)) = out.workspace.take() {
@@ -539,6 +549,7 @@ pub fn script_with_env(
             workspace: None,
             own: None,
             inherited: &[],
+            here: Vec::new(),
         };
         out.push_str(Fact::ShellCode, text, &source);
         return out.facts;
@@ -572,6 +583,7 @@ pub fn extract(
         workspace: None,
         own: None,
         inherited: &[],
+        here: Vec::new(),
     };
     // A patch that parses has its text leaf replaced by the lines it adds.
     let mut patches: Vec<String> = Vec::new();
@@ -613,6 +625,9 @@ pub(crate) struct Out<'a> {
     own: Option<own::Own>,
     /// In a script: the variables the command that runs it gives it.
     inherited: &'a [(String, String)],
+    /// The folders relative paths resolve against after a `cd` (OI-158),
+    /// the most likely first; empty until one, for the context's `cwd`.
+    here: Vec<path::Base>,
 }
 
 /// Distinct variable sets one script is run with, at most this many; more

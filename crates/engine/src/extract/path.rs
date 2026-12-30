@@ -3,6 +3,57 @@
 
 use super::{Context, Fact, Out};
 
+/// A folder relative paths may resolve against after a `cd` (OI-158).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Base {
+    /// A known folder, absolute and canonical.
+    At(String),
+    /// A folder the extractor cannot know (`cd "$X"`, `cd -`, `popd`).
+    Unknown,
+}
+
+/// What a path names relative to `base`: unresolved (`$PWD/<p>`, like a
+/// path through a variable) when `base` is unknown and `p` is relative.
+pub(super) fn canonical_in(p: &str, base: &Base, ctx: &Context<'_>) -> String {
+    match base {
+        Base::At(dir) => canonical(
+            p,
+            &Context {
+                cwd: Some(dir),
+                ..*ctx
+            },
+        ),
+        Base::Unknown if !p.starts_with('/') && !p.starts_with('~') => format!("$PWD/{p}"),
+        Base::Unknown => canonical(p, ctx),
+    }
+}
+
+/// What `p` may name where the command is: one path before any `cd`, one
+/// per folder it may be in after one, the most likely first.
+pub(super) fn here(p: &str, out: &Out<'_>) -> Vec<String> {
+    if out.here.is_empty() {
+        return vec![canonical(p, out.ctx)];
+    }
+    let mut all: Vec<String> = Vec::new();
+    for b in &out.here {
+        let c = canonical_in(p, b, out.ctx);
+        if !all.contains(&c) {
+            all.push(c);
+        }
+    }
+    all
+}
+
+/// Whether `p` is inside the workspace from every folder the command may
+/// be in.
+pub(super) fn is_inside_here(p: &str, out: &Out<'_>) -> bool {
+    if out.here.is_empty() {
+        return is_inside(p, out.ctx);
+    }
+    !(p.contains('$') || p.contains('`') || p.contains('\\'))
+        && here(p, out).iter().all(|c| in_roots(c, out.ctx))
+}
+
 /// `~` expanded, relative paths joined to `cwd`, `.` and `..` resolved,
 /// repeated slashes collapsed. `..` never climbs above `/`.
 pub(super) fn canonical(p: &str, ctx: &Context<'_>) -> String {
@@ -60,37 +111,46 @@ pub(super) fn is_inside(p: &str, ctx: &Context<'_>) -> bool {
     if p.contains('$') || p.contains('`') || p.contains('\\') {
         return false;
     }
-    let canon = canonical(p, ctx);
+    in_roots(&canonical(p, ctx), ctx)
+}
+
+/// Whether a canonical path is inside the workspace or an extra root.
+fn in_roots(canon: &str, ctx: &Context<'_>) -> bool {
     let Some(ws) = ctx.workspace else {
         return false;
     };
     canon.starts_with('/')
-        && (inside(&canon, &canonical(ws, &Context::default()))
+        && (inside(canon, &canonical(ws, &Context::default()))
             || ctx
                 .extra_roots
                 .iter()
-                .any(|r| inside(&canon, &canonical(r, &Context::default()))))
+                .any(|r| inside(canon, &canonical(r, &Context::default()))))
 }
 
 pub(super) fn record(p: &str, source: &str, out: &mut Out<'_>) {
-    let canon = canonical(p, out.ctx);
+    for canon in here(p, out) {
+        record_canonical(p, &canon, source, out);
+    }
+}
+
+fn record_canonical(p: &str, canon: &str, source: &str, out: &mut Out<'_>) {
     if canon.starts_with('/')
         && let Some(ws) = out.ctx.workspace
     {
         let root = canonical(ws, &Context::default());
         let this = out.is_own(p)
-            || inside(&canon, &root)
+            || inside(canon, &root)
             || out
                 .ctx
                 .extra_roots
                 .iter()
-                .any(|r| inside(&canon, &canonical(r, &Context::default())));
+                .any(|r| inside(canon, &canonical(r, &Context::default())));
         out.workspace = Some(match out.workspace.take() {
             Some((all, first)) => (all && this, first),
             None => (this, source.to_owned()),
         });
     }
-    out.push_str(Fact::FsPath, &canon, source);
+    out.push_str(Fact::FsPath, canon, source);
 }
 
 /// A shell word that names a file.

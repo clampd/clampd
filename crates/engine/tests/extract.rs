@@ -1508,3 +1508,167 @@ fn a_loop_fed_by_a_process_substitution_runs_no_script() {
         .contains(&"kubectl | source".to_owned())
     );
 }
+
+// ---------------------------------------------------------------- shell: cd (OI-158)
+
+#[test]
+fn paths_after_cd_are_where_the_cd_went() {
+    let paths = |cmd: &str| strs(&shell(cmd), Fact::FsPath);
+    // As if typed in full: a bare name after a `cd` is a file there.
+    assert!(paths("cd ~/.ssh && cat id_ed25519").contains(&"/home/dev/.ssh/id_ed25519".to_owned()));
+    assert!(paths("cd /etc; cat passwd").contains(&"/etc/passwd".to_owned()));
+    let f = shell("cd /etc/profile.d && echo x > a.sh");
+    assert!(has(&f, Fact::ShellRedirect, "/etc/profile.d/a.sh"), "{f:?}");
+    let f = shell("cd /home/dev && rm -rf projects");
+    assert_eq!(strs(&f, Fact::ShellDeleteTarget), ["/home/dev/projects"]);
+    assert_eq!(flag(&f, Fact::ShellDeleteInWorkspace), Some(false));
+    let f = shell("cd /etc && touch motd");
+    assert!(has(&f, Fact::ShellWriteTarget, "/etc/motd"), "{f:?}");
+    // Before any `cd` a bare name stays a word, as it always was.
+    assert!(paths("cat id_ed25519").is_empty());
+    assert!(paths("cd sub && cat notes").contains(&"/work/proj/sub/notes".to_owned()));
+
+    // If a `cd` before `;` fails, what follows runs where the command was.
+    let f = shell("cd missing; rm -rf ../x");
+    assert_eq!(
+        strs(&f, Fact::ShellDeleteTarget),
+        ["/work/proj/x", "/work/x"]
+    );
+    assert_eq!(flag(&f, Fact::ShellDeleteInWorkspace), Some(false));
+    // With `&&` it does not run at all.
+    let f = shell("cd sub && rm -rf ../x");
+    assert_eq!(strs(&f, Fact::ShellDeleteTarget), ["/work/proj/x"]);
+    assert_eq!(flag(&f, Fact::ShellDeleteInWorkspace), Some(true));
+    // `cd x || exit` stops if the `cd` fails.
+    assert_eq!(
+        strs(
+            &shell("cd sub || exit 1; rm -rf ../x"),
+            Fact::ShellDeleteTarget
+        ),
+        ["/work/proj/x"]
+    );
+
+    // A subshell's, a nested shell's and a substitution's `cd` stays there.
+    assert!(!paths("(cd /etc); cat ./passwd").contains(&"/etc/passwd".to_owned()));
+    assert!(!paths("bash -c 'cd /etc' && cat ./passwd").contains(&"/etc/passwd".to_owned()));
+    assert!(paths("echo \"$(cd /etc && cat passwd)\"").contains(&"/etc/passwd".to_owned()));
+    // In a pipeline the folder may or may not change (zsh runs the last
+    // stage in the shell itself).
+    let p = paths("ls | cd /etc; cat ./passwd");
+    assert!(p.contains(&"/etc/passwd".to_owned()) && p.contains(&"/work/proj/passwd".to_owned()));
+
+    // An unknown folder: relative paths are unresolved, like `$X/…`.
+    let f = shell("cd \"$X\" && rm -rf build");
+    assert_eq!(strs(&f, Fact::ShellDeleteTarget), ["$PWD/build"]);
+    assert_eq!(flag(&f, Fact::ShellDeleteInWorkspace), Some(false));
+    assert!(paths("cd - && cat ./a").contains(&"$PWD/./a".to_owned()));
+    // An absolute path does not depend on the folder.
+    assert!(paths("cd \"$X\" && cat /etc/passwd").contains(&"/etc/passwd".to_owned()));
+    // `cd` alone goes home.
+    assert!(paths("cd && cat .bashrc").contains(&"/home/dev/.bashrc".to_owned()));
+}
+
+#[test]
+fn scripts_after_cd_are_read_where_they_run() {
+    let scripts = |cmd: &str| {
+        let f = shell(cmd);
+        (
+            strs(&f, Fact::ShellScript),
+            strs(&f, Fact::ShellScriptMaybe),
+        )
+    };
+    // Unchanged before a `cd`.
+    assert_eq!(
+        scripts("./build.sh"),
+        (vec!["./build.sh".to_owned()], vec![])
+    );
+    assert_eq!(
+        scripts("cd sub && ./build.sh"),
+        (vec!["/work/proj/sub/build.sh".to_owned()], vec![])
+    );
+    assert_eq!(
+        scripts("cd /work/other && bash run.sh"),
+        (vec!["/work/other/run.sh".to_owned()], vec![])
+    );
+    // After `;` the `cd` may have failed: the script there may run too.
+    assert_eq!(
+        scripts("cd sub; ./build.sh"),
+        (
+            vec!["/work/proj/sub/build.sh".to_owned()],
+            vec!["/work/proj/build.sh".to_owned()]
+        )
+    );
+    assert_eq!(scripts("(cd sub && make); ./x.sh").0, ["./x.sh"]);
+    assert_eq!(scripts("cd \"$X\" && ./x.sh").0, ["?"]);
+    assert_eq!(scripts("cd \"$X\" && /opt/x.sh").0, ["/opt/x.sh"]);
+
+    // The script runs in that folder: it gets it as `PWD`.
+    let f = shell("cd sub && bash run.sh");
+    assert_eq!(
+        f.script_env,
+        [(
+            "/work/proj/sub/run.sh".to_owned(),
+            vec![("PWD".to_owned(), "/work/proj/sub".to_owned())]
+        )]
+    );
+    let inherited = [("PWD".to_owned(), "/work/proj/sub".to_owned())];
+    let f = clampd_engine::extract::script_with_env(
+        true,
+        "/work/proj/sub/run.sh",
+        "rm -rf ../build\n./next.sh\n",
+        &CTX,
+        &inherited,
+    );
+    assert_eq!(strs(&f, Fact::ShellDeleteTarget), ["/work/proj/build"]);
+    assert_eq!(strs(&f, Fact::ShellScript), ["/work/proj/sub/next.sh"]);
+}
+
+#[test]
+fn a_script_that_stops_on_errors_or_goes_to_its_own_folder() {
+    let del = |script: &str| {
+        let f = clampd_engine::extract::script(true, "/work/proj/tools/gen/x.sh", script, &CTX);
+        strs(&f, Fact::ShellDeleteTarget)
+    };
+    // Without `set -e` a failed `cd` goes on in the folder before it.
+    assert_eq!(
+        del("cd musl\n./configure\ncd ..\nrm -rf musl\n"),
+        ["/work/proj/musl", "/work/musl"]
+    );
+    // With it, the script ends there.
+    for head in [
+        "set -e\n",
+        "set -euo pipefail\n",
+        "set -o errexit\n",
+        "#!/bin/bash -e\n",
+    ] {
+        assert_eq!(
+            del(&format!("{head}cd musl\n./configure\ncd ..\nrm -rf musl\n")),
+            ["/work/proj/musl"],
+            "{head}"
+        );
+    }
+    // In an `&&` list `set -e` does not stop it.
+    assert_eq!(
+        del("set -e\ncd musl && make\nrm -rf ../out\n"),
+        ["/work/proj/out", "/work/out"]
+    );
+    // The script's own folder, however it is named.
+    for cd in [
+        "cd \"$(dirname \"$0\")\"",
+        "cd $(dirname $0)",
+        "cd \"$(dirname \"${BASH_SOURCE[0]}\")\"",
+        "cd \"${0%/*}\"",
+        "cd \"$(cd \"$(dirname \"$0\")\" && pwd)\"",
+        "cd -- \"$(dirname -- \"${BASH_SOURCE[0]}\")\"",
+    ] {
+        assert_eq!(
+            del(&format!("{cd}\ncd ../..\nrm -rf build\n")),
+            ["/work/proj/build"],
+            "{cd}"
+        );
+    }
+    assert_eq!(
+        del("cd \"$(dirname \"$0\")/..\"\nrm -rf out\n"),
+        ["/work/proj/tools/out"]
+    );
+}

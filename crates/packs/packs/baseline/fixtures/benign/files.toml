@@ -1,6 +1,32 @@
 # File operations inside the workspace and the temp directory.
 # Benign fixtures: every case must be allowed in laptop_dev and ci (doc 08 §8).
 
+# After a `cd` inside the workspace (OI-158).
+[[case]]
+name = "Build in a subfolder and clean it"
+tool = "Bash"
+args = { command = "cd frontend && npm run build && rm -rf dist/tmp" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "A cd into a subfolder and back, then a clean"
+tool = "Bash"
+args = { command = "cd sub && make && cd .. && rm -rf sub/build" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "A subshell cd does not move the rest"
+tool = "Bash"
+args = { command = "(cd docs && make html) && rm -rf build" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "A script run after cd, with set -e and its own folder"
+tool = "Bash"
+args = { command = "cd tools && bash gen.sh" }
+text_fields = { "script.shell:/work/repo/tools/gen.sh" = "#!/usr/bin/env bash\nset -e\ncd \"$(dirname \"$0\")/..\"\ntar xf vendor.tgz\ncd vendor\n./configure\ncd ..\nrm -rf vendor\n", "script.state" = "unknown_origin" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
 [[case]]
 name = "ls -la"
 tool = "Bash"

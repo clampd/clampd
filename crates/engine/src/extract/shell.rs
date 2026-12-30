@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use super::path::Base;
 use super::{Fact, FactValue, Out, Parser, SqlDialect, path, sql, urls};
 use crate::contracts::decision::SkipReason;
 
@@ -142,6 +143,15 @@ pub(super) fn record(cmd: &str, source: &str, out: &mut Out<'_>) {
         chain_len: 0,
         chain_or: false,
         keep: Vec::new(),
+        fallback: Vec::new(),
+        parens: Vec::new(),
+        pending: Vec::new(),
+        or_pending: Vec::new(),
+        in_list: false,
+        errexit: cmd
+            .lines()
+            .next()
+            .is_some_and(|l| l.starts_with("#!") && l.split_whitespace().skip(1).any(errexit_flag)),
     };
     if let Some(h) = sh.out.ctx.home {
         sh.vars.insert("HOME".into(), h.to_owned());
@@ -156,6 +166,16 @@ pub(super) fn record(cmd: &str, source: &str, out: &mut Out<'_>) {
         if stable(name, cmd) {
             sh.keep.push(name.clone());
         }
+    }
+    // A script run after a `cd` runs in that folder (OI-158): `PWD` is the
+    // folder, `?` an unknown one.
+    if let Some((_, pwd)) = sh.out.inherited.iter().find(|(n, _)| n == "PWD") {
+        let base = if pwd.starts_with('/') {
+            Base::At(pwd.clone())
+        } else {
+            Base::Unknown
+        };
+        sh.set_here(vec![base]);
     }
     sh.script(cmd, 0);
     let data: Vec<String> = std::mem::take(&mut sh.data_heredocs)
@@ -1029,7 +1049,27 @@ struct Shell<'o, 'a> {
     /// Inherited variables the script never changes (OI-156): kept when
     /// assignments are forgotten.
     keep: Vec<String>,
+    /// The folders the command was in before each `cd` of the current `&&`
+    /// chain (OI-158): if one fails, the rest of the chain is skipped and
+    /// what comes after `;` or `||` runs there.
+    fallback: Vec<Base>,
+    /// At each `(`: the folders and fallback to return to at its `)`.
+    parens: Vec<(Vec<Base>, Vec<Base>)>,
+    /// The folders before a `cd` that began a list: kept if the list goes
+    /// on with `&&`; with `;` dropped under `set -e`, which exits when it
+    /// fails; with `||` dropped if what follows is `exit` or `return`.
+    pending: Vec<Base>,
+    /// The `pending` of a `cd x ||`, until what follows is known.
+    or_pending: Vec<Base>,
+    /// The last separator was `&&` or `||`: a command here is in a list.
+    in_list: bool,
+    /// `set -e` is on: a failing command outside a list ends the script.
+    errexit: bool,
 }
+
+/// At most this many folders a command may be in; past it the extra ones
+/// are one unknown folder.
+const MAX_BASES: usize = 4;
 
 /// Whether a script cannot change the variable `name` (OI-156): every use
 /// of the name is a read (`$NAME`, `${NAME}`, `${NAME:-x}`), and the script
@@ -1471,6 +1511,76 @@ fn unresolved(w: &str) -> bool {
     has && !positional
 }
 
+/// `-e`, `-eu`, `-euxo` (not `-o`, `+e`): a `set` or shebang flag that
+/// turns on `errexit`.
+fn errexit_flag(w: &str) -> bool {
+    w.strip_prefix('-').is_some_and(|f| {
+        !f.starts_with('-') && f.contains('e') && f.chars().all(|c| c.is_ascii_alphabetic())
+    })
+}
+
+/// What follows a reference to the script's own folder, quotes removed
+/// and spaces collapsed: `$(dirname $0)/..` gives `/..`.
+fn script_dir_rest(t: &str) -> Option<&str> {
+    const SELF: &[&str] = &[
+        "$0",
+        "${0}",
+        "${BASH_SOURCE[0]}",
+        "${BASH_SOURCE}",
+        "$BASH_SOURCE",
+    ];
+    let dirname = |s: &str| -> Option<usize> {
+        for open in ["$(dirname ", "$(dirname -- "] {
+            let Some(r) = s.strip_prefix(open) else {
+                continue;
+            };
+            for me in SELF {
+                for inner in [
+                    (*me).to_owned(),
+                    format!("$(realpath {me})"),
+                    format!("$(readlink -f {me})"),
+                ] {
+                    if let Some(after) = r.strip_prefix(inner.as_str())
+                        && after.starts_with(')')
+                    {
+                        return Some(s.len() - after.len() + 1);
+                    }
+                }
+            }
+        }
+        for form in ["${0%/*}", "${BASH_SOURCE%/*}", "${BASH_SOURCE[0]%/*}"] {
+            if s.starts_with(form) {
+                return Some(form.len());
+            }
+        }
+        None
+    };
+    if let Some(end) = dirname(t) {
+        return t.get(end..);
+    }
+    // `$(cd "$(dirname "$0")" && pwd)`, `$(cd -- … &> /dev/null && pwd)`.
+    let r = t.strip_prefix("$(cd ")?;
+    let r = r.strip_prefix("-- ").unwrap_or(r);
+    let end = dirname(r)?;
+    let after = r.get(end..)?;
+    for tail in [
+        " && pwd)",
+        "; pwd)",
+        " &>/dev/null && pwd)",
+        " &> /dev/null && pwd)",
+        " >/dev/null && pwd)",
+        " > /dev/null && pwd)",
+        " >/dev/null 2>&1 && pwd)",
+        " > /dev/null 2>&1 && pwd)",
+        " && pwd -P)",
+    ] {
+        if let Some(rest) = after.strip_prefix(tail) {
+            return Some(rest);
+        }
+    }
+    None
+}
+
 /// Expand the first unquoted `{a,b}` group: `pre{a,b}post` → `prea`, `preb`.
 fn expand_braces(text: String, quoted: bool) -> Vec<String> {
     if quoted {
@@ -1507,7 +1617,25 @@ impl Shell<'_, '_> {
         if nested && let Some(own) = self.out.own.as_mut() {
             own.enter_nested();
         }
+        // Nested code runs in a shell of its own: its `cd` stays there.
+        let saved = (depth > 0).then(|| {
+            (
+                self.out.here.clone(),
+                std::mem::take(&mut self.fallback),
+                std::mem::take(&mut self.parens),
+                self.vars.get("PWD").cloned(),
+            )
+        });
         self.script_lexed(lexed, depth);
+        if let Some((here, fallback, parens, pwd)) = saved {
+            self.out.here = here;
+            self.fallback = fallback;
+            self.parens = parens;
+            match pwd {
+                Some(p) => self.vars.insert("PWD".into(), p),
+                None => self.vars.remove("PWD"),
+            };
+        }
         if nested && let Some(own) = self.out.own.as_mut() {
             own.leave_nested();
         }
@@ -1583,6 +1711,7 @@ impl Shell<'_, '_> {
                         self.assignments(&stages);
                     }
                     self.pipeline(stages, &lexed.heredocs, depth);
+                    self.cwd_separator(sep);
                     if depth == 0 {
                         self.separator(sep);
                     }
@@ -1595,6 +1724,15 @@ impl Shell<'_, '_> {
             self.assignments(&pipeline);
         }
         self.pipeline(pipeline, &lexed.heredocs, depth);
+        // Substitutions are parsed last, from every folder the command was
+        // in: they may have run before or after a `cd`.
+        let pending = std::mem::take(&mut self.pending);
+        let or_pending = std::mem::take(&mut self.or_pending);
+        if !self.errexit {
+            self.fallback.extend(pending);
+        }
+        self.fallback.extend(or_pending);
+        self.end_chain();
 
         for sub in lexed.subs.iter().chain(proc_subs.iter()) {
             self.script(sub, depth + 1);
@@ -1603,11 +1741,49 @@ impl Shell<'_, '_> {
 
     fn pipeline(&mut self, stages: Vec<Stage>, heredocs: &[String], depth: u8) {
         let mut programs: Vec<String> = Vec::new();
+        // Where each `cd` of the pipeline goes (OI-158).
+        let mut cds: Vec<Vec<Base>> = Vec::new();
+        let mut cds_sure = true;
+        let lead = stages.first().and_then(|s| {
+            s.words
+                .iter()
+                .find(|w| !RESERVED.contains(&w.as_str()) && !is_assignment(w))
+        });
+        // `cd x || exit`: if the `cd` fails, nothing more runs.
+        let or_pending = std::mem::take(&mut self.or_pending);
+        if !lead.is_some_and(|w| matches!(w.as_str(), "exit" | "return")) {
+            self.fallback.extend(or_pending);
+        }
+        if stages.len() == 1
+            && let Some(s) = stages.first()
+            && lead.is_some_and(|w| w == "set")
+        {
+            for w in s.words.iter().skip(1) {
+                if errexit_flag(w) {
+                    self.errexit = true;
+                } else if w.starts_with('+') && w.contains('e') {
+                    self.errexit = false;
+                }
+            }
+            if s.words
+                .windows(2)
+                .any(|p| matches!(p, [a, b] if a == "-o" && b == "errexit"))
+            {
+                self.errexit = true;
+            }
+            if s.words
+                .windows(2)
+                .any(|p| matches!(p, [a, b] if a == "+o" && b == "errexit"))
+            {
+                self.errexit = false;
+            }
+        }
         // Per stage: (program, reads its script from stdin).
         let mut progs: Vec<(String, bool)> = Vec::new();
         for (k, stage) in stages.iter().enumerate() {
             for target in &stage.redirects {
                 self.out.push_str(Fact::ShellRedirect, target, self.source);
+                self.moved_forms(Fact::ShellRedirect, target);
                 path::record(target, self.source, self.out);
             }
             let eff = self.unwrap(&stage.words);
@@ -1637,6 +1813,10 @@ impl Shell<'_, '_> {
             self.out
                 .push_str(Fact::ShellCommand, &eff.join(" "), self.source);
             let args = eff.get(1..).unwrap_or_default();
+            if let Some((to, sure)) = self.cd_target(&prog, args) {
+                cds.push(to);
+                cds_sure &= sure;
+            }
             if prog == "git" {
                 for form in git_forms(args) {
                     self.out.push_str(Fact::ShellGit, &form, self.source);
@@ -1659,22 +1839,7 @@ impl Shell<'_, '_> {
                 self.out.push_str(Fact::ShellCode, code, self.source);
             }
             if let Some(script) = script_operand(first, &prog, args) {
-                // `bash <(curl …)`: code from a substitution, already parsed
-                // as commands and counted as piped into an interpreter; not
-                // a file the hook could read.
-                let resolved = if script.starts_with("/dev/fd/") {
-                    ""
-                } else if script.contains(['$', '`']) {
-                    "?"
-                } else {
-                    script.as_str()
-                };
-                if !resolved.is_empty() {
-                    self.out.push_str(Fact::ShellScript, resolved, self.source);
-                }
-                if !resolved.is_empty() && resolved != "?" {
-                    self.script_env(script, &stage.words, eff.len());
-                }
+                self.script_file(script, &stage.words, eff.len());
             }
             self.embedded_sql(&prog, eff);
             self.nested(&prog, eff, depth);
@@ -1711,6 +1876,82 @@ impl Shell<'_, '_> {
             self.out
                 .push_str(Fact::ShellPipeline, &programs.join(" | "), self.source);
         }
+        // `cd x` on its own changes the folder for what comes next; if it
+        // fails, the rest of an `&&` chain is skipped. In a pipeline each
+        // stage is a subshell, except the last in zsh: the folder may or may
+        // not change.
+        if !cds.is_empty() {
+            let old = self.bases();
+            let mut new: Vec<Base> = cds.into_iter().flatten().collect();
+            if stages.len() > 1 {
+                new.extend(old);
+            } else if cds_sure || new.iter().all(|b| *b == Base::Unknown) {
+                // The script's own folder exists: this `cd` cannot fail. And
+                // after one to an unknown folder relative paths are
+                // unresolved anyway, so the folder before it adds nothing
+                // but stale guesses.
+            } else if self.in_list {
+                self.fallback.extend(old);
+            } else {
+                self.pending.extend(old);
+            }
+            self.set_here(new);
+        }
+    }
+
+    /// The script a stage runs (doc 22 §4): `shell.script` where the
+    /// command most likely is, `shell.script_maybe` in the other folders it
+    /// may be in after a `cd` (OI-158).
+    fn script_file(&mut self, script: &str, words: &[String], eff_len: usize) {
+        // `bash <(curl …)`: code from a substitution, already parsed as
+        // commands and counted as piped into an interpreter; not a file
+        // the hook could read.
+        if script.starts_with("/dev/fd/") {
+            return;
+        }
+        if script.contains(['$', '`']) {
+            self.out.push_str(Fact::ShellScript, "?", self.source);
+            return;
+        }
+        if self.out.here.is_empty() {
+            self.out.push_str(Fact::ShellScript, script, self.source);
+            let path = path::canonical(script, self.out.ctx);
+            self.script_env(&path, None, words, eff_len);
+            return;
+        }
+        // Each copy runs in the folder it was found from.
+        let mut seen: Vec<String> = Vec::new();
+        for (k, base) in self.out.here.clone().iter().enumerate() {
+            let p = path::canonical_in(script, base, self.out.ctx);
+            if seen.contains(&p) {
+                continue;
+            }
+            seen.push(p.clone());
+            let fact = if k == 0 {
+                Fact::ShellScript
+            } else {
+                Fact::ShellScriptMaybe
+            };
+            if p.starts_with('/') {
+                self.out.push_str(fact, &p, self.source);
+                self.script_env(&p, Some(base), words, eff_len);
+            } else if k == 0 {
+                self.out.push_str(Fact::ShellScript, "?", self.source);
+            }
+        }
+    }
+
+    /// After a `cd`, a relative path as a fact also gets its absolute forms,
+    /// so rules on `/etc/…` see `cd /etc && echo x > profile`.
+    fn moved_forms(&mut self, fact: Fact, word: &str) {
+        if self.out.here.is_empty() || word.starts_with('/') || word.contains(['$', '`']) {
+            return;
+        }
+        for p in path::here(word, self.out) {
+            if p.starts_with('/') && p != word {
+                self.out.push_str(fact, &p, self.source);
+            }
+        }
     }
 
     /// The variables a script this command runs is given (OI-156): every
@@ -1718,7 +1959,7 @@ impl Shell<'_, '_> {
     /// assignments (`DIR=~ bash x.sh`, `env DIR=~ bash x.sh`). Passing a
     /// value the script would not see is safe: a path outside the workspace
     /// is held, as typed; one inside is allowed, as an unknown one was.
-    fn script_env(&mut self, script: &str, words: &[String], eff_len: usize) {
+    fn script_env(&mut self, path: &str, cwd: Option<&Base>, words: &[String], eff_len: usize) {
         let mut env: BTreeMap<String, String> = self
             .vars
             .iter()
@@ -1738,12 +1979,19 @@ impl Shell<'_, '_> {
                 env.remove(name);
             }
         }
-        let path = super::path::canonical(script, self.out.ctx);
+        // After a `cd` the script runs in that folder (OI-158).
+        if let Some(base) = cwd {
+            let pwd = match base {
+                Base::At(dir) => dir.clone(),
+                Base::Unknown => "?".to_owned(),
+            };
+            env.insert("PWD".into(), pwd);
+        }
         if path.starts_with('/') {
             self.out
                 .facts
                 .script_env
-                .push((path, env.into_iter().collect()));
+                .push((path.to_owned(), env.into_iter().collect()));
         }
     }
 
@@ -1821,6 +2069,17 @@ impl Shell<'_, '_> {
                 _ => word.as_str(),
             };
             if path::looks_like_path(candidate) {
+                path::record(candidate, self.source, self.out);
+            } else if i > 0
+                && !self.out.here.is_empty()
+                && !url_program
+                && !candidate.is_empty()
+                && !candidate.starts_with('-')
+                && !candidate.contains(['=', '$', '`', ':'])
+            {
+                // After a `cd`, a bare name is most likely a file there
+                // (`cd ~/.ssh && cat id_ed25519`, OI-158). Before one it
+                // stays a word, as it always was.
                 path::record(candidate, self.source, self.out);
             }
             // curl and friends read a local file named after `@`:
@@ -1965,6 +2224,33 @@ impl Shell<'_, '_> {
         }
     }
 
+    /// Where the command is after `sep` (OI-158), at every depth: nested
+    /// code has its own folders.
+    fn cwd_separator(&mut self, sep: Sep) {
+        let pending = std::mem::take(&mut self.pending);
+        match sep {
+            Sep::And => self.fallback.extend(pending),
+            Sep::Or => self.or_pending = pending,
+            Sep::Seq | Sep::Background if self.errexit => {}
+            _ => self.fallback.extend(pending),
+        }
+        self.in_list = matches!(sep, Sep::And | Sep::Or);
+        match sep {
+            Sep::And => {}
+            Sep::Seq | Sep::Or | Sep::Background => self.end_chain(),
+            Sep::Open => {
+                let here = self.out.here.clone();
+                self.parens.push((here, std::mem::take(&mut self.fallback)));
+            }
+            Sep::Close => {
+                if let Some((here, fallback)) = self.parens.pop() {
+                    self.set_here(here);
+                    self.fallback = fallback;
+                }
+            }
+        }
+    }
+
     fn separator(&mut self, sep: Sep) {
         match sep {
             Sep::And => self.chain_len += 1,
@@ -1988,6 +2274,130 @@ impl Shell<'_, '_> {
                 }
             }
         }
+    }
+
+    /// The end of an `&&` chain: a `cd` in it may have failed, so what comes
+    /// next may run in the folder before it too.
+    fn end_chain(&mut self) {
+        if self.fallback.is_empty() {
+            return;
+        }
+        let mut all = self.out.here.clone();
+        all.append(&mut self.fallback);
+        self.set_here(all);
+    }
+
+    /// The folders the command may be in now, the context's `cwd` until a `cd`.
+    fn bases(&self) -> Vec<Base> {
+        if self.out.here.is_empty() {
+            vec![self.out.ctx.cwd.map_or(Base::Unknown, |c| {
+                Base::At(path::canonical(c, &super::Context::default()))
+            })]
+        } else {
+            self.out.here.clone()
+        }
+    }
+
+    /// Set the folders, without repeats, at most [`MAX_BASES`]; `PWD` is
+    /// known only while there is one known folder.
+    fn set_here(&mut self, bases: Vec<Base>) {
+        let mut out: Vec<Base> = Vec::new();
+        for b in bases {
+            if !out.contains(&b) {
+                out.push(b);
+            }
+        }
+        if out.len() > MAX_BASES {
+            out.truncate(MAX_BASES - 1);
+            if !out.contains(&Base::Unknown) {
+                out.push(Base::Unknown);
+            }
+        }
+        match out.as_slice() {
+            [Base::At(dir)] => {
+                self.vars.insert("PWD".into(), dir.clone());
+            }
+            [] => match self.out.ctx.cwd {
+                Some(c) => {
+                    self.vars.insert("PWD".into(), c.to_owned());
+                }
+                None => {
+                    self.vars.remove("PWD");
+                }
+            },
+            _ => {
+                self.vars.remove("PWD");
+            }
+        }
+        self.out.here = out;
+    }
+
+    /// Where `cd`, `pushd` or `popd` with these arguments goes from each
+    /// folder the command may be in (OI-158), and whether it cannot fail
+    /// (the script's own folder). `None` for another program.
+    fn cd_target(&self, prog: &str, args: &[String]) -> Option<(Vec<Base>, bool)> {
+        if !matches!(prog, "cd" | "pushd" | "popd" | "chdir") {
+            return None;
+        }
+        let operands: Vec<&String> = args
+            .iter()
+            .skip_while(|a| a.starts_with('-') && a.len() > 1 && *a != "--")
+            .skip_while(|a| *a == "--")
+            .collect();
+        let own = operands
+            .first()
+            .is_some_and(|t| t.contains(['$', '`']) && self.script_dir(t).is_some());
+        let target: Option<String> = match (prog, operands.first()) {
+            ("popd", _) => None,
+            ("pushd", None) => None,
+            (_, None) => self.out.ctx.home.map(str::to_owned),
+            (_, Some(t)) if t.as_str() == "-" || t.starts_with('+') => None,
+            (_, Some(t)) if t.contains(['$', '`']) => self.script_dir(t),
+            (_, Some(t)) => Some((*t).clone()),
+        };
+        let Some(t) = target else {
+            return Some((vec![Base::Unknown], false));
+        };
+        Some((
+            self.bases()
+                .iter()
+                .map(|b| {
+                    let c = path::canonical_in(&t, b, self.out.ctx);
+                    if c.starts_with('/') {
+                        Base::At(c)
+                    } else {
+                        Base::Unknown
+                    }
+                })
+                .collect(),
+            // Folders that exist: the script's own and its parents, a
+            // parent (`..`), `/` and home.
+            own || t == "/"
+                || t == "~"
+                || self.out.ctx.home.is_some_and(|h| t == h)
+                || t.split('/').all(|p| matches!(p, ".." | "." | "")),
+        ))
+    }
+
+    /// In a script, the script's own folder named the usual ways
+    /// (`$(dirname "$0")`, `${BASH_SOURCE[0]%/*}`, `$(cd "$(dirname
+    /// "$0")" && pwd)`), with what follows it (`/..`).
+    fn script_dir(&self, t: &str) -> Option<String> {
+        if !self.out.in_script() {
+            return None;
+        }
+        let script = self.source.strip_prefix("script:")?;
+        let dir = script.rsplit_once('/').map(|(d, _)| d)?;
+        let flat: String = t.chars().filter(|c| !matches!(c, '"' | '\'')).collect();
+        let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+        let rest = script_dir_rest(&flat)?;
+        let dir = match (dir, self.out.ctx.cwd) {
+            ("", _) => "/".to_owned(),
+            (d, _) if d.starts_with('/') => d.to_owned(),
+            (d, Some(cwd)) => format!("{cwd}/{d}"),
+            (_, None) => return None,
+        };
+        Some(format!("{dir}{rest}"))
     }
 
     /// Forget every assigned variable; only the context's `HOME` and `PWD`
@@ -2046,13 +2456,14 @@ impl Shell<'_, '_> {
             _ => return,
         };
         for t in &targets {
-            let c = path::canonical(t, self.out.ctx);
-            self.out.push_str(Fact::ShellDeleteTarget, &c, self.source);
+            for c in path::here(t, self.out) {
+                self.out.push_str(Fact::ShellDeleteTarget, &c, self.source);
+            }
         }
         // `find -delete` with no start path searches the cwd.
-        let in_ws = |sh: &Self, t: &str| path::is_inside(t, sh.out.ctx) || sh.out.is_own(t);
+        let in_ws = |sh: &Self, t: &str| path::is_inside_here(t, sh.out) || sh.out.is_own(t);
         let inside = if targets.is_empty() {
-            prog == "find" && path::is_inside(".", self.out.ctx)
+            prog == "find" && path::is_inside_here(".", self.out)
         } else {
             targets.iter().all(|t| in_ws(self, t))
         };
@@ -2062,7 +2473,15 @@ impl Shell<'_, '_> {
         if !inside
             && !targets.is_empty()
             && self.out.in_script()
-            && targets.iter().all(|t| in_ws(self, t) || unresolved(t))
+            && targets.iter().all(|t| {
+                in_ws(self, t)
+                    || unresolved(t)
+                    // After a `cd` to an unknown folder (OI-158).
+                    || (!self.out.here.is_empty()
+                        && path::here(t, self.out)
+                            .iter()
+                            .all(|c| c.starts_with('$') || path::is_inside(c, self.out.ctx)))
+            })
         {
             self.out.push(
                 Fact::ShellDeleteUnresolved,
@@ -2106,6 +2525,7 @@ impl Shell<'_, '_> {
         };
         for t in targets.iter().filter(|t| !t.is_empty()) {
             self.out.push_str(Fact::ShellWriteTarget, t, self.source);
+            self.moved_forms(Fact::ShellWriteTarget, t);
         }
     }
 

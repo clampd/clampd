@@ -265,3 +265,61 @@ fn an_approval_covers_the_script_as_it_was() {
     fs::write(h.project.join("c.sh"), creds).unwrap();
     assert!(code_in(&bash(&mut h, "bash c.sh")).is_none());
 }
+
+fn paths(h: &H) -> Vec<(String, String)> {
+    last_decision(h).meta["scripts"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|s| {
+                    (
+                        s["path"].as_str().unwrap().to_owned(),
+                        s["state"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_script_after_cd_is_read_where_it_runs() {
+    // OI-158: 0.3.10 and 0.3.11 looked for `build.sh` where the call
+    // started and held it as missing.
+    let mut h = h();
+    let sub = h.project.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(sub.join("build.sh"), "echo building\n./step.sh\n").unwrap();
+    fs::write(sub.join("step.sh"), "rm -rf ../../outside\n").unwrap();
+    let r = bash(&mut h, "cd sub && ./build.sh");
+    let s = |n: &str| sub.join(n).display().to_string();
+    assert_eq!(
+        paths(&h),
+        [
+            (s("build.sh"), "unknown_origin".to_owned()),
+            (s("step.sh"), "unknown_origin".to_owned())
+        ]
+    );
+    // The nested script ran in `sub` too: its `../..` is outside.
+    assert!(denied(&r), "{}", r.stdout);
+
+    // `;`: the `cd` may fail, and `./build.sh` here is missing: nothing
+    // runs there, so nothing is unread. (A new session: the one above was
+    // refused.)
+    let mut h = self::h();
+    let sub = h.project.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(sub.join("build.sh"), "echo building\n./step.sh\n").unwrap();
+    fs::write(sub.join("step.sh"), "echo ok\n").unwrap();
+    let r = bash(&mut h, "cd sub; ./build.sh");
+    assert!(!denied(&r), "{} {:?}", r.stdout, paths(&h));
+    assert_eq!(states(&h), ["unknown_origin", "unknown_origin"]);
+    // But one that is there is read.
+    fs::write(h.project.join("build.sh"), "rm -rf \"$HOME\"\n").unwrap();
+    let r = bash(&mut h, "cd sub; ./build.sh");
+    assert!(denied(&r), "{}", r.stdout);
+    assert!(paths(&h).contains(&(
+        h.project.join("build.sh").display().to_string(),
+        "unknown_origin".to_owned()
+    )));
+}
