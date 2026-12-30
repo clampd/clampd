@@ -54,7 +54,7 @@ The `clampd policy` commands run the same engine the hook will run, on your mach
 ```sh
 cargo build --release -p clampd
 ./target/release/clampd policy lint                 # compile strictly; find guardrails and detectors that can never fire
-./target/release/clampd policy test --mode ci       # run every pack's attack and benign fixtures
+./target/release/clampd policy test --mode ci       # run the loaded packs' attack and benign fixtures (the CI pack is loaded only in a CI run)
 ./target/release/clampd policy simulate             # replay this project's Claude Code sessions: what would have been held or denied?
 ./target/release/clampd policy simulate calls.jsonl --against-profile strict.toml --redact
 ```

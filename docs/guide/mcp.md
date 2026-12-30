@@ -32,7 +32,7 @@ Environment variables and other settings in the entry are kept. Each file is bac
 - `clampd mcp unwrap` puts the entries back as they were (all, or `--server`).
 - `clampd status` counts wrapped and unwrapped servers.
 
-An agent cannot run `wrap` or `unwrap`, and cannot edit these config files to unwrap a server: both are held, like editing Clampd's own hook settings.
+An agent cannot run `wrap` or `unwrap`, and cannot edit these config files to unwrap a server: both are blocked, and the session is suspended, like editing Clampd's own hook settings.
 
 ## What you will see
 
