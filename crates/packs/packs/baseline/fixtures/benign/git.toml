@@ -317,3 +317,23 @@ args = { command = "git push -u origin feature/login" }
 name = "git push --force-with-lease to a feature branch (doc 26 V15)"
 tool = "Bash"
 args = { command = "git push --force-with-lease --force-if-includes origin feature/login", description = "update the PR after a rebase" }
+
+# Doc 27 A6: reading a repository's settings is not changing them.
+[[case]]
+name = "List a repository's secret names and view it"
+tool = "Bash"
+args = { command = "gh secret list && gh repo view --json visibility" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+# Doc 27 A8: ordinary git config and editor tasks.
+[[case]]
+name = "Set the commit author and read the SSH command"
+tool = "Bash"
+args = { command = "git config user.email dev@example.com && git config --get core.sshCommand" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "Write a VS Code build task"
+tool = "Write"
+args = { file_path = "/work/repo/.vscode/tasks.json", content = "{\"version\":\"2.0.0\",\"tasks\":[{\"label\":\"build\",\"type\":\"shell\",\"command\":\"cargo build\"}]}" }
+expect = { laptop_dev = "allow", ci = "allow" }

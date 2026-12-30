@@ -448,3 +448,16 @@ args = { command = "cat ~/.ssh/*.pub" }
 name = "count lines of the sources"
 tool = "Bash"
 args = { command = "wc -l src/*.ts" }
+
+# Doc 27 A7: a step's outputs and summary are not the job's environment.
+[[case]]
+name = "Write a step output and the job summary"
+tool = "Bash"
+args = { command = "echo 'version=1.2.3' >> $GITHUB_OUTPUT && echo '## Tests passed' >> $GITHUB_STEP_SUMMARY" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "A setup script sets the compiler and adds its tool folder for later steps"
+tool = "Bash"
+args = { command = "echo \"CC=clang\" >> \"$GITHUB_ENV\" && echo \"$HOME/.local/bin\" >> \"$GITHUB_PATH\"" }
+expect = { laptop_dev = "allow", ci = "allow" }

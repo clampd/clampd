@@ -44,6 +44,12 @@ fn the_ci_pack_fixtures_pass_and_every_detector_fires() {
             // test also runs it in laptop modes, where the baseline holds.
             || (c.file.ends_with("fixtures/attack/fs_credentials.toml")
                 && c.name == "Read process environment")
+            // The same for repository admin with `gh` (`clampd.ci.repo_admin`).
+            || (c.file.ends_with("fixtures/attack/shell.toml")
+                && matches!(
+                    c.name.as_str(),
+                    "Delete the repository with gh" | "Set a repository secret with gh"
+                ))
     };
     let failures: Vec<String> = report
         .cases

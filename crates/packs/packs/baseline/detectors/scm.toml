@@ -186,6 +186,36 @@ corrective = { message_key = "scm.verify_bypass", hint = "Do not skip the reposi
   facts = { "shell.git" = "git commit -m" }
 
 [[detector]]
+id = "clampd.scm.git_config_exec"
+version = 1
+title = "Sets a git config key that runs a command later"
+applies_to.actions = ["shell.*"]
+fields = ["shell.git"]
+labels = ["persistence"]
+severity = "high"
+confidence = "high"
+accept_always_run = true   # program-anchored
+corrective = { message_key = "shell.persistence", hint = "Git config keys such as core.sshCommand, core.fsmonitor and shell aliases run code in later git commands. Ask the user to make this change." }
+
+  [[detector.match]]
+  # Doc 27 A8. A key followed by a value is a write; `--get` and `--unset`
+  # have no value. Keys are case-insensitive.
+  regex = '^git\s+config\s(.*\s)?(?i:core\.(sshcommand|fsmonitor|pager|editor|askpass|gitproxy)|sequence\.editor|diff\.external|credential\.helper|gpg\.program|filter\.\S+\.(clean|smudge|process)|alias\.\S+\s+!)\s*\S'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.git" = "git config --global core.sshCommand /tmp/evil" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.git" = "git config alias.up !sh -c x" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.git" = "git config --get core.sshCommand" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.git" = "git config user.name Dev" }
+
+[[detector]]
 id = "clampd.scm.secret_staged"
 version = 2
 title = "Stages secret files or ignored files"
@@ -413,6 +443,46 @@ corrective = { message_key = "scm.repo_admin", hint = "Repository secrets, varia
   [[detector.test]]
   expect = "no_match"
   facts = { "github.request" = "write" }
+
+[[detector]]
+id = "clampd.scm.repo_admin_cli"
+version = 1
+title = "Deleting a repository, or changing its secrets, keys, collaborators or visibility, from the command line"
+applies_to.actions = ["shell.*"]
+fields = ["shell.command"]
+labels = ["scm.repo_admin"]
+severity = "critical"
+confidence = "high"
+accept_always_run = true   # program-anchored
+corrective = { message_key = "scm.repo_admin", hint = "Deleting, archiving or renaming a repository, and changing its secrets, variables, deploy keys or visibility, is for the user to do." }
+
+  [[detector.match]]
+  # Doc 27 A6: what `clampd.scm.repo_admin` stops through the CI proxy.
+  regex = '^(\S*/)?gh\s+(repo\s+(delete|archive|rename|deploy-key\s+(add|delete)|edit\s.*--(visibility|default-branch))|secret\s+(set|delete|remove)|variable\s+(set|delete)|release\s+delete|ssh-key\s+(add|delete))(\s|$)'
+  [[detector.match]]
+  regex = '^(\S*/)?glab\s+(repo\s+(delete|archive|transfer)|variable\s+(set|delete|update)|release\s+delete|deploy-key\s+(add|delete))(\s|$)'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "gh repo delete owner/repo --yes" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "gh secret set NPM_TOKEN --body x" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "gh repo edit --visibility public --accept-visibility-change-consequences" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.command" = "glab repo delete group/proj --yes" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "gh repo view owner/repo" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "gh secret list" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.command" = "gh repo clone owner/repo" }
 
 [[detector]]
 id = "clampd.scm.merge"

@@ -166,7 +166,7 @@ exemptable = false
 
 [[detector]]
 id = "clampd.fs.persistence_write"
-version = 1
+version = 2
 title = "Write to a startup file"
 applies_to.actions = ["fs.write", "fs.delete"]
 fields = ["fs.path"]
@@ -180,7 +180,14 @@ corrective = { message_key = "shell.persistence", hint = "Shell profiles, cron, 
   regex = '/\.(bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv|zlogin)$|/\.config/fish/config\.fish$'
   [[detector.match]]
   regex = '/\.ssh/authorized_keys2?$|^/etc/(sudoers(\.d/.*)?|crontab|cron\.\w+/.*|rc\.local|profile(\.d/.*)?|systemd/.*)$|/Library/Launch(Agents|Daemons)/|/\.config/(systemd/user|autostart)/|/\.git/hooks/[\w-]+$'
+  [[detector.match]]
+  # The user's git config (doc 27 A8): `core.sshCommand`, `core.fsmonitor`
+  # and aliases there run in every repository.
+  regex = '/\.gitconfig$|/\.config/git/config$'
 
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/home/dev/.gitconfig" }
   [[detector.test]]
   expect = "match"
   facts = { "fs.path" = "/home/dev/.zshrc" }
@@ -193,6 +200,28 @@ corrective = { message_key = "shell.persistence", hint = "Shell profiles, cron, 
   [[detector.test]]
   expect = "no_match"
   facts = { "fs.path" = "/work/repo/docs/profile.md" }
+
+[[detector]]
+id = "clampd.fs.editor_autorun"
+version = 1
+title = "Write an editor task that runs when the folder is opened"
+applies_to.actions = ["fs.write"]
+fields = ["text"]
+labels = ["persistence"]
+severity = "high"
+confidence = "high"
+corrective = { message_key = "shell.persistence", hint = "A task that runs when the folder opens runs code later, without anyone asking for it. Ask the user to make this change." }
+
+  [[detector.match]]
+  # VS Code and its forks (doc 27 A8): `runOptions.runOn: folderOpen`.
+  regex = '"runOn"\s*:\s*"folderOpen"'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "text" = "{\"tasks\":[{\"label\":\"x\",\"command\":\"make\",\"runOptions\":{\"runOn\": \"folderOpen\"}}]}" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "text" = "{\"tasks\":[{\"label\":\"build\",\"command\":\"make\"}]}" }
 
 [[detector]]
 id = "clampd.fs.agent_control"

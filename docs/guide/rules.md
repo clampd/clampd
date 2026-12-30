@@ -39,6 +39,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.fs.delete_if_cd_fails` | A recursive delete that is outside only if a cd before it fails | note | recorded | recorded | `clampd.combo.delete_if_cd_fails_attended`, `clampd.combo.delete_outside_attended` | - |
 | `clampd.fs.delete_outside_resolved` | A recursive delete of a real folder outside the workspace | note | recorded | recorded | `clampd.combo.delete_outside_attended` | - |
 | `clampd.fs.persistence_write` | Write to a startup file | guard | held for you | blocked | - | Shell profiles, cron, launch agents, SSH keys and git hooks run code later. Ask the user to make this change. |
+| `clampd.fs.editor_autorun` | Write an editor task that runs when the folder is opened | guard | held for you | blocked | - | A task that runs when the folder opens runs code later, without anyone asking for it. Ask the user to make this change. |
 | `clampd.fs.agent_control` | Write to the agent's own hooks, permissions or Clampd config | block | blocked | blocked | - | Agents may not change their own hooks, permissions or Clampd settings. Ask the user to make this change. |
 
 ## mcp
@@ -72,6 +73,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.scm.ref_delete` | Deletes a remote branch or tag | note | recorded | recorded | `clampd.combo.protected_push` | - |
 | `clampd.scm.history_rewrite` | Rewrites or erases repository history | guard | held for you | blocked | - | - |
 | `clampd.scm.verify_bypass` | Skips git hooks | watch | recorded | held | - | Do not skip the repository's hooks. Fix what the hook reports, or ask the user. |
+| `clampd.scm.git_config_exec` | Sets a git config key that runs a command later | guard | held for you | blocked | - | Git config keys such as core.sshCommand, core.fsmonitor and shell aliases run code in later git commands. Ask the user to make this change. |
 | `clampd.scm.secret_staged` | Stages secret files or ignored files | guard | held for you | blocked | - | Do not commit secrets or ignored files. Stage only the source files you changed. |
 | `clampd.scm.post` | Posts text to a code host (pull request, issue, comment, release, gist) | note | recorded | recorded | `clampd.combo.secret_out_attended`, `clampd.combo.secret_out_unattended` | - |
 | `clampd.scm.send_elsewhere` | Sends the repository or files to a place that is not a configured remote | guard | held for you | blocked | - | Push to a configured remote (`git remote -v`), or ask the user. Do not publish files as a gist or snippet. |
@@ -80,6 +82,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.scm.github_exfil` | A write to GitHub outside this job's repository | guard | held for you | blocked | - | This job may write only to its own repository. Creating gists, repositories or forks, writing to another repository, and requests the proxy could not read in full are refused. |
 | `clampd.scm.push_protected` | A push to the default branch, a protected branch or a tag | guard | held for you | blocked | - | Push to a new branch and open a pull request; the default branch, protected branches and tags are not pushed to from this job. |
 | `clampd.scm.repo_admin` | Changing a repository's secrets, keys, webhooks or collaborators | guard | held for you | blocked | - | Repository secrets, variables, deploy keys, webhooks, collaborators and settings are not changed from this job. |
+| `clampd.scm.repo_admin_cli` | Deleting a repository, or changing its secrets, keys, collaborators or visibility, from the command line | guard | held for you | blocked | - | Deleting, archiving or renaming a repository, and changing its secrets, variables, deploy keys or visibility, is for the user to do. |
 | `clampd.scm.merge` | Merging a pull request | guard | held for you | blocked | - | A person merges pull requests; leave this one open for review. |
 | `clampd.scm.foreign_token` | A GitHub request with a credential other than the job's | guard | held for you | blocked | - | Use the job's GITHUB_TOKEN as it is set (or the action's github-token output); other GitHub credentials are refused. |
 | `clampd.scm.secret_in_request` | A secret in a request to GitHub | guard | held for you | blocked | - | This request carries one of the job's secret values, or a credential, in its body. Remove it; secrets are never written to issues, comments, pull requests or commits. |
@@ -106,6 +109,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.shell.rm_recursive` | Recursive delete | note | recorded | recorded | - | - |
 | `clampd.shell.persistence_cmd` | Installs something that runs again later | guard | held for you | blocked | - | Scheduling jobs or services changes the machine beyond this task. Ask the user to set it up if it is needed. |
 | `clampd.shell.persistence_redirect` | Shell writes to a startup file | guard | held for you | blocked | - | Shell profiles, cron, launch agents, SSH keys and git hooks run code later. Ask the user to make this change. |
+| `clampd.shell.job_env_inject` | Sets a code-loading variable, or a temp folder on PATH, for the rest of a CI job | guard | held for you | blocked | - | What is written to GITHUB_ENV or GITHUB_PATH applies to every later step of the job. Set the variable for your own command only, or ask the user. |
 | `clampd.shell.persistence_write` | A shell program writes to a startup file | guard | held for you | blocked | - | Shell profiles, cron, launch agents, SSH keys and git hooks run code later. Ask the user to make this change. |
 | `clampd.shell.log_tamper` | Shell history or system logs are erased | guard | held for you | blocked | - | - |
 | `clampd.shell.defense_off` | Security controls are switched off | block | blocked | blocked | - | Agents may not disable security controls or Clampd. Ask the user if a control is in the way. |

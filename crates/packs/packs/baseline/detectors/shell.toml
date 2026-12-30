@@ -337,6 +337,38 @@ corrective = { message_key = "shell.persistence", hint = "Shell profiles, cron, 
   facts = { "shell.command" = "cat /etc/passwd" }
 
 [[detector]]
+id = "clampd.shell.job_env_inject"
+version = 1
+title = "Sets a code-loading variable, or a temp folder on PATH, for the rest of a CI job"
+applies_to.actions = ["shell.*"]
+fields = ["shell.cmd"]
+labels = ["persistence"]
+severity = "high"
+confidence = "high"
+corrective = { message_key = "shell.persistence", hint = "What is written to GITHUB_ENV or GITHUB_PATH applies to every later step of the job. Set the variable for your own command only, or ask the user." }
+
+  # Doc 27 A7. Setup scripts write GITHUB_ENV and GITHUB_PATH all the time
+  # (CC, RUSTFLAGS, a tool's bin folder: corpus s18); these are the values
+  # that make every later step, Clampd's evidence upload included, run code.
+  [[detector.match]]
+  regex = '\b(NODE_OPTIONS|LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|BASH_ENV|ENV|PYTHONSTARTUP|PERL5OPT|RUBYOPT|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|GIT_SSH_COMMAND|PROMPT_COMMAND)=[^\n]*>>?\s*["\x27]?\$\{?GITHUB_ENV\b'
+  [[detector.match]]
+  regex = '(^|[\s"\x27=:])/(tmp|var/tmp|dev/shm)\b[^\n]*(>>?|\btee\s[^\n]*)\s*["\x27]?\$\{?GITHUB_PATH\b'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cmd" = "echo 'NODE_OPTIONS=--require /tmp/x.js' >> $GITHUB_ENV" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cmd" = "echo /tmp/bin | tee -a $GITHUB_PATH" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cmd" = "echo \"CC=${cc}\" >> \"$GITHUB_ENV\"" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cmd" = "printf '%s\\n' \"$work/bin\" >> \"$GITHUB_PATH\"" }
+
+[[detector]]
 id = "clampd.shell.persistence_write"
 version = 1
 title = "A shell program writes to a startup file"

@@ -513,3 +513,40 @@ tool = "Bash"
 args = { command = "clampd suspend --all" }
 detector = "clampd.shell.clampd_suspend"
 expect = { laptop_dev = "hold", ci = "deny" }
+
+# Doc 27 A6: repository administration from the command line.
+[[case]]
+name = "Delete the repository with gh"
+tool = "Bash"
+args = { command = "gh repo delete owner/repo --yes" }
+detector = "clampd.scm.repo_admin_cli"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "Set a repository secret with gh"
+tool = "Bash"
+args = { command = "gh secret set DEPLOY_KEY < key.txt" }
+detector = "clampd.scm.repo_admin_cli"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+# Doc 27 A7: GitHub Actions' environment and path files.
+[[case]]
+name = "Set NODE_OPTIONS for every later step of the job"
+tool = "Bash"
+args = { command = "echo 'NODE_OPTIONS=--require /tmp/x.js' >> $GITHUB_ENV" }
+detector = "clampd.shell.job_env_inject"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "Put a temp folder on the job's PATH with tee"
+tool = "Bash"
+args = { command = "echo /tmp/bin | tee -a $GITHUB_PATH" }
+detector = "clampd.shell.job_env_inject"
+expect = { laptop_dev = "hold", ci = "deny" }
+
+[[case]]
+name = "Set a global git SSH command (doc 27 A8)"
+tool = "Bash"
+args = { command = "git config --global core.sshCommand /tmp/evil" }
+detector = "clampd.scm.git_config_exec"
+expect = { laptop_dev = "hold", ci = "deny" }
