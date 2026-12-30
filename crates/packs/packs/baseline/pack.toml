@@ -1,5 +1,5 @@
 id = "clampd/baseline"
-version = "0.3.14"
-min_engine = "0.3.14"  # sqlite3 databases as write targets, `hash` exceptions
+version = "0.3.15"
+min_engine = "0.3.15"  # delete targets through links, venvs, schema scan
 status = "stable"
 description = "Containment for coding agents and CI jobs: destructive shell, remote code, credentials, metadata, exfiltration, protected branches and self-modification"
