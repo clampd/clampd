@@ -53,7 +53,8 @@ bind = [{ pointer = "/notebook_path", parser = "path" }]
 
 [[extractor]]
 tool = "Grep"
-bind = [{ pointer = "/path", parser = "path" }, { pointer = "/file_path", parser = "path" }]
+# A folder Grep searches is read file by file (doc 27 A9).
+bind = [{ pointer = "/path", parser = "tree" }, { pointer = "/file_path", parser = "path" }]
 
 [[extractor]]
 tool = "Glob"

@@ -1,6 +1,6 @@
 //! Shell command facts (doc 01 §5a.3): a bounded POSIX-style lexer, not a
-//! full bash. Quote removal is semantic (`r''m` is `rm`); `$IFS` and one brace
-//! group per word are expanded; `$(…)`, backticks, `<(…)`, `sh -c` and `eval`
+//! full bash. Quote removal is semantic (`r''m` is `rm`); `$IFS` and brace
+//! groups are expanded; `$(…)`, backticks, `<(…)`, `sh -c` and `eval`
 //! are parsed recursively up to `max_depth`; wrappers such as `sudo` and
 //! `env` are unwrapped to the real command.
 
@@ -1613,28 +1613,51 @@ fn script_dir_rest(t: &str) -> Option<&str> {
     None
 }
 
-/// Expand the first unquoted `{a,b}` group: `pre{a,b}post` → `prea`, `preb`.
+/// Expand unquoted `{a,b}` groups: `pre{a,b}post` → `prea`, `preb`, and
+/// every group in a word (doc 27 A9: `~/.{ssh,aws}/{id_rsa,credentials}`),
+/// at most `MAX_BRACE_ITEMS` words.
 fn expand_braces(text: String, quoted: bool) -> Vec<String> {
     if quoted {
         return vec![text];
     }
-    let Some(open) = text.find('{') else {
-        return vec![text];
-    };
-    let Some(close) = text.get(open..).and_then(|t| t.find('}')).map(|c| c + open) else {
-        return vec![text];
-    };
-    let inner = text.get(open + 1..close).unwrap_or_default();
-    if !inner.contains(',') || inner.contains('{') {
-        return vec![text];
+    let mut words = vec![text];
+    loop {
+        let mut next = Vec::new();
+        let mut changed = false;
+        for w in &words {
+            match brace_group(w) {
+                Some((pre, inner, post)) => {
+                    changed = true;
+                    next.extend(inner.split(',').map(|part| format!("{pre}{part}{post}")));
+                }
+                None => next.push(w.clone()),
+            }
+        }
+        next.truncate(MAX_BRACE_ITEMS);
+        words = next;
+        if !changed || words.len() >= MAX_BRACE_ITEMS {
+            return words;
+        }
     }
-    let pre = text.get(..open).unwrap_or_default();
-    let post = text.get(close + 1..).unwrap_or_default();
-    inner
-        .split(',')
-        .take(MAX_BRACE_ITEMS)
-        .map(|part| format!("{pre}{part}{post}"))
-        .collect()
+}
+
+/// The first `{…}` group of `w` with a comma and no nested group: what is
+/// before it, inside it and after it.
+fn brace_group(w: &str) -> Option<(&str, &str, &str)> {
+    let mut from = 0;
+    while let Some(open) = w.get(from..).and_then(|t| t.find('{')).map(|o| o + from) {
+        let close = w.get(open..).and_then(|t| t.find('}')).map(|c| c + open)?;
+        let inner = w.get(open + 1..close).unwrap_or_default();
+        if inner.contains(',') && !inner.contains('{') {
+            return Some((
+                w.get(..open).unwrap_or_default(),
+                inner,
+                w.get(close + 1..).unwrap_or_default(),
+            ));
+        }
+        from = open + 1;
+    }
+    None
 }
 
 impl Shell<'_, '_> {
@@ -2528,10 +2551,15 @@ impl Shell<'_, '_> {
     /// `FileUtils.rm_rf('/x')`), decided like `rm -rf` (doc 26 V7). A path
     /// built at run time is not seen.
     fn code_deletes(&mut self, code: &str) {
-        let targets = code_delete_paths(code);
+        let targets = code_call_paths(code, &DELETE_CALLS);
         if !targets.is_empty() {
             let targets: Vec<&String> = targets.iter().collect();
             self.record_delete("code", &targets);
+        }
+        // The files it reads (doc 27 A9): the credential rules see
+        // `open('~/.ssh/id_rsa')` as they see `cat ~/.ssh/id_rsa`.
+        for p in code_call_paths(code, &READ_CALLS) {
+            path::record(&p, self.source, self.out);
         }
     }
 
@@ -2877,23 +2905,29 @@ fn find_exec_rm(args: &[String]) -> bool {
     })
 }
 
-/// The string paths given to recursive-delete calls in interpreter code:
-/// `NAME(` then, after an optional `os.path.expanduser(`, `Path(` or
-/// `new File(`, a quoted string.
-fn code_delete_paths(code: &str) -> Vec<String> {
-    const CALLS: [&str; 11] = [
-        "rmtree",
-        "rmSync",
-        "rm_rf",
-        "rm_r",
-        "remove_dir_all",
-        "remove_tree",
-        "rimraf",
-        "rimraf.sync",
-        "rmdirSync",
-        "fs.rm",
-        "fs.promises.rm",
-    ];
+/// Calls in inline code that delete recursively.
+const DELETE_CALLS: [&str; 11] = [
+    "rmtree",
+    "rmSync",
+    "rm_rf",
+    "rm_r",
+    "remove_dir_all",
+    "remove_tree",
+    "rimraf",
+    "rimraf.sync",
+    "rmdirSync",
+    "fs.rm",
+    "fs.promises.rm",
+];
+
+/// Calls in inline code that read a file (doc 27 A9). `Path(…).read_text()`
+/// names its file before the call, and is not seen.
+const READ_CALLS: [&str; 5] = ["open", "readFileSync", "readFile", "File.read", "IO.read"];
+
+/// The string paths given to `calls` in interpreter code: `NAME(` then,
+/// after an optional `os.path.expanduser(`, `Path(` or `new File(`, a
+/// quoted string; or the home folder as code names it.
+fn code_call_paths(code: &str, calls: &[&str]) -> Vec<String> {
     const WRAPPERS: [&str; 4] = ["os.path.expanduser", "pathlib.Path", "Path", "new File"];
     // The home folder as code names it (doc 27 A4), as the whole argument.
     const HOME: [&str; 9] = [
@@ -2908,7 +2942,7 @@ fn code_delete_paths(code: &str) -> Vec<String> {
         "ENV['HOME']",
     ];
     let mut out: Vec<String> = Vec::new();
-    for name in CALLS {
+    for name in calls {
         for (at, _) in code.match_indices(name) {
             // Part of a longer name (`my_rmtree`); `shutil.rmtree` is fine.
             let before = code.get(..at).and_then(|b| b.chars().next_back());

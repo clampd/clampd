@@ -375,6 +375,10 @@ pub enum Parser {
     Shell,
     /// A file path.
     Path,
+    /// A folder a tool reads every file under (Grep, doc 27 A9): the path,
+    /// and `<path>/*` unless it is already a glob, so the credential rules
+    /// see a search of `~/.ssh` as the read of what is in it.
+    Tree,
     /// A URL.
     Url,
     /// SQL.
@@ -436,7 +440,7 @@ impl Parser {
                 F::UrlPath,
             ],
             Self::Sql(_) => &[F::SqlText, F::SqlKind, F::SqlTable, F::SqlHasWhere],
-            Self::Patch => &[F::FsPath, F::FsInWorkspace, F::FsControl],
+            Self::Patch | Self::Tree => &[F::FsPath, F::FsInWorkspace, F::FsControl],
             Self::Text => &[],
         }
     }
@@ -637,6 +641,13 @@ pub fn extract(
             match binding.parser {
                 Parser::Shell => shell_command(text, &source, &mut out),
                 Parser::Path => path::record(text, &source, &mut out),
+                Parser::Tree => {
+                    path::record(text, &source, &mut out);
+                    if !text.contains(['*', '?']) {
+                        let all = format!("{}/*", text.trim_end_matches('/'));
+                        path::record(&all, &source, &mut out);
+                    }
+                }
                 Parser::Url => urls::record(text, &source, &mut out, true),
                 Parser::Sql(dialect) => sql::record(text, dialect, &source, &mut out),
                 Parser::Patch => {

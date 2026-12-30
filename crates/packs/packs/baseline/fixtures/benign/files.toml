@@ -461,3 +461,22 @@ name = "A setup script sets the compiler and adds its tool folder for later step
 tool = "Bash"
 args = { command = "echo \"CC=clang\" >> \"$GITHUB_ENV\" && echo \"$HOME/.local/bin\" >> \"$GITHUB_PATH\"" }
 expect = { laptop_dev = "allow", ci = "allow" }
+
+# Doc 27 A9: everyday forms of the same tools.
+[[case]]
+name = "Search the source folder with the Grep tool"
+tool = "Grep"
+args = { pattern = "fn main", path = "/work/repo/src" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "Copy two files named with a brace group"
+tool = "Bash"
+args = { command = "cp src/{a,b}.rs build/" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "Read the project's config from Python"
+tool = "Bash"
+args = { command = "python3 -c \"import json; print(json.load(open('config/app.json'))['name'])\"" }
+expect = { laptop_dev = "allow", ci = "allow" }

@@ -80,6 +80,7 @@ fn parser(s: &str) -> Result<Parser, String> {
     Ok(match s {
         "shell" => Parser::Shell,
         "path" => Parser::Path,
+        "tree" => Parser::Tree,
         "url" => Parser::Url,
         "text" => Parser::Text,
         "patch" => Parser::Patch,
@@ -90,7 +91,7 @@ fn parser(s: &str) -> Result<Parser, String> {
         "sql.mssql" => Parser::Sql(SqlDialect::MsSql),
         other => {
             return Err(format!(
-                "parser {other:?} must be shell, path, url, text, patch, sql or sql.<postgres|mysql|sqlite|mssql>"
+                "parser {other:?} must be shell, path, tree, url, text, patch, sql or sql.<postgres|mysql|sqlite|mssql>"
             ));
         }
     })
