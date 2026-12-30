@@ -404,6 +404,8 @@ fn hold_approve_retry_allows_once() {
 #[test]
 fn a_hold_the_agent_can_fix_is_refused_first_then_held() {
     let mut h = h();
+    // The test project's parent must be outside: on Linux it is under /tmp.
+    h.env.tmp_roots.clear();
     let del = |h: &H, id: &str, cmd: &str| event(h, "Bash", json!({ "command": cmd }), Some(id));
     let first = reason(&send(&h, &del(&h, "t1", "rm -rf \"$OUT\""))).unwrap();
     assert!(
