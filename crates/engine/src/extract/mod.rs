@@ -583,7 +583,7 @@ pub fn script_with_env(
             here: Vec::new(),
             script: true,
         };
-        out.push_str(Fact::ShellCode, text, &source);
+        shell::record_code(text, &source, &mut out);
         return out.facts;
     }
     // Pass 1 collects every assignment; pass 2 decides (doc 22 §10.2).

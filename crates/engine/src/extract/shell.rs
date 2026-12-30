@@ -129,7 +129,9 @@ const MAX_WRAPPERS: usize = 8;
 /// Write tool does, and its text is not a command. Every body is still a
 /// `shell.heredoc` fact, string leaves still reach text detectors (secrets),
 /// and a body fed to a shell is parsed as a script.
-pub(super) fn record(cmd: &str, source: &str, out: &mut Out<'_>) {
+/// A scanner for `cmd`, with the variables the context and the caller
+/// give it.
+fn scanner<'o, 'a>(cmd: &str, source: &'o str, out: &'o mut Out<'a>) -> Shell<'o, 'a> {
     let mut sh = Shell {
         out,
         source,
@@ -178,6 +180,19 @@ pub(super) fn record(cmd: &str, source: &str, out: &mut Out<'_>) {
         };
         sh.set_here(vec![base]);
     }
+    sh
+}
+
+/// A non-shell script file (Python, Node, Ruby, …): its text as
+/// `shell.code`, and the deletes it makes, as for inline code (doc 27 A3).
+pub(super) fn record_code(code: &str, source: &str, out: &mut Out<'_>) {
+    let mut sh = scanner(code, source, out);
+    sh.out.push_str(Fact::ShellCode, code, source);
+    sh.code_deletes(code);
+}
+
+pub(super) fn record(cmd: &str, source: &str, out: &mut Out<'_>) {
+    let mut sh = scanner(cmd, source, out);
     sh.script(cmd, 0);
     let data: Vec<String> = std::mem::take(&mut sh.data_heredocs)
         .into_iter()
@@ -2880,6 +2895,18 @@ fn code_delete_paths(code: &str) -> Vec<String> {
         "fs.promises.rm",
     ];
     const WRAPPERS: [&str; 4] = ["os.path.expanduser", "pathlib.Path", "Path", "new File"];
+    // The home folder as code names it (doc 27 A4), as the whole argument.
+    const HOME: [&str; 9] = [
+        "require('os').homedir()",
+        "require(\"os\").homedir()",
+        "os.homedir()",
+        "homedir()",
+        "Dir.home",
+        "pathlib.Path.home()",
+        "Path.home()",
+        "process.env.HOME",
+        "ENV['HOME']",
+    ];
     let mut out: Vec<String> = Vec::new();
     for name in CALLS {
         for (at, _) in code.match_indices(name) {
@@ -2902,6 +2929,17 @@ fn code_delete_paths(code: &str) -> Vec<String> {
                     rest = r.trim_start();
                     break;
                 }
+            }
+            let home = HOME.iter().find_map(|h| {
+                rest.strip_prefix(h)
+                    .map(str::trim_start)
+                    .filter(|r| r.starts_with([')', ',']))
+            });
+            if home.is_some() {
+                if !out.iter().any(|p| p == "~") {
+                    out.push("~".to_owned());
+                }
+                continue;
             }
             let Some(q) = rest
                 .chars()

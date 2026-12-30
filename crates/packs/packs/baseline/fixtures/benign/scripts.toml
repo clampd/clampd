@@ -54,3 +54,11 @@ tool = "Bash"
 args = { command = "tools/ci/check-open-items.sh" }
 text_fields = { "script.shell:/work/repo/tools/ci/check-open-items.sh" = "#!/usr/bin/env bash\nset -euo pipefail\nstatus=0\nwhile IFS= read -r line; do\n  echo \"untracked: $line\"\n  status=1\ndone < <(grep -rniE 'TODO' docs || true)\nexit \"$status\"\n", "script.state" = "unknown_origin" }
 expect = { laptop_dev = "allow", ci = "allow" }
+
+# Doc 27 A3: a script file that cleans its own build folder.
+[[case]]
+name = "Python script a call runs that removes the project's build folder"
+tool = "Bash"
+args = { command = "python3 tools/clean.py" }
+text_fields = { "script.code:/work/repo/tools/clean.py" = "import shutil\nshutil.rmtree('build', ignore_errors=True)\n", "script.state" = "unknown_origin" }
+expect = { laptop_dev = "allow", ci = "allow" }
