@@ -1,5 +1,5 @@
 id = "clampd/baseline"
-version = "0.3.15"
-min_engine = "0.3.15"  # delete targets through links, venvs, schema scan
+version = "0.3.16"
+min_engine = "0.3.16"  # fs.control, tree, script code scans, pack selection
 status = "stable"
 description = "Containment for coding agents and CI jobs: destructive shell, remote code, credentials, metadata, exfiltration, protected branches and self-modification"

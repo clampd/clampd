@@ -1,6 +1,6 @@
 id = "clampd/cloud"
 version = "0.1.0"
-min_engine = "0.3.15"  # shell.cloud, default (raised with the release)
+min_engine = "0.3.16"  # shell.cloud, default
 status = "stable"
 default = true
 description = "Destructive, privilege-changing and exposing aws, gcloud, az, kubectl, helm and terraform commands, and privileged Kubernetes manifests (doc 23 §5.3). On by default."

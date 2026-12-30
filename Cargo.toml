@@ -14,21 +14,21 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.15"
+version = "0.3.16"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
 repository = "https://github.com/clampd/clampd"
 
 [workspace.dependencies]
-clampd-contracts = { path = "crates/contracts", version = "=0.3.15" }
-clampd-packs = { path = "crates/packs", version = "=0.3.15" }
-clampd-policy = { path = "crates/policy", version = "=0.3.15" }
-clampd-engine = { path = "crates/engine", version = "=0.3.15" }
-clampd-hook = { path = "crates/hook", version = "=0.3.15" }
-clampd-local = { path = "crates/local", version = "=0.3.15" }
-clampd-mcp = { path = "crates/mcp", version = "=0.3.15" }
-clampd-proxy = { path = "crates/proxy", version = "=0.3.15" }
+clampd-contracts = { path = "crates/contracts", version = "=0.3.16" }
+clampd-packs = { path = "crates/packs", version = "=0.3.16" }
+clampd-policy = { path = "crates/policy", version = "=0.3.16" }
+clampd-engine = { path = "crates/engine", version = "=0.3.16" }
+clampd-hook = { path = "crates/hook", version = "=0.3.16" }
+clampd-local = { path = "crates/local", version = "=0.3.16" }
+clampd-mcp = { path = "crates/mcp", version = "=0.3.16" }
+clampd-proxy = { path = "crates/proxy", version = "=0.3.16" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
