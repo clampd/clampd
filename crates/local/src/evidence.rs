@@ -261,7 +261,13 @@ impl EvidenceLog {
             )?;
             head = Some((rec.seq, rec.hash));
         }
-        self.write_one(entry, head, newest_day, store)
+        let rec = self.write_one(entry, head, newest_day, store)?;
+        // After the record is on disk, so a crash between the two leaves the
+        // database behind the chain, never ahead of it (doc 26 V5).
+        if let Some(store) = store {
+            store.set_evidence_head(&self.src, rec.seq, &rec.hash, rec.at)?;
+        }
+        Ok(rec)
     }
 
     fn write_one(
@@ -368,7 +374,7 @@ pub fn erase(
             meta,
             body: b"",
         },
-        None,
+        Some(store),
     )?;
     Ok(true)
 }
@@ -621,7 +627,9 @@ impl ChainReport {
 }
 
 /// Recompute every chain in `dir`, from day `since` (`yyyymmdd`) on.
-/// Bodies are checked against `store` when given.
+/// Bodies are checked against `store` when given, and so is each chain's
+/// end: a chain that stops before the last record the store recorded, or a
+/// source whose files are gone, is broken (doc 26 V5).
 ///
 /// # Errors
 /// The directory or a file cannot be read.
@@ -641,9 +649,35 @@ pub fn verify(
             }
         }
     }
+    let heads = match store {
+        Some(s) => s.evidence_heads()?,
+        None => Vec::new(),
+    };
     let mut out = Vec::new();
-    for (src, files) in by_src {
-        out.push(verify_chain(&src, &files, store)?);
+    for (src, files) in &by_src {
+        let end = heads
+            .iter()
+            .find(|(s, _, _)| s == src)
+            .map(|(_, seq, hash)| (*seq, *hash));
+        out.push(verify_chain(src, files, store, end)?);
+    }
+    // A chain the store knows whose every file is gone. With `since`, its
+    // files may only be skipped.
+    if since.is_none() {
+        for (src, seq, _) in heads.iter().filter(|(s, _, _)| !by_src.contains_key(s)) {
+            out.push(ChainReport {
+                src: src.clone(),
+                broken: Some(Break {
+                    file: String::new(),
+                    line: 0,
+                    seq: None,
+                    reason: format!(
+                        "every file of this chain is missing; it ended at record {seq}"
+                    ),
+                }),
+                ..Default::default()
+            });
+        }
     }
     Ok(out)
 }
@@ -652,6 +686,7 @@ fn verify_chain(
     src: &str,
     files: &[(u32, PathBuf)],
     store: Option<&Store>,
+    end: Option<(u64, Sha256Digest)>,
 ) -> Result<ChainReport, EvidenceError> {
     let mut rep = ChainReport {
         src: src.to_owned(),
@@ -659,6 +694,7 @@ fn verify_chain(
         ..Default::default()
     };
     let mut expect: Option<(u64, Sha256Digest)> = None;
+    let mut last_place = (String::new(), 0);
     let empty = Sha256Digest(Sha256::digest(b"").into());
     for (i, (_, path)) in files.iter().enumerate() {
         let name = file_name(path);
@@ -718,6 +754,7 @@ fn verify_chain(
                 rep.starts_mid_chain = rec.seq != 1;
             }
             expect = Some((rec.seq, rec.hash));
+            last_place = (name.clone(), n + 1);
             rep.records += 1;
             rep.last_seq = Some(rec.seq);
             rep.head = Some(rec.hash);
@@ -734,6 +771,27 @@ fn verify_chain(
                     Body::Missing => rep.missing_bodies += 1,
                 }
             }
+        }
+    }
+    if let Some((seq, hash)) = end {
+        let (file, line) = last_place;
+        let reason = match rep.last_seq {
+            Some(last) if last < seq => Some(format!(
+                "records missing at the end: the chain stops at record {last}, it reached {seq}"
+            )),
+            Some(last) if last == seq && rep.head != Some(hash) => {
+                Some("the last record is not the one that was written".to_owned())
+            }
+            None => Some(format!("no records; the chain reached record {seq}")),
+            Some(_) => None,
+        };
+        if let Some(reason) = reason {
+            rep.broken = Some(Break {
+                file,
+                line: line + 1,
+                seq: Some(rep.last_seq.map_or(1, |l| l + 1)),
+                reason,
+            });
         }
     }
     Ok(rep)

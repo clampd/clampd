@@ -46,9 +46,9 @@ Now dangerous calls are blocked, and risky ones are held:
 - In Claude Code's `default`, `acceptEdits` and `plan` modes, a hold is Claude Code's own "Do you want to proceed?" prompt with Clampd's reason.
 - Elsewhere the agent gets a code. Run `clampd approve CODE` in your own terminal to let the call through once, or `clampd approve CODE --remember` to allow calls like it for 30 days. `clampd approve` with no code lists everything waiting.
 
-The agent cannot approve its own calls: Clampd blocks `clampd approve` from the agent, and `clampd` refuses it inside an agent's shell.
+The agent cannot approve its own calls: Clampd blocks `clampd approve` from the agent, and writes to Clampd's own state database (`~/.clampd/state.db`) with `sqlite3` or an interpreter's database library. `clampd approve` also refuses without a terminal and inside Claude Code's shell.
 
-A command that runs a script (`bash build.sh`, `./deploy.sh`) is decided on what the script does. If the script changes after you approved it, you are asked again.
+A command that runs a script (`bash build.sh`, `./deploy.sh`) is decided on what the script does. If the script changes after you approved it once, you are asked again. A call you allowed with `--remember` stays allowed when the script later changes, so remember only scripts you maintain yourself.
 
 ## Stopping an agent
 

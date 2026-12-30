@@ -233,6 +233,9 @@ pub fn remember(
     if pattern.is_some() && (drafts.len() != 1 || drafts[0].matches.len() != 1) {
         return Err("--pattern needs a hold with exactly one matched value".into());
     }
+    if pattern.is_some() && drafts.iter().any(|d| d.hashed) {
+        return Err("--pattern cannot be used for a secret: the exception stores only its hash, so it matches exactly this value".into());
+    }
     let root = a.request.root.as_deref().map(PathBuf::from);
     let (path, before) = target(env, scope, root.as_deref(), "exceptions.toml")?;
     let created = date(env.now);
@@ -253,10 +256,12 @@ pub fn remember(
         for (fact, value) in &d.matches {
             m.insert(fact.clone(), pattern.unwrap_or(value).into());
         }
-        t.insert(
-            if pattern.is_some() { "glob" } else { "match" }.into(),
-            m.into(),
-        );
+        let kind = match (pattern, d.hashed) {
+            (Some(_), _) => "glob",
+            (None, true) => "hash",
+            (None, false) => "match",
+        };
+        t.insert(kind.into(), m.into());
         t.insert("created".into(), created.clone().into());
         t.insert("expires".into(), expires.clone().into());
         t.insert("reason".into(), reason.into());

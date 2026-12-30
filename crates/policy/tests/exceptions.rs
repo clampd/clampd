@@ -155,6 +155,34 @@ fn a_glob_exception_covers_matching_paths() {
     );
 }
 
+/// Doc 26 V2: a `hash` exception names a value by its SHA-256, so the file
+/// never holds it, and matches exactly that value.
+#[test]
+fn a_hash_exception_matches_the_value_it_names_without_holding_it() {
+    let h = clampd_engine::bundle::exceptions::value_hash(AWS);
+    assert!(h.starts_with("sha256:") && h.len() == 71, "{h}");
+    let ex = exception(
+        "ex-aws-hash",
+        "Read",
+        &format!("hash = {{ \"fs.path\" = \"{h}\" }}"),
+        "2027-01-10",
+    );
+    assert!(!ex.contains(AWS));
+    let e = engine("", &ex);
+    assert_eq!(decide(&e, &read(AWS)).verdict, Verdict::Allow);
+    assert_eq!(
+        decide(&e, &read("/home/dev/.aws/config")).verdict,
+        Verdict::Hold
+    );
+    let bad = exception(
+        "ex-bad",
+        "Read",
+        "hash = { \"fs.path\" = \"md5:00\" }",
+        "2027-01-10",
+    );
+    assert!(errors(compile("", &bad)).contains("64 lowercase hex digits"));
+}
+
 #[test]
 fn an_expired_exception_does_nothing() {
     let ex = exception(
@@ -227,7 +255,7 @@ fn exceptions_cannot_suppress_a_deny_or_last_too_long() {
     let long = exact("Read").replace("2027-01-10", "2027-03-31");
     assert!(errors(compile("", &long)).contains("within 90 days"));
     let broad = exception("ex-all", "Read", "", "2027-01-10");
-    assert!(errors(compile("", &broad)).contains("at least one match or glob"));
+    assert!(errors(compile("", &broad)).contains("at least one match, glob or hash"));
     let fact = exact("Read").replace("\"fs.path\"", "\"fs.nope\"");
     assert!(errors(compile("", &fact)).contains("unknown fact"));
     let twice = format!("{}\n{}", exact("Read"), exact("Bash"));

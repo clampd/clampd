@@ -173,6 +173,28 @@ pub fn bundle_findings(bundle: &Bundle, sources: &BTreeMap<String, String>) -> V
             ));
         }
     }
+    // L009: an effect no runtime carries out yet. The hook refuses a call
+    // that needs one (doc 25 §2, doc 26 V14), so the rule would block
+    // instead of what it says.
+    for g in desc.guardrails.iter().filter(|g| {
+        matches!(
+            g.effect,
+            clampd_engine::policy::Effect::Narrow
+                | clampd_engine::policy::Effect::Throttle
+                | clampd_engine::policy::Effect::Redact
+        )
+    }) {
+        out.push(finding(
+            "L009",
+            Severity::Error,
+            &src(&g.id),
+            Some(&g.id),
+            format!(
+                "effect {} is not carried out by the hook yet: a call it matches is refused. Use deny or hold",
+                format!("{:?}", g.effect).to_lowercase()
+            ),
+        ));
+    }
     // L006: same condition, different effects: the weaker never decides.
     let mut by_condition: BTreeMap<&str, Vec<&clampd_engine::policy::GuardrailInfo>> =
         BTreeMap::new();

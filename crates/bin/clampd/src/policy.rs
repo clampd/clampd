@@ -94,6 +94,19 @@ fn load(c: &Common) -> Result<Policy, String> {
         ));
     }
     let project = std::env::current_dir().map_err(|e| format!("current directory: {e}"))?;
+    // Without a selection, the layers the hook reads, with its own reader:
+    // the user's (`~/.config/clampd`, packs/local included) and then this
+    // project's `.clampd/` (doc 26 D6). The project's is checked whether or
+    // not it is trusted, since lint is how it is checked before trusting.
+    if c.profile.is_none() && c.packs.is_empty() && !c.no_baseline {
+        use clampd_hook::workspace::{policy, read_layer};
+        let mut layers = Vec::new();
+        if let Some(env) = crate::hook::env() {
+            layers.push(read_layer("user", &env.config_dir)?);
+        }
+        layers.push(read_layer("repository", &project.join(".clampd"))?);
+        return Ok(policy(&layers.iter().collect::<Vec<_>>()));
+    }
     Policy::load(&Selection {
         profile: c.profile.clone(),
         packs: c.packs.clone(),

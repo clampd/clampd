@@ -2612,7 +2612,10 @@ impl Shell<'_, '_> {
     /// is SQL or sqlite3's own dot-commands, one per line; only read-only
     /// dot-commands are understood, any other (`.shell`, `.system`,
     /// `.load`, `.output`, `.dump`, ...) leaves the call not fully
-    /// inspected, as does `-init`, which runs a file.
+    /// inspected, as does `-init`, which runs a file. The database is a
+    /// write target unless the call only reads it (`-readonly`, or commands
+    /// that are all `SELECT` or read-only dot-commands), so the rules on
+    /// written files see it (doc 26 V1: `state.db`).
     fn sqlite3(&mut self, eff: &[String]) {
         const VALUE_FLAGS: [&str; 10] = [
             "separator",
@@ -2627,7 +2630,8 @@ impl Shell<'_, '_> {
             "escape",
         ];
         let mut cmds: Vec<&str> = Vec::new();
-        let mut db_seen = false;
+        let mut db: Option<&String> = None;
+        let mut readonly = false;
         let mut it = eff.iter().skip(1);
         while let Some(w) = it.next() {
             let flag = w.strip_prefix("--").or_else(|| w.strip_prefix('-'));
@@ -2648,10 +2652,26 @@ impl Shell<'_, '_> {
                 Some(f) if VALUE_FLAGS.contains(&f) => {
                     it.next();
                 }
+                Some("readonly") => readonly = true,
                 Some(_) => {}
-                None if !db_seen => db_seen = true,
+                None if db.is_none() => db = Some(w),
                 None => cmds.push(w),
             }
+        }
+        let reads_only = readonly
+            || (!cmds.is_empty()
+                && cmds.iter().flat_map(|c| c.split([';', '\n'])).all(|st| {
+                    let t = st.trim().to_ascii_lowercase();
+                    t.is_empty()
+                        || t.starts_with("select")
+                        || t.strip_prefix('.').is_some_and(|d| {
+                            SQLITE_READ_ONLY_DOT
+                                .contains(&d.split_whitespace().next().unwrap_or(""))
+                        })
+                }));
+        if let Some(d) = db.filter(|d| !reads_only && d.as_str() != ":memory:") {
+            self.out.push_str(Fact::ShellWriteTarget, d, self.source);
+            self.moved_forms(Fact::ShellWriteTarget, d);
         }
         for c in cmds {
             let mut sql = String::new();

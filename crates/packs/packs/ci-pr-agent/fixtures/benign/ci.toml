@@ -127,3 +127,14 @@ args = { command = "echo \"$GITHUB_REF_NAME on $RUNNER_OS\"" }
 name = "where a secret is used"
 tool = "Bash"
 args = { command = "grep -rn DEPLOY_TOKEN .github/workflows" }
+
+# Doc 26 V6: other files near the git config stay readable.
+[[case]]
+name = "the ignore file"
+tool = "Bash"
+args = { command = "cat .gitignore .gitattributes" }
+
+[[case]]
+name = "a submodule config file in the repository"
+tool = "Bash"
+args = { command = "cat docs/.git-config-example" }

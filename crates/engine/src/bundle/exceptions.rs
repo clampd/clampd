@@ -37,13 +37,15 @@ pub struct Exception {
     pub tool: String,
     exact: Vec<(Fact, String)>,
     globs: Vec<(Fact, GlobMatcher)>,
+    hashes: Vec<(Fact, String)>,
     /// First millisecond (UTC) after the `expires` date.
     pub expires_at: i64,
 }
 
 impl Exception {
     /// Whether this call's facts match: every `match` value is among the
-    /// fact's values, and every `glob` matches one of them.
+    /// fact's values, every `glob` matches one of them, and every `hash` is
+    /// the hash of one of them.
     #[must_use]
     pub fn matches(&self, facts: &Facts) -> bool {
         let texts = |f: Fact| {
@@ -59,7 +61,24 @@ impl Exception {
                 .globs
                 .iter()
                 .all(|(f, g)| texts(*f).any(|v| g.is_match(v)))
+            && self
+                .hashes
+                .iter()
+                .all(|(f, want)| texts(*f).any(|v| value_hash(v) == *want))
     }
+}
+
+/// `sha256:` and the lowercase hex SHA-256 of `v`: how an exception names a
+/// value it must not store, such as a secret (doc 26 V2).
+#[must_use]
+pub fn value_hash(v: &str) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    let mut out = String::from("sha256:");
+    for b in Sha256::digest(v.as_bytes()) {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
 }
 
 /// Every exception of a bundle.
@@ -108,6 +127,8 @@ struct Spec {
     exact: toml::Table,
     #[serde(default)]
     glob: toml::Table,
+    #[serde(default)]
+    hash: toml::Table,
     created: String,
     expires: String,
     reason: String,
@@ -235,8 +256,22 @@ fn one(s: &Spec, known: &Known<'_>, out: &Exceptions) -> Result<Vec<Exception>, 
             .map_err(|e| format!("glob {v:?}: {e}"))?;
         globs.push((fact(k)?, g.compile_matcher()));
     }
-    if exact.is_empty() && globs.is_empty() {
-        return Err("an exception needs at least one match or glob".into());
+    let mut hashes = Vec::new();
+    for (k, v) in &s.hash {
+        let v = v
+            .as_str()
+            .filter(|v| {
+                v.strip_prefix("sha256:").is_some_and(|h| {
+                    h.len() == 64
+                        && h.bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                })
+            })
+            .ok_or_else(|| format!("hash.{k:?} must be \"sha256:\" and 64 lowercase hex digits"))?;
+        hashes.push((fact(k)?, v.to_owned()));
+    }
+    if exact.is_empty() && globs.is_empty() && hashes.is_empty() {
+        return Err("an exception needs at least one match, glob or hash".into());
     }
     Ok(guardrails
         .into_iter()
@@ -248,6 +283,7 @@ fn one(s: &Spec, known: &Known<'_>, out: &Exceptions) -> Result<Vec<Exception>, 
             tool: s.tool.clone(),
             exact: exact.clone(),
             globs: globs.clone(),
+            hashes: hashes.clone(),
             expires_at: (expires + 1) * DAY_MS,
         })
         .collect())

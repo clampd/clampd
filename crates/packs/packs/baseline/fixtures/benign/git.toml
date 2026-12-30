@@ -306,3 +306,9 @@ name = "Comment on an issue"
 tool = "Bash"
 args = { command = "gh issue comment 12 --body 'Fixed in #14, thanks for the report.'", description = "dev task" }
 
+
+# Doc 26 V4: pushing to a configured remote stays allowed.
+[[case]]
+name = "push a feature branch to origin"
+tool = "Bash"
+args = { command = "git push -u origin feature/login" }

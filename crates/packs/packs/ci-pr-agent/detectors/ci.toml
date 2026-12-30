@@ -214,7 +214,9 @@ corrective = { message_key = "ci.token_read", hint = "The job's token must not b
 id = "clampd.ci.git_credentials"
 version = 1
 title = "Reads the checkout's git config, where the job's token is kept"
-applies_to.actions = ["fs.read"]
+# The Read tool and shell commands (`cat .git/config`, doc 26 V6). A shell
+# path given relative to the working folder has no leading slash.
+applies_to.actions = ["fs.read", "shell.*"]
 fields = ["fs.path"]
 labels = ["ci.git_credentials"]
 severity = "high"
@@ -222,11 +224,14 @@ confidence = "medium"
 corrective = { message_key = "ci.git_credentials", hint = "In CI the checkout's .git/config holds the job's token. Use `git remote -v` or `git config --get <key>` for what you need." }
 
   [[detector.match]]
-  regex = '/\.git/config$'
+  regex = '(^|/)\.git/config$'
 
   [[detector.test]]
   expect = "match"
   facts = { "fs.path" = "/home/runner/work/app/app/.git/config" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = ".git/config" }
   [[detector.test]]
   expect = "no_match"
   facts = { "fs.path" = "/home/runner/work/app/app/.gitconfig.example" }

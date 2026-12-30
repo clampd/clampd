@@ -188,6 +188,66 @@ fn deleted_records_and_deleted_days_are_found() {
     assert!(one(dir.path(), None).broken.is_some());
 }
 
+/// Doc 26 V5: with the database, deleting the newest records, the newest
+/// day or every file is found; without it, it cannot be.
+#[test]
+fn deleting_the_end_of_the_chain_is_found_with_the_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir);
+    let ev = dir.path().join("ev");
+    let log = EvidenceLog::new(&ev, "dev-a", Durability::Plain).unwrap();
+    for d in 0..2 {
+        for i in 0..3 {
+            log.append(&entry(NOW + d * DAY + i, b""), Some(&store))
+                .unwrap();
+        }
+    }
+    assert!(one(&ev, Some(&store)).intact());
+    let fs_ = files(&ev);
+    let saved = fs::read(&fs_[1]).unwrap();
+
+    // The newest two records.
+    let mut ls = lines(&fs_[1]);
+    ls.truncate(1);
+    fs::write(&fs_[1], ls.join("\n") + "\n").unwrap();
+    assert!(one(&ev, None).intact(), "no store: cannot tell");
+    let b = one(&ev, Some(&store)).broken.unwrap();
+    assert_eq!((b.seq, b.line), (Some(5), 2), "{b:?}");
+    assert!(
+        b.reason.contains("stops at record 4, it reached 6"),
+        "{b:?}"
+    );
+
+    // The newest day.
+    fs::remove_file(&fs_[1]).unwrap();
+    let b = one(&ev, Some(&store)).broken.unwrap();
+    assert!(b.reason.contains("stops at record 3"), "{b:?}");
+
+    // The last record changed and its own hash recomputed: it still links
+    // to the one before, but is not the record the database names.
+    fs::write(&fs_[1], &saved).unwrap();
+    let mut ls = lines(&fs_[1]);
+    let mut last: Record = serde_json::from_str(ls.last().unwrap()).unwrap();
+    last.meta.insert("verdict".into(), json!("allow"));
+    last.hash = evidence::record_hash(&last).unwrap();
+    *ls.last_mut().unwrap() = serde_json::to_string(&last).unwrap();
+    fs::write(&fs_[1], ls.join("\n") + "\n").unwrap();
+    let b = one(&ev, Some(&store)).broken.unwrap();
+    assert_eq!(b.reason, "the last record is not the one that was written");
+
+    // Every file.
+    for f in files(&ev) {
+        fs::remove_file(f).unwrap();
+    }
+    let r = evidence::verify(&ev, None, Some(&store)).unwrap();
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert!(
+        r[0].broken.as_ref().unwrap().reason.contains("every file"),
+        "{r:?}"
+    );
+    assert!(evidence::verify(&ev, None, None).unwrap().is_empty());
+}
+
 #[test]
 fn a_forged_first_record_is_found() {
     let dir = tempfile::tempdir().unwrap();

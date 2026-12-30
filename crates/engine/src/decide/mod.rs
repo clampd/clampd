@@ -65,8 +65,12 @@ pub struct ExceptionDraft {
     pub tier: Option<String>,
     /// The detector whose finding made it fire.
     pub detector: String,
-    /// `(fact name, value)` pairs the detector matched, exactly.
+    /// `(fact name, value)` pairs the detector matched, exactly; with
+    /// `hashed`, each value is its `sha256:` hash instead.
     pub matches: Vec<(String, String)>,
+    /// The detector finds secrets (a `secret.` label): the values are
+    /// hashes, so an exception never stores the secret (doc 26 V2).
+    pub hashed: bool,
 }
 
 /// What `observe` needs that the [`Decision`] does not carry.
@@ -378,6 +382,7 @@ impl Engine {
                 if evaluate(&without).fired.iter().any(|g| g.rule == f.rule) {
                     continue;
                 }
+                let hashed = d.labels.iter().any(|l| l.as_str().starts_with("secret."));
                 let mut matches: Vec<(String, String)> = Vec::new();
                 for hit in &d.hits {
                     for e in facts
@@ -388,7 +393,12 @@ impl Engine {
                         if let FactValue::Str(v) = &e.value {
                             let name = e.fact.name();
                             let name = name.strip_suffix("[*]").unwrap_or(name);
-                            let m = (name.to_owned(), v.clone());
+                            let v = if hashed {
+                                crate::bundle::exceptions::value_hash(v)
+                            } else {
+                                v.clone()
+                            };
+                            let m = (name.to_owned(), v);
                             if !matches.contains(&m) {
                                 matches.push(m);
                             }
@@ -401,6 +411,7 @@ impl Engine {
                         tier: tier_of(f.rule.as_str()),
                         detector: d.detector.as_str().to_owned(),
                         matches,
+                        hashed,
                     });
                 }
             }

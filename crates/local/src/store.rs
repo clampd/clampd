@@ -96,6 +96,13 @@ CREATE TABLE script_facts (
 ) WITHOUT ROWID;
 CREATE INDEX script_facts_at ON script_facts(at);
 ",
+    // Doc 26 V5: the last record of each evidence chain, so a chain whose
+    // newest records or files were deleted no longer verifies as intact.
+    r"
+CREATE TABLE evidence_heads (
+  src TEXT PRIMARY KEY, seq INTEGER NOT NULL, hash BLOB NOT NULL, at INTEGER NOT NULL
+) WITHOUT ROWID;
+",
 ];
 
 /// Written files and parsed scripts are kept 24 hours (doc 22 §5.4).
@@ -793,6 +800,55 @@ impl Store {
             "UPDATE evidence_bodies SET body = x'', erased_at = ?2 WHERE body_hash = ?1 AND erased_at IS NULL",
             params![hash.0.as_slice(), now],
         )? > 0)
+    }
+
+    /// Record `(seq, hash)` as the last record of source `src`'s evidence
+    /// chain. A lower `seq` than the one kept is ignored.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub fn set_evidence_head(
+        &self,
+        src: &str,
+        seq: u64,
+        hash: &Sha256Digest,
+        at: Millis,
+    ) -> Result<()> {
+        let seq = i64::try_from(seq).unwrap_or(i64::MAX);
+        self.conn.execute(
+            "INSERT INTO evidence_heads (src, seq, hash, at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (src) DO UPDATE SET seq = excluded.seq, hash = excluded.hash, at = excluded.at
+             WHERE excluded.seq >= evidence_heads.seq",
+            params![src, seq, hash.0.as_slice(), at],
+        )?;
+        Ok(())
+    }
+
+    /// The last record of every evidence chain, as [`Self::set_evidence_head`]
+    /// recorded it: `(src, seq, hash)`.
+    ///
+    /// # Errors
+    /// SQLite failure, or a stored hash that is not 32 bytes.
+    pub fn evidence_heads(&self) -> Result<Vec<(String, u64, Sha256Digest)>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT src, seq, hash FROM evidence_heads ORDER BY src")?;
+        let rows = st.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, Vec<u8>>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (src, seq, hash) = row?;
+            let hash: [u8; 32] = hash
+                .try_into()
+                .map_err(|_| StoreError::Corrupt(format!("evidence head of {src}")))?;
+            out.push((src, u64::try_from(seq).unwrap_or(0), Sha256Digest(hash)));
+        }
+        Ok(out)
     }
 
     /// Remove bodies stored before `before` (evidence retention).

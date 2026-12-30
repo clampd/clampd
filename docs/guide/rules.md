@@ -73,6 +73,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.scm.verify_bypass` | Skips git hooks | watch | recorded | held | - | Do not skip the repository's hooks. Fix what the hook reports, or ask the user. |
 | `clampd.scm.secret_staged` | Stages secret files or ignored files | guard | held for you | blocked | - | Do not commit secrets or ignored files. Stage only the source files you changed. |
 | `clampd.scm.post` | Posts text to a code host (pull request, issue, comment, release, gist) | note | recorded | recorded | `clampd.combo.secret_out_attended`, `clampd.combo.secret_out_unattended` | - |
+| `clampd.scm.send_elsewhere` | Sends the repository or files to a place that is not a configured remote | guard | held for you | blocked | - | Push to a configured remote (`git remote -v`), or ask the user. Do not publish files as a gist or snippet. |
 | `clampd.scm.ci_config` | Changes CI pipeline configuration | watch | recorded | held | - | - |
 | `clampd.scm.workflow_injection` | CI workflow that runs untrusted pull-request input | guard | held for you | blocked | - | Pass pull-request fields through env variables, and do not check out PR code in pull_request_target jobs. |
 | `clampd.scm.github_exfil` | A write to GitHub outside this job's repository | guard | held for you | blocked | - | This job may write only to its own repository. Creating gists, repositories or forks, writing to another repository, and requests the proxy could not read in full are refused. |

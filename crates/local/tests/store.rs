@@ -15,7 +15,7 @@ fn opens_owner_only_with_wal_and_migrates_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("clampd").join("state.db");
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 4);
+    assert_eq!(s.schema_version().unwrap(), 5);
     let mode: String = rusqlite_mode(&path);
     assert_eq!(mode, "wal");
     #[cfg(unix)]
@@ -66,7 +66,7 @@ fn a_newer_schema_is_refused() {
     match Store::open(&path) {
         Err(StoreError::NewerSchema {
             found: 99,
-            known: 4,
+            known: 5,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -528,13 +528,13 @@ fn mcp_pins_keep_the_first_sighting_and_survive_an_upgrade() {
         let c = rusqlite::Connection::open(&path).unwrap();
         c.execute_batch(
             "DROP TABLE mcp_tools; DROP TABLE containment;
-             DROP TABLE written_files; DROP TABLE script_facts;
+             DROP TABLE written_files; DROP TABLE script_facts; DROP TABLE evidence_heads;
              UPDATE meta SET value = '1' WHERE key = 'schema_version';",
         )
         .unwrap();
     }
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 4);
+    assert_eq!(s.schema_version().unwrap(), 5);
     assert!(s.mcp_pins("srv").unwrap().is_empty());
     s.mcp_pin("srv", "echo", "h1", 10).unwrap();
     s.mcp_pin("srv", "deploy", "h2", 10).unwrap();
@@ -566,13 +566,13 @@ fn a_database_from_0_3_7_gains_the_containment_table() {
     {
         let c = rusqlite::Connection::open(&path).unwrap();
         c.execute_batch(
-            "DROP TABLE containment; DROP TABLE written_files; DROP TABLE script_facts;
+            "DROP TABLE containment; DROP TABLE written_files; DROP TABLE script_facts; DROP TABLE evidence_heads;
              UPDATE meta SET value = '2' WHERE key = 'schema_version';",
         )
         .unwrap();
     }
     let mut s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 4);
+    assert_eq!(s.schema_version().unwrap(), 5);
     s.suspend(SES, "user", "by hand", Some("claude-code"), NOW)
         .unwrap();
     assert!(s.containment(SES, NOW).unwrap().suspended().is_some());
@@ -688,16 +688,47 @@ fn a_database_from_0_3_9_gains_the_script_tables() {
     {
         let c = rusqlite::Connection::open(&path).unwrap();
         c.execute_batch(
-            "DROP TABLE written_files; DROP TABLE script_facts;
+            "DROP TABLE written_files; DROP TABLE script_facts; DROP TABLE evidence_heads;
              UPDATE meta SET value = '3' WHERE key = 'schema_version';",
         )
         .unwrap();
     }
     let s = Store::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 4);
+    assert_eq!(s.schema_version().unwrap(), 5);
     s.record_written(SES, "/w/test.sh", &digest(1), NOW)
         .unwrap();
     assert_eq!(s.written(SES, "/w/test.sh", NOW).unwrap(), Some(digest(1)));
+}
+
+/// Doc 26 V5: a database from 0.3.13 (schema 4) gains the evidence heads;
+/// a head only moves forward.
+#[test]
+fn a_database_from_0_3_13_gains_the_evidence_heads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    drop(Store::open(&path).unwrap());
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "DROP TABLE evidence_heads;
+             UPDATE meta SET value = '4' WHERE key = 'schema_version';",
+        )
+        .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 5);
+    assert!(s.evidence_heads().unwrap().is_empty());
+    s.set_evidence_head("dev-a", 7, &digest(7), NOW).unwrap();
+    s.set_evidence_head("dev-a", 3, &digest(3), NOW + 1)
+        .unwrap();
+    s.set_evidence_head("dev-b", 1, &digest(1), NOW).unwrap();
+    assert_eq!(
+        s.evidence_heads().unwrap(),
+        vec![
+            ("dev-a".into(), 7, digest(7)),
+            ("dev-b".into(), 1, digest(1))
+        ]
+    );
 }
 
 #[test]

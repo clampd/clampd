@@ -14,7 +14,13 @@ command -v "$bin" >/dev/null || { echo "e2e: $bin not found" >&2; exit 2; }
 # The script changes directory below, so make a relative path absolute.
 case "$bin" in */*) bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin") ;; esac
 root=$(pwd)/target/e2e
-# Not under /tmp: Clampd treats temp folders as scratch space.
+# Not under /tmp: Clampd treats temp folders as scratch space, so the
+# project's parent would count as inside and the delete checks would fail.
+tmp=$(cd "${TMPDIR:-/tmp}" && pwd -P)
+case "$(pwd -P)/" in
+  /tmp/* | /private/tmp/* | "$tmp"/*)
+    echo "e2e: run it from a checkout outside /tmp and \$TMPDIR" >&2; exit 2 ;;
+esac
 rm -rf "$root" && mkdir -p "$root/home" "$root/project"
 export HOME=$root/home
 # As an interactive Claude Code session sets it: holds become Claude Code's

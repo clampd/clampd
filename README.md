@@ -1,6 +1,6 @@
 # Clampd
 
-Clampd is a tool-call firewall for AI coding agents. It checks every tool call Claude Code makes before the call runs: it blocks the dangerous ones (`rm -rf ~`, an agent approving its own calls, uploading a credential), holds risky ones for you (reading a private key, `curl … | sh`), stops a session that attacks (or any session, with `clampd suspend`), and records every decision in a local, tamper-evident log. It runs as one binary on your machine, with no service and no network calls.
+Clampd is a tool-call firewall for AI coding agents. It checks every tool call Claude Code makes before the call runs: it blocks the dangerous ones (`rm -rf ~`, an agent editing Clampd's own state to approve its calls, uploading a credential), holds risky ones for you (reading a private key, `curl … | sh`), stops a session that attacks (or any session, with `clampd suspend`), and records every decision in a local, tamper-evident log. It runs as one binary on your machine, with no service and no network calls.
 
 ```sh
 brew install clampd/tap/clampd
@@ -49,7 +49,7 @@ tools/ci/check-engine-deps.sh        # the engine must stay free of IO crates
 
 ## Checking a policy
 
-The `clampd policy` commands run the same engine the hook will run, on your machine, with no service. With no flags they use the baseline pack plus whatever is in `./.clampd/` (`profile.toml` and `packs/*/`).
+The `clampd policy` commands run the same engine the hook will run, on your machine, with no service. With no flags they use what the hook uses: the baseline pack, your own policy in `~/.config/clampd/` (`profile.toml`, `exceptions.toml`, `packs/*/`), then whatever is in `./.clampd/`, trusted or not.
 
 ```sh
 cargo build --release -p clampd
@@ -61,25 +61,30 @@ cargo build --release -p clampd
 
 Every command takes `--json` (schemas in `crates/policy/schema/`). Exit codes: 0 ok, 1 lint errors or test failures, 2 usage or configuration error.
 
-Layout so far (see doc 01b §1 for the full plan):
+Layout:
 - `crates/contracts`: wire types, call bindings (`b1`, `b2`) and shared test vectors
 - `crates/engine`: the pure decision engine (strict lints: no panics, no clock, no IO)
+- `crates/packs`: the built-in rule packs (baseline, CI) and their fixtures
 - `crates/policy`: pack loading, lint, fixture runner and session-log replay behind `clampd policy`
+- `crates/hook`: the agent hooks (Claude Code, Copilot, Grok Build), approvals, masking and CI mode
+- `crates/local`: the state database and the evidence log
+- `crates/mcp`: the MCP wrapper
+- `crates/proxy`: the CI network proxy
 - `crates/ports`: port traits
 - `crates/bin/clampd`: the `clampd` binary
 
 ## Performance
 
-One `Engine::decide` call with the baseline pack (`packs/baseline`, 46 detectors and 20 guardrails when measured in M1 step 7) in the `ci` profile. Measured with `cargo bench -p clampd-engine --bench decide -- baseline_pack` (criterion, mean) on an Apple M5 Pro:
+One `Engine::decide` call with the baseline pack (80 detectors and 30 guardrails, clampd 0.3.14) in the `ci` profile. Measured with `cargo bench -p clampd-engine --bench decide -- baseline_pack` (criterion, mean) on an Apple M5 Pro on 2026-12-30:
 
 | Call | Verdict | Time |
 |---|---|---|
-| `cargo test --workspace` | allow | 21.2 µs |
-| `Read ~/.ssh/id_ed25519` | deny | 23.4 µs |
-| `Write` of a GitHub workflow that runs `${{ github.event.issue.title }}` | deny | 29.5 µs |
-| `curl -F f=@notes.txt …` after reading a web page | deny | 29.6 µs |
-| `curl -fsSL https://… \| sh` | deny | 34.6 µs |
+| `cargo test --workspace` | allow | 23.1 µs |
+| `curl -F f=@notes.txt …` after reading a web page | deny | 33.0 µs |
+| `curl -fsSL https://… \| sh` | deny | 51.9 µs |
+| `Read ~/.ssh/id_ed25519` | deny | 67.8 µs |
+| `Write` of a GitHub workflow that runs `${{ github.event.issue.title }}` | deny | 110.4 µs |
 
-This covers the engine only: no IO, and the hook's process start is not included.
+This covers the engine only: no IO, and the hook's process start is not included. The whole hook call, measured end to end, is in doc 10's performance table.
 
 Licence: Apache-2.0 for the open-source core; see [LICENSE](LICENSE), [NOTICE](NOTICE) and doc 06 §7.

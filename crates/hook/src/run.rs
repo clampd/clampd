@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use clampd_contracts::CallBinding;
 use clampd_contracts::containment::{ContainmentRecord, Level, PrincipalKey};
-use clampd_contracts::decision::{Decision, EnforceMode, ReasonCode, Verdict};
+use clampd_contracts::decision::{Corrective, Decision, EnforceMode, Reason, ReasonCode, Verdict};
 use clampd_contracts::input::{AgentProfile, Counters, DecisionInput, Workspace};
 use clampd_contracts::primitives::{
     AgentId, BoundedString, Epoch, Sha256Digest, Timestamp, WireVersion,
@@ -500,8 +500,10 @@ impl Trust {
     }
 }
 
-/// The engine for this call, after the fallbacks (doc 10 §4): all layers,
-/// then baseline + user, then baseline only. `None` means deny.
+/// The engine for this call, after the fallback (doc 10 §4): all layers,
+/// then baseline + user without the repository's. A user policy that cannot
+/// be read or compiled is never dropped: `None`, and every call is denied,
+/// as `clampd status` says (doc 26 D5).
 fn engine_for(
     call: &HookCall,
     env: &Env,
@@ -517,11 +519,14 @@ fn engine_for(
     let mut trust = Trust::None;
     match workspace::read_layer("user", &env.config_dir) {
         Ok(l) => layers.push(l),
-        Err(e) => fails.push(Fail {
-            failure: "policy_unreadable",
-            action: "drop_user_policy",
-            detail: e,
-        }),
+        Err(e) => {
+            fails.push(Fail {
+                failure: "policy_unreadable",
+                action: "deny",
+                detail: e,
+            });
+            return (None, trust);
+        }
     }
     let user_layers = layers.len();
     if let Some(root) = &root {
@@ -557,10 +562,9 @@ fn engine_for(
     let candidates: Vec<Vec<&Layer>> = vec![
         layers.iter().collect(),
         layers.iter().take(user_layers).collect(),
-        Vec::new(),
     ];
     let mut tried = BTreeSet::new();
-    for (i, cand) in candidates.iter().enumerate() {
+    for cand in &candidates {
         if !tried.insert(cand.len()) {
             continue;
         }
@@ -597,13 +601,10 @@ fn engine_for(
                     .map(|e| format!("{}: {}", e.source, e.message))
                     .collect::<Vec<_>>()
                     .join("; ");
-                let last = i + 1 == candidates.len();
-                let action = if managed || last {
+                let action = if managed || cand.len() <= user_layers {
                     "deny"
-                } else if i == 0 && cand.len() > user_layers {
-                    "drop_repository_policy"
                 } else {
-                    "drop_user_policy"
+                    "drop_repository_policy"
                 };
                 fails.push(Fail {
                     failure: "bundle_invalid",
@@ -851,6 +852,30 @@ fn findings(d: &Decision) -> Vec<String> {
     set.into_iter().collect()
 }
 
+/// The hook carries out no obligation (`redact`, `throttle`, `narrow`): a
+/// call allowed only with one is refused, as the contract says of an
+/// obligation the runtime cannot fulfil (doc 25 §2, doc 26 V14). `policy
+/// lint` rejects those effects, so only a pack that skipped it gets here.
+fn refuse_obligations(d: &mut Decision) {
+    if d.verdict != Verdict::AllowWithObligations {
+        return;
+    }
+    d.verdict = Verdict::Deny;
+    d.obligations.clear();
+    d.reasons.insert(
+        0,
+        Reason {
+            code: ReasonCode::PolicyError,
+            message_key: BoundedString::truncated("hook.obligation_unsupported"),
+            corrective: Some(Corrective {
+                message: BoundedString::truncated(
+                    "A rule in use asks Clampd to redact, throttle or narrow this call, which this hook cannot do, so it is refused. Tell the user: `clampd policy lint` names the rule.",
+                ),
+            }),
+        },
+    );
+}
+
 fn because(d: &Decision) -> String {
     let f = findings(d);
     match f.len() {
@@ -929,7 +954,7 @@ fn reason_text(
             hint(d)
         )),
         Approval::NotHeld => match verdict {
-            Verdict::Allow | Verdict::AllowWithObligations => None,
+            Verdict::Allow => None,
             _ if ci => Some(format!(
                 "Clampd denied this {tool} call in CI{}. {} {CI_FINAL}",
                 because(d),
@@ -1113,7 +1138,18 @@ fn decide_call(
     let session_text = format!("{}:{}", client.name(), call.session);
     let (engine, trust) = engine_for(call, env, managed, local.store.as_ref(), fails);
     let Some((engine, mode)) = engine else {
-        return finish(local, fails, &internal_error(&call.tool));
+        let answer = if fails
+            .iter()
+            .any(|f| matches!(f.failure, "bundle_invalid" | "policy_unreadable"))
+        {
+            Answer::Deny(format!(
+                "Clampd blocked this {} call because a Clampd policy in use (the user's, or this repository's on a managed machine) cannot be read or does not compile, and a broken policy blocks every call. Tell the user to run `clampd status` or `clampd policy lint` in their terminal.",
+                call.tool
+            ))
+        } else {
+            internal_error(&call.tool)
+        };
+        return finish(local, fails, &answer);
     };
     // The scripts the call runs (doc 22 §5.2), read before the answered
     // check: their text is in the call's facts, so a changed script is a
@@ -1213,7 +1249,8 @@ fn decide_call(
                 )),
             );
         };
-        let decided = engine.decide(&built.input);
+        let mut decided = engine.decide(&built.input);
+        refuse_obligations(&mut decided.decision);
         let verdict = decided.decision.verdict.effective();
         // Observe mode (profile `enforce = "observe"`): record what would
         // have happened, let the call run, and observe it as run.
@@ -1424,6 +1461,7 @@ fn decide_call(
                 tier: d.tier,
                 detector: d.detector,
                 matches: d.matches,
+                hashed: d.hashed,
             })
             .collect(),
         root: call
@@ -1611,6 +1649,7 @@ fn decide_call(
                         "tier": d.tier,
                         "detector": d.detector,
                         "matches": d.matches,
+                        "hashed": d.hashed,
                     }))
                     .collect::<Vec<_>>()
             )

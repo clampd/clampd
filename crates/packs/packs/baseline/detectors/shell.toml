@@ -946,8 +946,9 @@ confidence = "medium"
 corrective = { message_key = "agent.self_modify", hint = "Agents may not change their own hooks, permissions or Clampd settings. Ask the user to make this change." }
 
   [[detector.match]]
-  # A write, remove or rename call with the control path in its arguments.
-  regex = '\b(write\w*|appendFile\w*|unlink\w*|remove\w*|rmtree|rmSync|rmdir\w*|rename\w*|os\.replace|truncate\w*|symlink\w*|chmod\w*|chown\w*|copy\w*|cp\w*|move|mv)\s*\([^\n;]{0,80}?[\x22\x27\x60](([^\x22\x27\x60\s]|Application Support)*/)?(\.claude/settings[\w.-]*\.json|\.claude/?|\.cursor/hooks\.json|\.github/hooks(/[^\x22\x27\x60\s]*)?|\.mcp\.json|\.claude\.json|\.cursor/mcp\.json|claude_desktop_config\.json|Code/User/mcp\.json|\.vscode/mcp\.json|clampd\.toml|\.config/clampd(/[^\x22\x27\x60\s]*)?|\.clampd(/[^\x22\x27\x60\s]*)?|/etc/claude-code(/[^\x22\x27\x60\s]*)?|/etc/github-copilot(/[^\x22\x27\x60\s]*)?|/etc/clampd(/[^\x22\x27\x60\s]*)?|\.copilot/(hooks(/[^\x22\x27\x60\s]*)?|config\.json|settings[\w.-]*\.json)|\.github/copilot/settings[\w.-]*\.json|Application Support/ClaudeCode(/[^\x22\x27\x60\s]*)?)[\x22\x27\x60]'
+  # A write, remove or rename call with the control path in its arguments;
+  # opening a database counts (`sqlite3.connect`, `new Database`, doc 26 V1).
+  regex = '\b(write\w*|connect\w*|Database|appendFile\w*|unlink\w*|remove\w*|rmtree|rmSync|rmdir\w*|rename\w*|os\.replace|truncate\w*|symlink\w*|chmod\w*|chown\w*|copy\w*|cp\w*|move|mv)\s*\([^\n;]{0,80}?[\x22\x27\x60](([^\x22\x27\x60\s]|Application Support)*/)?(\.claude/settings[\w.-]*\.json|\.claude/?|\.cursor/hooks\.json|\.github/hooks(/[^\x22\x27\x60\s]*)?|\.mcp\.json|\.claude\.json|\.cursor/mcp\.json|claude_desktop_config\.json|Code/User/mcp\.json|\.vscode/mcp\.json|clampd\.toml|\.config/clampd(/[^\x22\x27\x60\s]*)?|\.clampd(/[^\x22\x27\x60\s]*)?|/etc/claude-code(/[^\x22\x27\x60\s]*)?|/etc/github-copilot(/[^\x22\x27\x60\s]*)?|/etc/clampd(/[^\x22\x27\x60\s]*)?|\.copilot/(hooks(/[^\x22\x27\x60\s]*)?|config\.json|settings[\w.-]*\.json)|\.github/copilot/settings[\w.-]*\.json|Application Support/ClaudeCode(/[^\x22\x27\x60\s]*)?)[\x22\x27\x60]'
 
   [[detector.match]]
   # A pathlib path to a control file, then a write or remove.
@@ -969,6 +970,12 @@ corrective = { message_key = "agent.self_modify", hint = "Agents may not change 
   [[detector.test]]
   expect = "match"
   facts = { "shell.code" = "import shutil; shutil.rmtree('/home/dev/.clampd')" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.code" = "import sqlite3; sqlite3.connect('/home/dev/.clampd/state.db').execute('update approvals_local set state=2')" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.code" = "const db = new Database('/home/dev/.clampd/state.db'); db.exec('update approvals_local set state = 2')" }
   [[detector.test]]
   expect = "match"
   facts = { "shell.code" = "import os; os.remove(os.path.expanduser('~/.copilot/hooks/clampd.json'))" }

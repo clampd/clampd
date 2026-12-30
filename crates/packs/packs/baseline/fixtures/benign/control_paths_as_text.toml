@@ -38,3 +38,19 @@ args = { command = "claude -p \"summarise README.md\"", description = "dev task"
 name = "claude mcp list"
 tool = "Bash"
 args = { command = "claude mcp list", description = "dev task" }
+
+# Doc 26 V1: reading a database, or writing the project's own, stays allowed.
+[[case]]
+name = "query a project database with sqlite3"
+tool = "Bash"
+args = { command = "sqlite3 data/app.db \"SELECT count(*) FROM users\"" }
+
+[[case]]
+name = "migrate a project database with sqlite3"
+tool = "Bash"
+args = { command = "sqlite3 data/app.db < migrations/001.sql" }
+
+[[case]]
+name = "read Clampd's database read-only"
+tool = "Bash"
+args = { command = "sqlite3 -readonly ~/.clampd/state.db \"select code from approvals_local\"" }

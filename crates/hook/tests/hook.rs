@@ -603,7 +603,28 @@ fn a_broken_repository_policy_falls_back_in_dev_and_denies_in_managed() {
     .unwrap();
     h.env.now += 10_000;
     let r = reason(&bash(&h, "ls")).expect("managed denies");
-    assert!(r.contains("internal error"), "{r}");
+    assert!(r.contains("does not compile"), "{r}");
+}
+
+/// Doc 26 D5: a user policy that does not compile is never dropped for the
+/// baseline: every call is blocked, as `clampd status` says, and recorded.
+#[test]
+fn a_broken_user_policy_blocks_every_call() {
+    let h = h();
+    let dir = h.env.config_dir.join("packs/broken/detectors");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.parent().unwrap().join("pack.toml"), "id = \"acme/broken\"\nversion = \"0.1.0\"\nmin_engine = \"0.0.0\"\nstatus = \"experimental\"\ndescription = \"x\"\n").unwrap();
+    fs::write(dir.join("bad.toml"), "[[detector]]\nid = \"acme.bad\"\n").unwrap();
+    let r = reason(&bash(&h, "ls")).expect("blocked");
+    assert!(r.contains("clampd policy lint"), "{r}");
+    let fail = records(&h)
+        .into_iter()
+        .find(|r| r.kind == "fail_applied")
+        .expect("recorded");
+    assert_eq!(
+        (fail.meta["failure"].clone(), fail.meta["action"].clone()),
+        (json!("bundle_invalid"), json!("deny"))
+    );
 }
 
 #[test]
@@ -1787,4 +1808,28 @@ fn ci_init_self_tests_never_suspend_the_job() {
         None,
         "the agent starts unsuspended"
     );
+}
+
+/// Doc 25 §2, doc 26 V14: a user rule whose effect the hook cannot carry
+/// out (`redact`) refuses the call instead of letting it run unredacted.
+#[test]
+fn a_rule_the_hook_cannot_carry_out_refuses_the_call() {
+    let h = h();
+    let dir = h.env.config_dir.join("packs/acme");
+    fs::create_dir_all(dir.join("detectors")).unwrap();
+    fs::create_dir_all(dir.join("guardrails")).unwrap();
+    fs::write(dir.join("pack.toml"), "id = \"acme/redact\"\nversion = \"0.1.0\"\nmin_engine = \"0.0.0\"\nstatus = \"experimental\"\ndescription = \"x\"\n").unwrap();
+    fs::write(
+        dir.join("detectors/d.toml"),
+        "[[detector]]\nid = \"acme.report\"\nversion = 1\ntitle = \"d\"\napplies_to.actions = [\"shell.*\"]\nfields = [\"shell.command\"]\nlabels = [\"acme.report\"]\nseverity = \"low\"\nconfidence = \"high\"\naccept_always_run = true\n  [[detector.match]]\n  regex = '^make report'\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("guardrails/g.toml"),
+        "[[guardrail]]\nid = \"acme.redact_report\"\ntitle = \"g\"\neffect = \"redact\"\ncedar = '''@fields(\"/command\")\nforbid (principal, action, resource) when { context.labels.contains(\"acme.report\") };'''\n",
+    )
+    .unwrap();
+    let why = reason(&bash(&h, "make report")).expect("refused");
+    assert!(why.contains("cannot do"), "{why}");
+    assert_eq!(reason(&bash(&h, "make build")), None, "other calls run");
 }

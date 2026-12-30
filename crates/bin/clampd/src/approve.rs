@@ -164,7 +164,8 @@ pub(crate) fn run(cmd: Cmd, env: &Env, t: &mut Terminal<'_>) -> u8 {
         return 2;
     }
     // Installing needs no questions, so scripts and CI may run it; it still
-    // refuses inside an agent's shell, since `--observe` weakens.
+    // refuses inside an agent's shell, since `--observe` weakens, and
+    // switching an installed hook to observe needs a terminal (install.rs).
     let installing = matches!(cmd, Cmd::Install { .. } | Cmd::McpWrap { .. });
     if !t.tty && !installing {
         let _ = writeln!(
@@ -881,6 +882,67 @@ mod tests {
         );
         assert!(r.contains("clampd approve "), "{r}");
         intact(&env);
+    }
+
+    /// Doc 26 V2: a remembered secret is stored as its hash, in the
+    /// exception and in the pending approval, and still matches.
+    #[test]
+    fn remembering_a_secret_stores_only_its_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = env(&dir);
+        let secret = "AKIAIOSFODNN7EXAMPLE"; // gitleaks:allow (AWS's documented example)
+        let path = dir.path().join("project/src/settings.py");
+        let write = json!({ "file_path": path.display().to_string(), "content": format!("KEY = '{secret}'\n") });
+        let r = call(&env, &dir, 1, "Write", write.clone());
+        let at = r.find("clampd approve ").expect("held") + "clampd approve ".len();
+        let code = r[at..at + 5].to_owned();
+        let state = |env: &Env| {
+            let mut all = Vec::new();
+            for f in ["state.db", "state.db-wal"] {
+                all.extend(std::fs::read(env.state_dir.join(f)).unwrap_or_default());
+            }
+            all
+        };
+        let has = |bytes: &[u8]| bytes.windows(secret.len()).any(|w| w == secret.as_bytes());
+        assert!(!has(&state(&env)), "the pending approval keeps no secret");
+
+        let (rc, out) = term(
+            Cmd::Approve {
+                code: code.clone(),
+                remember: Some(Remember {
+                    pattern: Some("*".into()),
+                    ..remember_opts(true).unwrap()
+                }),
+            },
+            &env,
+            true,
+            false,
+            "y\n",
+        );
+        assert_ne!(rc, 0);
+        assert!(out.contains("cannot be used for a secret"), "{out}");
+        let (rc, out) = term(
+            Cmd::Approve {
+                code,
+                remember: remember_opts(true),
+            },
+            &env,
+            true,
+            false,
+            "y\n",
+        );
+        assert_eq!(rc, 0, "{out}");
+        assert!(!out.contains(secret), "{out}");
+        let file = std::fs::read_to_string(env.config_dir.join("exceptions.toml")).unwrap();
+        assert!(!file.contains(secret), "{file}");
+        assert!(
+            file.contains("[exception.hash]") || file.contains("hash = {"),
+            "{file}"
+        );
+        assert!(file.contains("sha256:"), "{file}");
+        // Still allowed later, in a new session.
+        env.now += 86_400_000;
+        assert_eq!(call(&env, &dir, 2, "Write", write), "", "allowed");
     }
 
     #[test]

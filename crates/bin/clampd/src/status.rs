@@ -195,8 +195,11 @@ pub(crate) fn status(env: &Env, cwd: &Path, out: &mut dyn Write) -> u8 {
     }
 
     // Evidence.
+    // With the database, so deleted newest records show (doc 26 V5).
     let dir = env.state_dir.join("evidence");
-    match evidence::verify(&dir, None, None) {
+    let db = env.state_dir.join("state.db");
+    let store = db.exists().then(|| Store::open(&db).ok()).flatten();
+    match evidence::verify(&dir, None, store.as_ref()) {
         Ok(reports) if reports.is_empty() => {
             let _ = writeln!(out, "Evidence: none yet");
         }

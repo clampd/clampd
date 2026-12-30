@@ -97,6 +97,36 @@ fn a_project_pack_is_discovered_and_its_failures_fail_the_run() {
     ));
 }
 
+/// Doc 26 D6: the user's own packs (`~/.config/clampd/packs/local`), which
+/// the hook loads, are linted too.
+#[test]
+fn lint_checks_the_users_local_packs() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let project = dir.path().join("project");
+    fs::create_dir_all(&project).expect("mkdir");
+    write(
+        dir.path(),
+        &[
+            (".config/clampd/packs/local/pack.toml", MANIFEST),
+            (
+                ".config/clampd/packs/local/guardrails/g.toml",
+                "[[guardrail]]\nid = \"acme.g\"\ntitle = \"g\"\neffect = \"deny\"\ncedar = '''forbid (principal, action, resource) when { context.labels.contains(\"acme.nobody\") };'''\n",
+            ),
+        ],
+    );
+    let o = Command::new(env!("CARGO_BIN_EXE_clampd"))
+        .args(["policy", "lint", "--json"])
+        .current_dir(&project)
+        .env("HOME", dir.path())
+        .env_remove("XDG_CONFIG_HOME")
+        .output()
+        .expect("runs");
+    assert_eq!(code(&o), 1, "{}", stdout(&o));
+    let r: serde_json::Value = serde_json::from_slice(&o.stdout).expect("json");
+    assert_eq!(r["findings"][0]["id"], "L002");
+    assert_eq!(r["bundle"]["packs"][1]["id"], "acme/test");
+}
+
 #[test]
 fn simulate_reads_a_call_log() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -575,6 +605,19 @@ fn install_refuses_an_old_claude_code_and_an_agents_shell() {
     let o = installer(home.path(), bin.path(), &["install"]);
     assert_eq!(code(&o), 0, "{}", stdout(&o));
     assert!(!stdout(&o).contains("not checked"), "{}", stdout(&o));
+
+    // Doc 26 §5: an installed, enforcing hook is not switched to observe
+    // without a terminal (a first install in observe mode still is).
+    let o = installer(home.path(), bin.path(), &["install", "--observe"]);
+    assert_eq!(code(&o), 2, "{}", stdout(&o));
+    assert!(
+        stdout(&o).contains("needs an interactive terminal"),
+        "{}",
+        stdout(&o)
+    );
+    let profile =
+        fs::read_to_string(home.path().join(".config/clampd/profile.toml")).unwrap_or_default();
+    assert!(!profile.contains("observe"), "{profile}");
 }
 
 /// Observe mode end to end: install --observe, a destructive call runs,

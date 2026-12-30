@@ -476,8 +476,13 @@ pub fn exception_toml(
     if matches.is_empty() {
         return None;
     }
+    let kind = if draft.get("hashed").and_then(serde_json::Value::as_bool) == Some(true) {
+        "hash"
+    } else {
+        "match"
+    };
     Some(format!(
-        "[[exception]]\nid = {}\n{target}\ndetector = {}\ntool = {}\nmatch = {{ {} }}\ncreated = \"{created}\"\nexpires = \"{expires}\"\nreason = \"<why calls like this are expected>\"\ncreated_by = \"<who reviewed it>\"\n",
+        "[[exception]]\nid = {}\n{target}\ndetector = {}\ntool = {}\n{kind} = {{ {} }}\ncreated = \"{created}\"\nexpires = \"{expires}\"\nreason = \"<why calls like this are expected>\"\ncreated_by = \"<who reviewed it>\"\n",
         toml_str(id),
         toml_str(detector),
         toml_str(tool),

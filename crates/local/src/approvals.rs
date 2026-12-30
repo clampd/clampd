@@ -100,8 +100,12 @@ pub struct RememberDraft {
     pub tier: Option<String>,
     /// The detector whose finding made it fire.
     pub detector: String,
-    /// `(fact, value)` pairs the detector matched.
+    /// `(fact, value)` pairs the detector matched; with `hashed`, each
+    /// value is its `sha256:` hash, never the secret itself (doc 26 V2).
     pub matches: Vec<(String, String)>,
+    /// The values are hashes: the exception is written with `hash`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hashed: bool,
 }
 
 /// A stored approval.

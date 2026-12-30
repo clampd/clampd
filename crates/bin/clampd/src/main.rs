@@ -71,7 +71,7 @@ enum Command {
     Ci(ci::Command),
     /// Decide one coding-agent tool call (run by the agent's hook, doc 10).
     Hook {
-        /// The client: claude-code.
+        /// The client: claude-code, copilot or grok-build (also `cursor`).
         client: String,
     },
     /// MCP servers behind Clampd (doc 15): `clampd mcp wrap` sets them up;

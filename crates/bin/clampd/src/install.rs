@@ -271,6 +271,17 @@ pub(crate) fn install(
         _ => t.say("Note: `claude --version` did not run, so the Claude Code version is not checked (the hook needs 2.1.295 or later)."),
     }
     let path = scope_path(env, t, scope);
+    // Turning an installed, enforcing hook to observe weakens it: a person
+    // at a terminal only, as for `approve` (doc 26 §5). A first install in
+    // observe mode loosens nothing, so scripts may run it.
+    if observe
+        && !t.tty
+        && hook_installed(env)
+        && matches!(changes::set_enforce(env, true), Ok(Some(_)))
+    {
+        t.say("clampd install --observe: Clampd is installed and enforcing; switching it to observe needs an interactive terminal. Run it yourself, in your own terminal.");
+        return 2;
+    }
     match install_at(env, &path, scope, f) {
         Ok(changed) => {
             let _ = writeln!(
@@ -333,6 +344,17 @@ pub(crate) fn install(
 }
 
 /// Install into one settings file. `Ok(false)` when it was already there.
+/// Whether a hook Clampd installed, for any client, is still in its
+/// settings file. An install record that cannot be read counts as yes.
+fn hook_installed(env: &Env) -> bool {
+    Record::load(&env.state_dir).map_or(true, |r| {
+        r.targets.iter().any(|t| {
+            fs::read_to_string(&t.path)
+                .is_ok_and(|text| install::installed_in(t.scope, &text, Some(&t.command)))
+        })
+    })
+}
+
 fn install_at(env: &Env, path: &Path, scope: Scope, f: &Facts) -> Result<bool, String> {
     let link = place(env, &f.exe)?;
     let command = install::command_for(scope, &link);

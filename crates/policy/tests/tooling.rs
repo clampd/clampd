@@ -187,6 +187,17 @@ fn lint_finds_each_problem() {
         ("guardrails/h.toml", &hold),
     ]);
     assert!(e.iter().any(|f| f.starts_with("L006")), "{e:?}");
+    // L009: an effect the hook does not carry out.
+    let redact = guardrail("acme.rm")
+        .replace("effect = \"deny\"", "effect = \"redact\"")
+        .replace("cedar = '''", "cedar = '''@fields(\"/command\")\n");
+    let e = lint_ids(&[
+        ("tools.toml", TOOLS),
+        ("extractors.toml", EXTRACTORS),
+        ("detectors/d.toml", &connected),
+        ("guardrails/g.toml", &redact),
+    ]);
+    assert!(e.iter().any(|f| f.starts_with("L009")), "{e:?}");
     // L008: a fixture naming a detector that does not exist, and a bad mode.
     let fixture = "[[case]]\nname = \"x\"\ntool = \"Bash\"\nargs = { command = \"rm a\" }\ndetector = \"acme.nope\"\nexpect = { prod = \"deny\" }\n";
     let e = lint_ids(&[
