@@ -18,6 +18,7 @@ fuzz_target!(|patch: &str| {
         workspace: Some("/w"),
         extra_roots: &[],
         links: &[],
+        control: &[],
     };
     let limits = ExtractLimits::default();
     let args = serde_json::Value::String(patch.to_owned());
