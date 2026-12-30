@@ -1,5 +1,5 @@
 id = "clampd/baseline"
-version = "0.3.11"
+version = "0.3.12"
 min_engine = "0.3.10"  # script.state, shell.delete_target, ci.network
 status = "stable"
 description = "Containment for coding agents and CI jobs: destructive shell, remote code, credentials, metadata, exfiltration, protected branches and self-modification"
