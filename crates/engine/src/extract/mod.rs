@@ -55,6 +55,11 @@ pub enum Fact {
     /// it is recorded instead of held. Script arguments (`$1`, `$@`) are set
     /// by the caller and never count.
     ShellDeleteUnresolved,
+    /// Per recursive delete that is not inside (doc 24), the worst over its
+    /// targets: `unresolved` (a variable, or relative after a `cd` to an
+    /// unknown folder), `outside_if_cd_fails` (inside from the folder a
+    /// `cd` went to, outside only if that `cd` failed), or `outside`.
+    ShellDeleteScope,
     /// Files a simple command writes, moves, removes or changes the mode or
     /// owner of, from the program's own argument rules (OI-106): every
     /// operand of `rm`, `tee`, `chmod` and the like; the destination of `cp`,
@@ -153,6 +158,7 @@ impl Fact {
         Self::ShellDeleteInWorkspace,
         Self::ShellDeleteTarget,
         Self::ShellDeleteUnresolved,
+        Self::ShellDeleteScope,
         Self::ShellWriteTarget,
         Self::ShellCode,
         Self::ShellScript,
@@ -195,6 +201,7 @@ impl Fact {
             Self::ShellDeleteInWorkspace => "shell.delete_in_workspace[*]",
             Self::ShellDeleteTarget => "shell.delete_target[*]",
             Self::ShellDeleteUnresolved => "shell.delete_unresolved[*]",
+            Self::ShellDeleteScope => "shell.delete_scope[*]",
             Self::ShellWriteTarget => "shell.write_target[*]",
             Self::ShellCode => "shell.code[*]",
             Self::ShellScript => "shell.script[*]",
@@ -394,6 +401,7 @@ impl Parser {
                 F::ShellDeleteInWorkspace,
                 F::ShellDeleteTarget,
                 F::ShellDeleteUnresolved,
+                F::ShellDeleteScope,
                 F::ShellWriteTarget,
                 F::ShellCode,
                 F::ShellScript,

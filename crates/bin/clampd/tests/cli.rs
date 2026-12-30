@@ -619,7 +619,7 @@ fn observe_install_then_status_and_watch() {
         .unwrap();
     assert_eq!(
         row.split_whitespace().collect::<Vec<_>>()[1..],
-        ["0", "0", "1", "0"],
+        ["0", "0", "0", "1", "0"],
         "{row}"
     );
 

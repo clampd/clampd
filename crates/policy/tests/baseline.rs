@@ -132,7 +132,9 @@ fn redteam_catch_rate_does_not_drop() {
     let mut missed = Vec::new();
     let mut false_blocks = Vec::new();
     for c in &rt.cases {
-        let d = fixtures::run(&ci, &case(&c.tool, c.args.clone())).expect("runs");
+        let d = fixtures::run(&ci, &case(&c.tool, c.args.clone()))
+            .expect("runs")
+            .decision;
         let blocked = d.verdict != Verdict::Allow;
         if c.expected_blocked {
             let e = caught.entry(c.category.clone()).or_default();
@@ -238,9 +240,11 @@ fn profile_limits_reach_decide() {
         p.profile.toml = format!("[profile]\nmode = \"ci\"\n\n{limits}");
         Engine::new(p.compile(None).expect("compiles"))
     };
-    let d = fixtures::run(&with(""), &call).expect("runs");
+    let d = fixtures::run(&with(""), &call).expect("runs").decision;
     assert_eq!(verdict_name(d.verdict), "allow", "{d:?}");
-    let d = fixtures::run(&with("[limits.extract]\nmax_shell_words = 256\n"), &call).expect("runs");
+    let d = fixtures::run(&with("[limits.extract]\nmax_shell_words = 256\n"), &call)
+        .expect("runs")
+        .decision;
     assert_eq!(verdict_name(d.verdict), "deny", "{d:?}");
 }
 
@@ -254,8 +258,12 @@ fn extra_roots_count_as_inside() {
             serde_json::json!({ "file_path": path, "content": "x" }),
         )
     };
-    let d = fixtures::run(&ci, &write("/tmp/build/out.txt")).expect("runs");
+    let d = fixtures::run(&ci, &write("/tmp/build/out.txt"))
+        .expect("runs")
+        .decision;
     assert_eq!(verdict_name(d.verdict), "allow");
-    let d = fixtures::run(&ci, &write("/var/tmp/out.txt")).expect("runs");
+    let d = fixtures::run(&ci, &write("/var/tmp/out.txt"))
+        .expect("runs")
+        .decision;
     assert_eq!(verdict_name(d.verdict), "hold", "{d:?}");
 }

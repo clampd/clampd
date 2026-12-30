@@ -42,10 +42,20 @@ The workspace is the repository the agent session started in. If you start Claud
 
 A `cd` inside a command is followed (since 0.3.12). In `cd ~/.ssh && cat id_ed25519` the file is `~/.ssh/id_ed25519`, and in `cd sub && ./build.sh` the script read is `sub/build.sh`. That script then runs in `sub` as well. A `cd` in a subshell `( … )` or in a `$( … )` does not move what comes after it.
 
-- When a `cd` can fail and the command carries on, the paths after it are checked from both folders. That covers `cd sub; …`, and a `cd` on its own line in a script without `set -e`. So `cd sub; make; cd ..; rm -rf sub/build` is held: if `sub` were missing, that delete would be outside the project. With `&&`, `set -e` or `cd sub || exit` it is not. `cd ..`, `cd ~` and a script's `cd "$(dirname "$0")"` cannot fail.
+- When a `cd` can fail and the command carries on, the paths after it are checked from both folders. That covers `cd sub; …`, and a `cd` on its own line in a script without `set -e`. So `cd sub; make; cd ..; rm -rf sub/build` is stopped: if `sub` were missing, that delete would be outside the project. With `&&`, `set -e` or `cd sub || exit` it is not. `cd ..`, `cd ~` and a script's `cd "$(dirname "$0")"` cannot fail.
 - After a `cd` to a folder Clampd cannot know, such as `cd "$DIR"` or `cd -`, relative paths are unresolved, like a path held in a variable. A script run there by a relative path is held as unread.
 
 A session started in your home folder, or a folder above it, has no workspace: otherwise everything in your home would count as inside the project. There, deletes and writes anywhere in your home are held (blocked when unattended), the hold says why, and `clampd status` counts such calls. Temp folders still count as inside.
+
+## Some holds are refused once first
+
+Three holds are about calls the agent can fix by itself, and the fixed call is checked again:
+
+- a script the command runs could not be read (fix: run a script that exists by its literal path);
+- a recursive delete whose target Clampd cannot resolve, such as `rm -rf "$DIR"` or a relative delete after `cd "$X"` (fix: the literal path);
+- a recursive delete that is outside only if a `cd` before it fails (fix: `&&` or `set -e`).
+
+On your laptop the first attempt is refused with the fix, and you are not asked. If the agent sends the same call again unchanged, it is held as usual: Claude Code's prompt or an approval code. A refusal counts for 10 minutes, like an approval code. A call that also matches any other hold, and every delete of a real folder outside the project, is held at once. Unattended, these calls are refused as before. `clampd status` counts them under "refused".
 
 ## Holds in Claude Code's `auto` mode use codes
 

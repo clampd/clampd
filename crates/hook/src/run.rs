@@ -830,6 +830,10 @@ enum Approval {
     /// Held in a CI run: nobody can approve, so the hold is final and no
     /// approval is opened (doc 11 §8.3).
     Ci,
+    /// Held by rules that refuse first (doc 24): refused with the hint this
+    /// time; the same call again is held. The code is the one the hold
+    /// will show.
+    RefusedFirst { code: String },
 }
 
 /// The pack a CI run adds (doc 11 §10).
@@ -916,6 +920,11 @@ fn reason_text(
         )),
         Approval::Ci => Some(format!(
             "Clampd denied this {tool} call in CI{}. {} {CI_FINAL}",
+            because(d),
+            hint(d)
+        )),
+        Approval::RefusedFirst { .. } => Some(format!(
+            "Clampd refused this {tool} call{}. {} If this exact call is what the user wants, send it again unchanged and Clampd will ask them.",
             because(d),
             hint(d)
         )),
@@ -1216,6 +1225,22 @@ fn decide_call(
             Approval::Observed
         } else if verdict == Verdict::Hold && env.ci.is_some() {
             Approval::Ci
+        } else if verdict == Verdict::Hold
+            && decided.refuse_first
+            && matches!(
+                local.store.as_ref().map(|s| s.approval_for(
+                    &session_text,
+                    &scripts.approval_key(&built.binding),
+                    changed_at,
+                    env.now,
+                )),
+                Some(Ok(None))
+            )
+        {
+            // Nothing yet for this exact call: refused with the hint first.
+            Approval::RefusedFirst {
+                code: String::new(),
+            }
         } else if verdict == Verdict::Hold && client_prompt(client, call, env) {
             Approval::ClientPrompt { code: None }
         } else if verdict == Verdict::Hold {
@@ -1419,6 +1444,23 @@ fn decide_call(
         approval = Approval::ClientPrompt { code: Some(a.code) };
     }
 
+    if let Approval::RefusedFirst { .. } = approval {
+        approval = match local
+            .store
+            .as_mut()
+            .map(|s| s.refuse_first(&req, changed_at, env.now))
+        {
+            Some(Ok(a)) if a.status == ApprovalStatus::Refused => {
+                Approval::RefusedFirst { code: a.code }
+            }
+            // Another hook process opened it meanwhile: held as usual.
+            Some(Ok(_)) => Approval::Open {
+                code: String::new(),
+                new: false,
+            },
+            _ => Approval::Unavailable,
+        };
+    }
     if let Approval::Open { .. } = approval {
         approval = match local
             .store
@@ -1492,6 +1534,7 @@ fn decide_call(
         (Answer::Allow, _) => "allow",
         (Answer::Ask(_), _) => "held_client_prompt",
         (Answer::Deny(_), Approval::Open { .. } | Approval::Unavailable | Approval::Ci) => "hold",
+        (Answer::Deny(_), Approval::RefusedFirst { .. }) => "refused_first",
         (Answer::Deny(_) | Answer::Halt(_), _) => "deny",
     };
     let mut meta = Map::new();
@@ -1593,6 +1636,9 @@ fn decide_call(
                 m.insert("bnd".into(), json!(binding.to_string()));
                 local.append(Kind::ApprovalRequested, env.now, m, b"");
             }
+        }
+        Approval::RefusedFirst { code } => {
+            meta.insert("approval".into(), json!(code));
         }
         Approval::Approved { code } | Approval::DeniedByUser { code } => {
             meta.insert("approval".into(), json!(code));

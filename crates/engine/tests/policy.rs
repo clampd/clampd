@@ -293,7 +293,7 @@ fn payment_threshold_holds_with_typed_approval() {
     let f = &o.fired[0];
     assert_eq!(f.reason, "Payment of EUR above threshold requires approval");
     assert!(
-        matches!(&f.obligations[..], [Obligation::Approval { group, sod: true, expires_ms: Some(14_400_000) }] if group == "finance-approvers")
+        matches!(&f.obligations[..], [Obligation::Approval { group, sod: true, expires_ms: Some(14_400_000), first_refuse: false }] if group == "finance-approvers")
     );
     assert_eq!(
         eval(&c, &call("payment.initiate").amount(100_000, "EUR")).verdict,

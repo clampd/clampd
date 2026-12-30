@@ -402,7 +402,7 @@ fn parse_annotations(
 ) -> Result<Vec<Obligation>, String> {
     const COMMON: [&str; 3] = ["effect", "reason", "corrective"];
     let allowed: &[&str] = match effect {
-        Effect::Hold => &["approval", "sod", "expires"],
+        Effect::Hold => &["approval", "sod", "expires", "first"],
         Effect::Throttle => &["rate"],
         Effect::Narrow => &["scopes"],
         Effect::Redact => &["fields"],
@@ -444,10 +444,18 @@ fn parse_annotations(
                 .get("expires")
                 .map(|e| crate::pack::duration_ms(e))
                 .transpose()?;
+            let first_refuse = match notes.get("first").map(String::as_str) {
+                None => false,
+                Some("refuse") => true,
+                Some(other) => {
+                    return Err(format!("@first must be \"refuse\", not {other:?}"));
+                }
+            };
             vec![Obligation::Approval {
                 group,
                 sod,
                 expires_ms,
+                first_refuse,
             }]
         }
         Effect::Throttle => {

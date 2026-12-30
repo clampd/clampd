@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use clampd_engine::contracts::binding::CallBinding;
 use clampd_engine::contracts::containment::{ContainmentRecord, PrincipalKey};
-use clampd_engine::contracts::decision::{Decision, Verdict};
+use clampd_engine::contracts::decision::Verdict;
 use clampd_engine::contracts::input::{AgentProfile, Counters, DecisionInput, Workspace};
 use clampd_engine::contracts::primitives::{
     AgentId, BoundedString, FieldPath, Nonce16, Sha256Digest, TenantId, Timestamp, WireVersion,
@@ -14,7 +14,7 @@ use clampd_engine::contracts::request::{
     TextField, ToolRef, TrustLevel,
 };
 use clampd_engine::contracts::session::{Baseline, SessionKey, SessionState, TaintFlag};
-use clampd_engine::decide::Engine;
+use clampd_engine::decide::{Decided, Engine};
 use clampd_engine::session::{self, SessionConfig};
 use serde::Deserialize;
 use serde_json::Value;
@@ -158,10 +158,8 @@ pub fn parse(pack: &Pack) -> (Vec<FixtureFile>, Vec<Problem>) {
                     if !MODES.contains(&mode.as_str()) {
                         bad(format!("mode {mode:?} is not one of {MODES:?}"));
                     }
-                    if verdict(want).is_none() {
-                        bad(format!(
-                            "verdict {want:?} is not allow, allow_with_obligations, hold or deny"
-                        ));
+                    if !OUTCOMES.contains(&want.as_str()) {
+                        bad(format!("verdict {want:?} is not one of {OUTCOMES:?}"));
                     }
                 }
                 for t in &c.taint {
@@ -181,20 +179,31 @@ pub fn parse(pack: &Pack) -> (Vec<FixtureFile>, Vec<Problem>) {
     (files, problems)
 }
 
-fn verdict(s: &str) -> Option<Verdict> {
-    Some(match s {
-        "allow" => Verdict::Allow,
-        "allow_with_obligations" => Verdict::AllowWithObligations,
-        "hold" => Verdict::Hold,
-        "deny" => Verdict::Deny,
-        _ => return None,
-    })
-}
+/// What a case may expect: a verdict, or `refuse_first`, a hold refused
+/// first with the hint on a laptop (doc 24).
+pub const OUTCOMES: [&str; 5] = [
+    "allow",
+    "allow_with_obligations",
+    "hold",
+    "refuse_first",
+    "deny",
+];
 
 fn taint(s: &str) -> Option<TaintFlag> {
     match serde_json::from_value(Value::String(s.to_owned())) {
         Ok(TaintFlag::Unspecified) | Err(_) => None,
         Ok(f) => Some(f),
+    }
+}
+
+/// What fixtures and reports call a decision: its verdict, or
+/// `refuse_first` for a hold the hook refuses first (doc 24).
+#[must_use]
+pub fn outcome_name(d: &Decided) -> &'static str {
+    if d.refuse_first {
+        "refuse_first"
+    } else {
+        verdict_name(d.decision.verdict)
     }
 }
 
@@ -393,7 +402,7 @@ fn json(t: &toml::Table) -> Value {
 /// Decide a case: replay its history through decide and observe (as
 /// enforced), then decide the call itself. `Err` for a case that cannot be
 /// run (bad taint flag, arguments that cannot be bound).
-pub fn run(engine: &Engine, case: &Case) -> Result<Decision, String> {
+pub fn run(engine: &Engine, case: &Case) -> Result<Decided, String> {
     let start = NOW - 600_000;
     let mut state = new_session(start);
     for t in &case.taint {
@@ -438,7 +447,7 @@ pub fn run(engine: &Engine, case: &Case) -> Result<Decision, String> {
     };
     let i = input(engine, call, &place, &state, baseline.as_ref(), at + 1_000)
         .ok_or_else(|| format!("call {} cannot be bound", case.tool))?;
-    Ok(engine.decide(&i).decision)
+    Ok(engine.decide(&i))
 }
 
 /// Run every fixture file against the engine of each mode it names.
@@ -471,8 +480,9 @@ pub fn run_files<'e>(
                     problem: None,
                 };
                 match run(e, case) {
-                    Ok(d) => {
-                        o.got = verdict_name(d.verdict).into();
+                    Ok(decided) => {
+                        o.got = outcome_name(&decided).into();
+                        let d = decided.decision;
                         o.reasons = d
                             .reasons
                             .iter()

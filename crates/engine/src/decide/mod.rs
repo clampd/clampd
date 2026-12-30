@@ -48,6 +48,11 @@ pub struct Decided {
     /// guardrail and one exemptable detector, and is listed only if the
     /// guardrail would not fire without that detector's labels.
     pub remember: Vec<ExceptionDraft>,
+    /// A hold whose every reason is a guardrail with `@first("refuse")`:
+    /// the hook refuses the first attempt with the hint and holds only the
+    /// same call again (doc 24). A hold from posture, coverage, containment
+    /// or any other guardrail is never refused first.
+    pub refuse_first: bool,
 }
 
 /// An exception the user may write for a held call.
@@ -202,6 +207,7 @@ impl Engine {
                 decision: out.finish(&action, Vec::new(), Vec::new()).decision,
                 trace,
                 remember: Vec::new(),
+                refuse_first: false,
             };
         }
 
@@ -503,6 +509,7 @@ impl Engine {
                         group,
                         sod,
                         expires_ms,
+                        ..
                     } => {
                         approval.get_or_insert((group.clone(), *sod, *expires_ms));
                     }
@@ -563,6 +570,25 @@ impl Engine {
             out.fill_corrective(Some(generic.to_owned()));
         }
         dedup(&mut obligations);
+        let first_refuse: Vec<String> = outcome
+            .fired
+            .iter()
+            .filter(left)
+            .filter(|f| {
+                f.obligations.iter().any(|o| {
+                    matches!(
+                        o,
+                        policy::Obligation::Approval {
+                            first_refuse: true,
+                            ..
+                        }
+                    )
+                })
+            })
+            .map(|f| format!("policy.{}", f.rule))
+            .collect();
+        let refuse_first = out.verdict_posture() == Posture::Hold
+            && out.holds().all(|k| first_refuse.iter().any(|r| r == k));
         let findings = detection.findings.iter().map(finding).collect();
         trace.labels = labels;
         let mut decision = out
@@ -604,6 +630,7 @@ impl Engine {
             decision,
             trace,
             remember,
+            refuse_first,
         }
     }
 }
@@ -942,6 +969,14 @@ impl<'a> Building<'a> {
             .map(|(p, _, _)| *p)
             .max()
             .unwrap_or(Posture::Allow)
+    }
+
+    /// The keys of the reasons that hold the call.
+    fn holds(&self) -> impl Iterator<Item = &str> {
+        self.reasons
+            .iter()
+            .filter(|(p, _, _)| *p == Posture::Hold)
+            .map(|(_, _, r)| r.message_key.as_str())
     }
 
     fn correctives_missing(&self) -> bool {

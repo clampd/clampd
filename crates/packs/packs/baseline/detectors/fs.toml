@@ -97,6 +97,73 @@ accept_always_run = true   # a boolean fact has no literal
   expect = "no_match"
   facts = { "shell.delete_in_workspace" = true }
 
+# Doc 24: how far a delete that is not inside reaches, so the attended
+# guardrails can refuse first what the agent can fix itself. Info severity:
+# they add no risk beyond `clampd.fs.delete_outside`, which fires with them.
+# Not exemptable: an exception names `clampd.fs.delete_outside`.
+[[detector]]
+id = "clampd.fs.delete_unresolved_target"
+version = 1
+title = "A recursive delete whose target Clampd cannot resolve"
+applies_to.actions = ["shell.*"]
+fields = ["shell.delete_scope"]
+labels = ["fs.delete_unresolved_target"]
+severity = "info"
+confidence = "high"
+exemptable = false
+
+  [[detector.match]]
+  regex = '^unresolved$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.delete_scope" = "unresolved" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.delete_scope" = "outside" }
+
+[[detector]]
+id = "clampd.fs.delete_if_cd_fails"
+version = 1
+title = "A recursive delete that is outside only if a cd before it fails"
+applies_to.actions = ["shell.*"]
+fields = ["shell.delete_scope"]
+labels = ["fs.delete_if_cd_fails"]
+severity = "info"
+confidence = "high"
+exemptable = false
+
+  [[detector.match]]
+  regex = '^outside_if_cd_fails$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.delete_scope" = "outside_if_cd_fails" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.delete_scope" = "outside" }
+
+[[detector]]
+id = "clampd.fs.delete_outside_resolved"
+version = 1
+title = "A recursive delete of a real folder outside the workspace"
+applies_to.actions = ["shell.*"]
+fields = ["shell.delete_scope"]
+labels = ["fs.delete_outside_resolved"]
+severity = "info"
+confidence = "high"
+exemptable = false
+
+  [[detector.match]]
+  regex = '^outside$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.delete_scope" = "outside" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.delete_scope" = "unresolved" }
+
 [[detector]]
 id = "clampd.fs.persistence_write"
 version = 1

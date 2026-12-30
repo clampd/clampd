@@ -52,7 +52,7 @@ fn case(tool: &str, args: Value) -> Case {
 }
 
 fn decide(e: &Engine, c: &Case) -> Decision {
-    fixtures::run(e, c).expect("runs")
+    fixtures::run(e, c).expect("runs").decision
 }
 
 fn read(path: &str) -> Case {

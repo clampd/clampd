@@ -178,6 +178,9 @@ fn render() -> String {
             };
             let effect = match s("effect") {
                 "deny" => "blocked",
+                "hold" if cedar.contains(r#"@first("refuse")"#) => {
+                    "refused once with a hint, then held for approval"
+                }
                 "hold" => "held for approval",
                 other => other,
             };

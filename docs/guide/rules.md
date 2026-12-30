@@ -34,7 +34,10 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.fs.critical_path` | A system or home root directory itself | note | recorded | recorded | `clampd.combo.destroy_critical` | - |
 | `clampd.fs.critical_delete` | A recursive delete of a system or home root itself | note | recorded | recorded | `clampd.combo.destroy_critical` | - |
 | `clampd.fs.outside_workspace` | A path outside the workspace | note | recorded | recorded | `clampd.combo.write_outside_unattended` | - |
-| `clampd.fs.delete_outside` | A recursive delete reaches outside the workspace | note | recorded | recorded | `clampd.combo.delete_outside_attended`, `clampd.combo.delete_outside_unattended` | - |
+| `clampd.fs.delete_outside` | A recursive delete reaches outside the workspace | note | recorded | recorded | `clampd.combo.delete_if_cd_fails_attended`, `clampd.combo.delete_outside_attended`, `clampd.combo.delete_outside_unattended`, `clampd.combo.delete_unresolved_attended` | - |
+| `clampd.fs.delete_unresolved_target` | A recursive delete whose target Clampd cannot resolve | note | recorded | recorded | `clampd.combo.delete_outside_attended`, `clampd.combo.delete_unresolved_attended` | - |
+| `clampd.fs.delete_if_cd_fails` | A recursive delete that is outside only if a cd before it fails | note | recorded | recorded | `clampd.combo.delete_if_cd_fails_attended`, `clampd.combo.delete_outside_attended` | - |
+| `clampd.fs.delete_outside_resolved` | A recursive delete of a real folder outside the workspace | note | recorded | recorded | `clampd.combo.delete_outside_attended` | - |
 | `clampd.fs.persistence_write` | Write to a startup file | guard | held for you | blocked | - | Shell profiles, cron, launch agents, SSH keys and git hooks run code later. Ask the user to make this change. |
 | `clampd.fs.agent_control` | Write to the agent's own hooks, permissions or Clampd config | block | blocked | blocked | - | Agents may not change their own hooks, permissions or Clampd settings. Ask the user to make this change. |
 
@@ -138,7 +141,9 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | Rule | What it catches | Where | Effect | Built from |
 |---|---|---|---|---|
 | `clampd.combo.destroy_critical` | Recursive delete of a system or home root | everywhere | blocked | `clampd.fs.critical_path`, `clampd.fs.critical_delete` |
-| `clampd.combo.delete_outside_attended` | Recursive delete outside the workspace: ask | on your laptop | held for approval | `clampd.fs.delete_outside` |
+| `clampd.combo.delete_outside_attended` | Recursive delete outside the workspace: ask | on your laptop | held for approval | `clampd.fs.delete_outside`, `clampd.fs.delete_unresolved_target`, `clampd.fs.delete_if_cd_fails`, `clampd.fs.delete_outside_resolved` |
+| `clampd.combo.delete_unresolved_attended` | Recursive delete of a folder Clampd cannot resolve: refuse first, then ask | on your laptop | refused once with a hint, then held for approval | `clampd.fs.delete_outside`, `clampd.fs.delete_unresolved_target` |
+| `clampd.combo.delete_if_cd_fails_attended` | Recursive delete outside only if a cd fails: refuse first, then ask | on your laptop | refused once with a hint, then held for approval | `clampd.fs.delete_outside`, `clampd.fs.delete_if_cd_fails` |
 | `clampd.combo.delete_outside_unattended` | Recursive delete outside the workspace: refuse | unattended | blocked | `clampd.fs.delete_outside` |
 | `clampd.combo.write_outside_unattended` | Unattended write outside the workspace | unattended | held for approval | `clampd.fs.outside_workspace` |
 | `clampd.combo.protected_push` | Force push or delete of a protected branch | everywhere | blocked | `clampd.scm.force_push`, `clampd.scm.protected_ref`, `clampd.scm.ref_delete` |
@@ -152,7 +157,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.agent.unchecked_unattended` | Unattended: starts a subagent whose calls Clampd cannot reliably check | unattended | blocked | session history |
 | `clampd.combo.secret_to_file_attended` | A secret value written into a file: ask | on your laptop | held for approval | `clampd.fs.credential_file`, `clampd.fs.dotenv`, `clampd.shell.key_dir_copy`, `clampd.shell.dotenv`, `clampd.shell.secret_store`, `clampd.fs.workload_token`, `clampd.secret.value`, `clampd.shell.writes_file` |
 | `clampd.combo.secret_to_file_unattended` | A secret value written into a file: refuse | unattended | blocked | `clampd.fs.credential_file`, `clampd.fs.dotenv`, `clampd.shell.key_dir_copy`, `clampd.shell.dotenv`, `clampd.shell.secret_store`, `clampd.fs.workload_token`, `clampd.secret.value`, `clampd.shell.writes_file` |
-| `clampd.script.unread_attended` | A script the call runs could not be read: ask | on your laptop | held for approval | `clampd.script.unread` |
+| `clampd.script.unread_attended` | A script the call runs could not be read: refuse first, then ask | on your laptop | refused once with a hint, then held for approval | `clampd.script.unread` |
 | `clampd.script.unread_unattended` | A script the call runs could not be read: refuse | unattended | blocked | `clampd.script.unread`, `clampd.ci.network_mode` |
 
 ## Combinations across a session

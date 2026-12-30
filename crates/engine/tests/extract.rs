@@ -1512,6 +1512,32 @@ fn a_loop_fed_by_a_process_substitution_runs_no_script() {
 // ---------------------------------------------------------------- shell: cd (OI-158)
 
 #[test]
+fn a_delete_not_inside_says_how_far_it_reaches() {
+    let scope = |cmd: &str| strs(&shell(cmd), Fact::ShellDeleteScope);
+    assert!(scope("rm -rf build").is_empty());
+    assert!(scope("cd sub && rm -rf build").is_empty());
+    // The agent can fix these: a literal path, or `&&`.
+    assert_eq!(scope("rm -rf \"$OUT\""), ["unresolved"]);
+    assert_eq!(scope("cd \"$WORK\" && rm -rf build"), ["unresolved"]);
+    assert_eq!(scope("cd missing; rm -rf ../x"), ["outside_if_cd_fails"]);
+    assert_eq!(
+        scope("cd sub; make; cd ..; rm -rf sub/build"),
+        ["outside_if_cd_fails"]
+    );
+    // A real folder outside, wherever the command is, is not. (A script
+    // argument, the caller's choice, is not either: fixture "A script that
+    // deletes a folder named by its argument".)
+    assert_eq!(scope("rm -rf /opt/data"), ["outside"]);
+    assert_eq!(scope("cd missing; rm -rf ../../x"), ["outside"]);
+    // The worst target of one delete; one value per delete not inside.
+    assert_eq!(scope("rm -rf \"$OUT\" /opt/data"), ["outside"]);
+    assert_eq!(
+        scope("rm -rf build; rm -rf \"$OUT\"; rm -rf /opt/x"),
+        ["unresolved", "outside"]
+    );
+}
+
+#[test]
 fn paths_after_cd_are_where_the_cd_went() {
     let paths = |cmd: &str| strs(&shell(cmd), Fact::FsPath);
     // As if typed in full: a bare name after a `cd` is a file there.

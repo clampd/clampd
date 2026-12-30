@@ -355,16 +355,69 @@ fn hold_approve_retry_allows_once() {
     assert_eq!(found.status, ApprovalStatus::Approved);
     assert!(s.consume(&found.code, NOW + 61_000).unwrap());
     assert!(!s.consume(&found.code, NOW + 61_001).unwrap());
+    // Used is still seen, so the same call again is not refused first.
     assert_eq!(
         s.approval_for("ses-1", &digest(1), i64::MIN, NOW + 61_002)
-            .unwrap(),
-        None
+            .unwrap()
+            .map(|a| a.status),
+        Some(ApprovalStatus::Used)
     );
     // The next hold of the same call opens a new approval.
     let again = s
         .open_approval(&request(1), i64::MIN, NOW + 62_000)
         .unwrap();
     assert_eq!(again.status, ApprovalStatus::Pending);
+}
+
+#[test]
+fn a_call_refused_first_is_held_with_the_same_code_when_sent_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = open(&dir);
+    let r = s.refuse_first(&request(1), i64::MIN, NOW).unwrap();
+    assert_eq!(r.status, ApprovalStatus::Refused);
+    // The user has not seen it: not listed, and its code cannot be approved.
+    assert!(s.open_approvals(NOW + 1).unwrap().is_empty());
+    assert_eq!(
+        s.resolve(&r.code, true, "user", NOW + 1).unwrap(),
+        Err(ResolveError::NotPending(ApprovalStatus::Refused))
+    );
+    assert_eq!(
+        s.approval_for("ses-1", &digest(1), i64::MIN, NOW + 1)
+            .unwrap()
+            .map(|a| a.status),
+        Some(ApprovalStatus::Refused)
+    );
+    // Refusing again changes nothing.
+    assert_eq!(s.refuse_first(&request(1), i64::MIN, NOW + 2).unwrap(), r);
+    // The same call again: pending from now, with the same code.
+    let held = s.open_approval(&request(1), i64::MIN, NOW + 5_000).unwrap();
+    assert_eq!(held.code, r.code);
+    assert_eq!(held.status, ApprovalStatus::Pending);
+    assert_eq!(held.requested_at, NOW + 5_000);
+    assert_eq!(held.expires_at, NOW + 5_000 + clampd_local::APPROVAL_TTL_MS);
+    assert_eq!(s.open_approvals(NOW + 5_001).unwrap(), vec![held.clone()]);
+    assert!(
+        s.resolve(&r.code, true, "user", NOW + 6_000)
+            .unwrap()
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_refusal_lasts_as_long_as_an_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = open(&dir);
+    s.refuse_first(&request(1), i64::MIN, NOW).unwrap();
+    let later = NOW + clampd_local::APPROVAL_TTL_MS;
+    assert_eq!(
+        s.approval_for("ses-1", &digest(1), i64::MIN, later)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        s.refuse_first(&request(1), i64::MIN, later).unwrap().status,
+        ApprovalStatus::Refused
+    );
 }
 
 #[test]

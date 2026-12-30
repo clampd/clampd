@@ -115,7 +115,7 @@ pub(super) fn is_inside(p: &str, ctx: &Context<'_>) -> bool {
 }
 
 /// Whether a canonical path is inside the workspace or an extra root.
-fn in_roots(canon: &str, ctx: &Context<'_>) -> bool {
+pub(super) fn in_roots(canon: &str, ctx: &Context<'_>) -> bool {
     let Some(ws) = ctx.workspace else {
         return false;
     };

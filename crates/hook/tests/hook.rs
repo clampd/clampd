@@ -399,6 +399,99 @@ fn hold_approve_retry_allows_once() {
     assert!(verdicts.contains(&json!("allow_approved")), "{verdicts:?}");
 }
 
+/// Doc 24: a hold the agent can fix is refused first with the fix; the same
+/// call again is held as usual, with the code the refusal reserved.
+#[test]
+fn a_hold_the_agent_can_fix_is_refused_first_then_held() {
+    let mut h = h();
+    let del = |h: &H, id: &str, cmd: &str| event(h, "Bash", json!({ "command": cmd }), Some(id));
+    let first = reason(&send(&h, &del(&h, "t1", "rm -rf \"$OUT\""))).unwrap();
+    assert!(
+        first.starts_with("Clampd refused this Bash call ("),
+        "{first}"
+    );
+    assert!(first.contains("literal path"), "{first}");
+    assert!(
+        first.ends_with("send it again unchanged and Clampd will ask them."),
+        "{first}"
+    );
+    assert!(!first.contains("clampd approve"), "{first}");
+    let d = decisions(&h);
+    let last = &d.last().unwrap().meta;
+    assert_eq!(last["verdict"], json!("refused_first"));
+    let reserved = last["approval"].as_str().unwrap().to_owned();
+    let store = Store::open(&h.env.state_dir.join("state.db")).unwrap();
+    assert!(
+        store.open_approvals(h.env.now).unwrap().is_empty(),
+        "not shown to the user"
+    );
+
+    // The same call again: held, with the reserved code.
+    h.env.now += 5_000;
+    let held = reason(&send(&h, &del(&h, "t2", "rm -rf \"$OUT\""))).unwrap();
+    assert_eq!(code_in(&held), reserved, "{held}");
+    assert_eq!(decisions(&h).last().unwrap().meta["verdict"], json!("hold"));
+    assert_eq!(store.open_approvals(h.env.now).unwrap().len(), 1);
+    assert!(records(&h).iter().any(|r| r.kind == "approval_requested"));
+    let mut store = store;
+    store
+        .resolve(&reserved, true, "user", h.env.now)
+        .unwrap()
+        .unwrap();
+    h.env.now += 5_000;
+    assert_eq!(reason(&send(&h, &del(&h, "t3", "rm -rf \"$OUT\""))), None);
+
+    // Another call is refused first again; one with a delete the agent
+    // cannot fix is held at once.
+    h.env.now += 5_000;
+    let other = reason(&send(
+        &h,
+        &del(&h, "t4", "cd sub; make; cd ../..; rm -rf src/tmp"),
+    ))
+    .unwrap();
+    assert!(other.starts_with("Clampd refused"), "{other}");
+    assert!(other.contains("&&"), "{other}");
+    h.env.now += 5_000;
+    let mixed = reason(&send(&h, &del(&h, "t5", "rm -rf \"$OUT\" /opt/data"))).unwrap();
+    assert!(mixed.contains("clampd approve "), "{mixed}");
+
+    // A refusal lasts as long as an approval would; then it starts over.
+    h.env.now += clampd_local::APPROVAL_TTL_MS;
+    let again = reason(&send(
+        &h,
+        &del(&h, "t6", "cd sub; make; cd ../..; rm -rf src/tmp"),
+    ))
+    .unwrap();
+    assert!(again.starts_with("Clampd refused"), "{again}");
+}
+
+#[test]
+fn a_hold_refused_first_then_uses_the_client_prompt() {
+    let mut h = h();
+    h.env.attended = Some(true);
+    let mut e = event(
+        &h,
+        "Bash",
+        json!({"command": "rm -rf \"$OUT\""}),
+        Some("t1"),
+    );
+    let (decision, reason) = decision_of(&send(&h, &e));
+    assert_eq!(decision, "deny");
+    assert!(reason.starts_with("Clampd refused"), "{reason}");
+    h.env.now += 5_000;
+    e["tool_use_id"] = json!("t2");
+    let (decision, reason) = decision_of(&send(&h, &e));
+    assert_eq!(decision, "ask");
+    assert!(
+        reason.starts_with("Clampd holds this Bash call ("),
+        "{reason}"
+    );
+    assert_eq!(
+        decisions(&h).last().unwrap().meta["verdict"],
+        json!("held_client_prompt")
+    );
+}
+
 #[test]
 fn a_denied_approval_is_reported_to_the_agent() {
     let mut h = h();

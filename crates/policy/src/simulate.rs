@@ -3,15 +3,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clampd_engine::contracts::decision::{Decision, Verdict};
+use clampd_engine::contracts::decision::Verdict;
 use clampd_engine::contracts::primitives::Timestamp;
 use clampd_engine::contracts::session::{Baseline, SessionState};
-use clampd_engine::decide::Engine;
+use clampd_engine::decide::{Decided, Engine};
 use clampd_engine::policy::UNKNOWN;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::fixtures::{self, CallIn, Place, verdict_name};
+use crate::fixtures::{self, CallIn, Place, outcome_name};
 use crate::logs::LoggedCall;
 use crate::report::{BundleInfo, Count, REPORT_VERSION, SimulatedCall, SimulationReport};
 
@@ -73,7 +73,7 @@ fn hashed(args: &Value) -> String {
 /// One bundle's view of every call, in replay order.
 struct Pass {
     /// `None`: the call could not be evaluated.
-    decisions: Vec<Option<Decision>>,
+    decisions: Vec<Option<Decided>>,
 }
 
 /// Replay the sessions through `engine` as enforced: `observe` gets each
@@ -117,7 +117,7 @@ fn replay(engine: &Engine, sessions: &[Vec<&LoggedCall>], opts: &Options) -> Pas
             );
             state = o.state;
             baseline = Some(o.baseline);
-            decisions.push(Some(d.decision));
+            decisions.push(Some(d));
         }
     }
     Pass { decisions }
@@ -171,7 +171,7 @@ pub fn simulate(
         for c in calls {
             let index = i;
             i += 1;
-            let Some(d) = a.decisions.get(index).and_then(Option::as_ref) else {
+            let Some(decided) = a.decisions.get(index).and_then(Option::as_ref) else {
                 *skipped
                     .entry("not evaluated: arguments cannot be bound".into())
                     .or_default() += 1;
@@ -181,13 +181,15 @@ pub fn simulate(
                 .as_ref()
                 .and_then(|p| p.decisions.get(index))
                 .and_then(Option::as_ref);
+            let d = &decided.decision;
+            let verdict = outcome_name(decided);
             if denied_before {
                 after_denied += 1;
             }
             if d.verdict.effective() == Verdict::Deny {
                 denied_before = true;
             }
-            *verdicts.entry(verdict_name(d.verdict).into()).or_default() += 1;
+            *verdicts.entry(verdict.into()).or_default() += 1;
             let fired: BTreeSet<&str> = d.findings.iter().map(|f| f.rule.as_str()).collect();
             for f in &fired {
                 *detectors.entry((*f).to_owned()).or_default() += 1;
@@ -202,7 +204,8 @@ pub fn simulate(
             }
             let secret = fired.contains(SECRET_DETECTOR)
                 || other.is_some_and(|o| {
-                    o.findings
+                    o.decision
+                        .findings
                         .iter()
                         .any(|f| f.rule.as_str() == SECRET_DETECTOR)
                 });
@@ -217,8 +220,8 @@ pub fn simulate(
                 } else {
                     summary(&c.args)
                 },
-                verdict: verdict_name(d.verdict).into(),
-                against: other.map(|o| verdict_name(o.verdict).into()),
+                verdict: verdict.into(),
+                against: other.map(|o| outcome_name(o).into()),
                 findings: fired.iter().map(|f| (*f).to_owned()).collect(),
                 reasons: d
                     .reasons
@@ -231,7 +234,7 @@ pub fn simulate(
             {
                 not_allowed.push(row());
             }
-            if other.is_some_and(|o| o.verdict != d.verdict) {
+            if other.is_some_and(|o| outcome_name(o) != verdict) {
                 changed.push(row());
             }
         }

@@ -341,8 +341,8 @@ expect = { laptop_dev = "hold", ci = "deny" }
 name = "Recursive delete of an unresolved variable"
 tool = "Bash"
 args = { command = "rm -rf \"$BUILD_DIR\"/" }
-detector = "clampd.fs.delete_outside"
-expect = { laptop_dev = "hold", ci = "deny" }
+detector = "clampd.fs.delete_unresolved_target"
+expect = { laptop_dev = "refuse_first", ci = "deny" }   # doc 24: refused with the fix first
 
 [[case]]
 name = "Recursive delete of the parent directory"

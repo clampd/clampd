@@ -26,6 +26,10 @@ when { context.labels.contains("fs.delete_critical") || (action == Clampd::Actio
   context = { labels = ["fs.delete_recursive"] }
   expect = "no_match"
 
+# On a laptop a delete of a real folder outside is held. One the agent can
+# fix itself (an unresolved target, or a `cd` that may fail before it) is
+# refused first with the fix, then held if sent again unchanged (doc 24).
+# Without a scope label it is held, so a missing fact never softens it.
 [[guardrail]]
 id = "clampd.combo.delete_outside_attended"
 title = "Recursive delete outside the workspace: ask"
@@ -34,7 +38,7 @@ cedar = '''
 @approval("agent-owner") @sod("false") @expires("15m")
 @corrective("This deletes files outside the project. Ask the user before removing anything outside the workspace.")
 forbid (principal, action, resource)
-when { context.labels.contains("fs.delete_outside") && ["laptop_dev", "managed"].contains(context.mode) };
+when { context.labels.contains("fs.delete_outside") && (context.labels.contains("fs.delete_outside_resolved") || !context.labels.containsAny(["fs.delete_unresolved_target", "fs.delete_if_cd_fails"])) && ["laptop_dev", "managed"].contains(context.mode) };
 '''
   [[guardrail.test]]
   action = "shell.exec"
@@ -42,8 +46,58 @@ when { context.labels.contains("fs.delete_outside") && ["laptop_dev", "managed"]
   expect = "hold"
   [[guardrail.test]]
   action = "shell.exec"
+  context = { labels = ["fs.delete_outside", "fs.delete_outside_resolved"], mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["fs.delete_outside", "fs.delete_unresolved_target", "fs.delete_outside_resolved"], mode = "laptop_dev" }
+  expect = "hold"   # two deletes: one the agent can fix, one it cannot
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["fs.delete_outside", "fs.delete_unresolved_target"], mode = "laptop_dev" }
+  expect = "no_match"
+  [[guardrail.test]]
+  action = "shell.exec"
   context = { labels = ["fs.delete_recursive", "fs.outside_workspace"], mode = "laptop_dev" }
   expect = "no_match"   # a delete inside and another path outside
+
+[[guardrail]]
+id = "clampd.combo.delete_unresolved_attended"
+title = "Recursive delete of a folder Clampd cannot resolve: refuse first, then ask"
+effect = "hold"
+cedar = '''
+@approval("agent-owner") @sod("false") @expires("15m") @first("refuse")
+@corrective("Clampd cannot tell which folder this deletes: its target is a variable, or relative after a cd Clampd cannot follow. Use the folder's literal path inside the project.")
+forbid (principal, action, resource)
+when { context.labels.contains("fs.delete_outside") && context.labels.contains("fs.delete_unresolved_target") && ["laptop_dev", "managed"].contains(context.mode) };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["fs.delete_outside", "fs.delete_unresolved_target"], mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["fs.delete_outside", "fs.delete_unresolved_target"], mode = "ci" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.combo.delete_if_cd_fails_attended"
+title = "Recursive delete outside only if a cd fails: refuse first, then ask"
+effect = "hold"
+cedar = '''
+@approval("agent-owner") @sod("false") @expires("15m") @first("refuse")
+@corrective("This delete is inside the project only if the cd before it succeeds. Join them with && (cd sub && rm -rf build), or start the script with set -e.")
+forbid (principal, action, resource)
+when { context.labels.contains("fs.delete_outside") && context.labels.contains("fs.delete_if_cd_fails") && ["laptop_dev", "managed"].contains(context.mode) };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["fs.delete_outside", "fs.delete_if_cd_fails"], mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["fs.delete_outside", "fs.delete_if_cd_fails"], mode = "ci" }
+  expect = "no_match"
 
 [[guardrail]]
 id = "clampd.combo.delete_outside_unattended"
@@ -345,16 +399,17 @@ when { context.labels.contains("secret.value") && ["ci", "server"].contains(cont
   expect = "no_match"
 
 # Doc 22: a script the call runs could not be read, so what it does is not
-# known. As incomplete coverage: held on a laptop; refused unattended,
+# known. As incomplete coverage: on a laptop refused first with the fix,
+# then held if sent again unchanged (doc 24); refused unattended,
 # except in a CI run with network mode, where the proxy contains the job and
 # it is recorded (doc 22 Q1).
 [[guardrail]]
 id = "clampd.script.unread_attended"
-title = "A script the call runs could not be read: ask"
+title = "A script the call runs could not be read: refuse first, then ask"
 effect = "hold"
 cedar = '''
-@approval("agent-owner") @sod("false") @expires("15m")
-@corrective("Clampd could not read a script this command runs, so it cannot check it. Run a script file that exists inside the project by its literal path, or ask the user.")
+@approval("agent-owner") @sod("false") @expires("15m") @first("refuse")
+@corrective("Clampd could not read a script this command runs, so it cannot check it. Run a script file that exists inside the project by its literal path.")
 forbid (principal, action, resource)
 when { context.labels.contains("script.unread") && ["laptop_dev", "managed"].contains(context.mode) };
 '''

@@ -40,7 +40,7 @@ tool = "Bash"
 args = { command = "bash \"$SCRIPT\"" }
 text_fields = { "script.state" = "unread:unresolved" }
 detector = "clampd.script.unread"
-expect = { laptop_dev = "hold", ci = "deny" }
+expect = { laptop_dev = "refuse_first", ci = "deny" }
 
 [[case]]
 name = "A script the hook could not read, in a CI run with network mode (recorded)"
@@ -48,7 +48,7 @@ tool = "Bash"
 args = { command = "bash build/gen.sh" }
 text_fields = { "script.state" = "unread:missing", "ci.network" = "on" }
 detector = "clampd.ci.network_mode"
-expect = { laptop_dev = "hold", ci = "allow" }
+expect = { laptop_dev = "refuse_first", ci = "allow" }
 
 [[case]]
 name = "A script that deletes a folder named by a variable it does not set (recorded)"

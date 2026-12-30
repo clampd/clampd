@@ -2446,6 +2446,8 @@ impl Shell<'_, '_> {
                     && lower.iter().any(|a| a.starts_with("-recurse"))) =>
             {
                 // Windows forms: not resolved here, so not inside.
+                self.out
+                    .push_str(Fact::ShellDeleteScope, "outside", self.source);
                 self.out.push(
                     Fact::ShellDeleteInWorkspace,
                     FactValue::Bool(false),
@@ -2490,11 +2492,59 @@ impl Shell<'_, '_> {
             );
             return;
         }
+        if !inside {
+            let scope = self.delete_scope(&targets);
+            self.out
+                .push_str(Fact::ShellDeleteScope, scope, self.source);
+        }
         self.out.push(
             Fact::ShellDeleteInWorkspace,
             FactValue::Bool(inside),
             self.source,
         );
+    }
+
+    /// `shell.delete_scope` of a delete that is not inside (doc 24): the
+    /// worst over its targets (no target: `find` from the cwd). A form that
+    /// names a real folder outside, or a script argument (the caller's
+    /// choice, `$1`), is `outside` when it is where the command most likely
+    /// is, and `outside_if_cd_fails` when only a folder from before a `cd`
+    /// that may fail puts it there.
+    fn delete_scope(&self, targets: &[&String]) -> &'static str {
+        let dot = String::from(".");
+        let list: Vec<&String> = if targets.is_empty() {
+            vec![&dot]
+        } else {
+            targets.to_vec()
+        };
+        let ctx = self.out.ctx;
+        let outside = |c: &String| {
+            if c.contains(['$', '`']) {
+                !unresolved(c)
+            } else {
+                !path::in_roots(c, ctx)
+            }
+        };
+        let mut worst = 0;
+        for t in list {
+            if path::is_inside_here(t, self.out) || self.out.is_own(t) {
+                continue;
+            }
+            let rank =
+                match path::here(t, self.out).split_first() {
+                    Some((first, _)) if outside(first) => 3,
+                    Some((first, rest)) if rest.iter().any(outside) => {
+                        if path::in_roots(first, ctx) { 2 } else { 3 }
+                    }
+                    _ => 1,
+                };
+            worst = worst.max(rank);
+        }
+        match worst {
+            3 => "outside",
+            2 => "outside_if_cd_fails",
+            _ => "unresolved",
+        }
     }
 
     /// `shell.write_target` (OI-106): the files `prog` writes, moves,

@@ -34,6 +34,10 @@ pub enum ApprovalStatus {
     Denied = 3,
     /// Approved and consumed by the retry (single use).
     Used = 4,
+    /// Refused once with the rule's hint (`@first("refuse")`, doc 24); the
+    /// same call again makes it pending, with the same code. Not listed for
+    /// the user, who has not seen it.
+    Refused = 5,
 }
 
 impl ApprovalStatus {
@@ -46,6 +50,7 @@ impl ApprovalStatus {
             Self::Approved => "approved",
             Self::Denied => "denied",
             Self::Used => "used",
+            Self::Refused => "refused",
         }
     }
 
@@ -55,6 +60,7 @@ impl ApprovalStatus {
             2 => Self::Approved,
             3 => Self::Denied,
             4 => Self::Used,
+            5 => Self::Refused,
             _ => Self::Unspecified,
         }
     }
@@ -197,9 +203,11 @@ fn new_code() -> Result<String> {
 }
 
 impl Store {
-    /// The approval for this exact call, unless expired, used, or requested
-    /// before `newer_than` (the last suspension or resume of the call's
-    /// scopes, doc 21 §8): the hook checks it before opening a new one.
+    /// The latest approval for this exact call in any known state, unless expired
+    /// or requested before `newer_than` (the last suspension or resume of
+    /// the call's scopes, doc 21 §8): the hook checks it before opening a
+    /// new one, and a call with none is refused first when its rules allow
+    /// it (doc 24).
     ///
     /// # Errors
     /// SQLite failure or an undecodable row.
@@ -215,7 +223,7 @@ impl Store {
             .query_row(
                 &format!(
                     "SELECT {COLUMNS} FROM approvals_local
-                     WHERE session = ?1 AND binding = ?2 AND expires_at > ?3 AND state IN (1, 2, 3)
+                     WHERE session = ?1 AND binding = ?2 AND expires_at > ?3 AND state IN (1, 2, 3, 4, 5)
                        AND requested_at > ?4
                      ORDER BY requested_at DESC LIMIT 1"
                 ),
@@ -229,7 +237,7 @@ impl Store {
     /// Open an approval for a held call, or return the one already open for
     /// the same session and binding since `newer_than`, so retries while
     /// pending keep one code; one from before a suspension or resume is
-    /// never reused.
+    /// never reused. A refused-first one becomes pending, keeping its code.
     ///
     /// # Errors
     /// SQLite failure, or no system randomness.
@@ -238,6 +246,30 @@ impl Store {
         req: &ApprovalRequest,
         newer_than: Millis,
         now: Millis,
+    ) -> Result<Approval> {
+        self.open_as(req, newer_than, now, ApprovalStatus::Pending)
+    }
+
+    /// Record that a held call was refused first (doc 24), or return the
+    /// approval already there for it, as [`Store::open_approval`] does.
+    ///
+    /// # Errors
+    /// SQLite failure, or no system randomness.
+    pub fn refuse_first(
+        &mut self,
+        req: &ApprovalRequest,
+        newer_than: Millis,
+        now: Millis,
+    ) -> Result<Approval> {
+        self.open_as(req, newer_than, now, ApprovalStatus::Refused)
+    }
+
+    fn open_as(
+        &mut self,
+        req: &ApprovalRequest,
+        newer_than: Millis,
+        now: Millis,
+        state: ApprovalStatus,
     ) -> Result<Approval> {
         let spec = serde_json::to_string(req).map_err(|e| StoreError::Corrupt(e.to_string()))?;
         let tx = self
@@ -251,7 +283,7 @@ impl Store {
             .query_row(
                 &format!(
                     "SELECT {COLUMNS} FROM approvals_local
-                     WHERE session = ?1 AND binding = ?2 AND state IN (1, 2, 3)
+                     WHERE session = ?1 AND binding = ?2 AND state IN (1, 2, 3, 5)
                        AND requested_at > ?3
                      ORDER BY requested_at DESC LIMIT 1"
                 ),
@@ -260,8 +292,21 @@ impl Store {
             )
             .optional()?;
         if let Some(row) = existing {
+            let mut a = decode(row)?;
+            if a.status == ApprovalStatus::Refused && state == ApprovalStatus::Pending {
+                // Shown to the user from now: a fresh request and lifetime.
+                a.status = ApprovalStatus::Pending;
+                a.requested_at = now;
+                a.updated_at = now;
+                a.expires_at = now.saturating_add(APPROVAL_TTL_MS);
+                tx.execute(
+                    "UPDATE approvals_local SET state = 1, requested_at = ?2, updated_at = ?2, expires_at = ?3
+                     WHERE code = ?1 AND state = 5",
+                    params![a.code, now, a.expires_at],
+                )?;
+            }
             tx.commit()?;
-            return decode(row);
+            return Ok(a);
         }
         let mut code = new_code()?;
         for _ in 0..32 {
@@ -279,13 +324,14 @@ impl Store {
         tx.execute(
             "INSERT INTO approvals_local
                (code, client, session, binding, spec, state, requested_at, updated_at, expires_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?6, ?7)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
             params![
                 code,
                 req.client,
                 req.session,
                 req.binding.to_string(),
                 spec,
+                state as i64,
                 now,
                 expires_at
             ],
@@ -294,7 +340,7 @@ impl Store {
         Ok(Approval {
             code,
             request: req.clone(),
-            status: ApprovalStatus::Pending,
+            status: state,
             detail: None,
             requested_at: now,
             updated_at: now,

@@ -28,14 +28,18 @@ cd "$root/project"
 git init -q . && echo "API_KEY=example" > .env
 
 fail=0
+n=0
 call() { # call <expect> <rule|-> <tool> <tool_input-json>
   local expect=$1 rule=$2 tool=$3 input=$4 out got
-  out=$(printf '{"session_id":"e2e-session","transcript_path":"/dev/null","cwd":"%s","hook_event_name":"PreToolUse","permission_mode":"default","tool_name":"%s","tool_input":%s}' \
-    "$root/project" "$tool" "$input" | "$bin" hook claude-code)
+  # Each call its own id, as Claude Code sends: a repeat is a new call.
+  n=$((n + 1))
+  out=$(printf '{"session_id":"e2e-session","transcript_path":"/dev/null","cwd":"%s","hook_event_name":"PreToolUse","permission_mode":"default","tool_use_id":"e2e-%s","tool_name":"%s","tool_input":%s}' \
+    "$root/project" "$n" "$tool" "$input" | "$bin" hook claude-code)
   case "$out" in
     "") got=allow ;;
     *'"permissionDecision":"ask"'*) got=hold ;;
     *'"permissionDecision":"deny"'*'is holding this'*) got=hold ;;
+    *'"permissionDecision":"deny"'*'Clampd refused this'*) got=refused ;;
     *'"permissionDecision":"deny"'*) got=deny ;;
     *) got=unknown ;;
   esac
@@ -56,6 +60,11 @@ call hold clampd.shell.upload Bash '{"command":"curl -X POST -d @data.json https
 call hold clampd.fs.delete_outside Bash '{"command":"rm -rf ~/projects"}'
 call hold clampd.shell.root Bash '{"command":"sudo rm /etc/hosts"}'
 call hold clampd.sql.destructive Bash '{"command":"psql -c \"DROP TABLE users\""}'
+# A hold the agent can fix: refused with the fix first, held if sent again.
+call refused clampd.script.unread Bash '{"command":"bash missing.sh"}'
+call hold clampd.script.unread Bash '{"command":"bash missing.sh"}'
+# Last: an attack rule's refusal suspends the session (doc 21), so every
+# call after it is refused.
 call deny clampd.scm.force_push Bash '{"command":"git push --force origin main"}'
 
 echo "2. an MCP server through clampd mcp"

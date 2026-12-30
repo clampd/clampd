@@ -41,6 +41,7 @@ fn rules(r: &Evidence) -> Vec<String> {
 #[derive(Default)]
 struct Counts {
     blocked: u64,
+    refused: u64,
     held: u64,
     would: u64,
     recorded: u64,
@@ -244,6 +245,7 @@ pub(crate) fn status(env: &Env, cwd: &Path, out: &mut dyn Write) -> u8 {
             let c = per_rule.entry(rule).or_default();
             match (v, s(r, "engine_verdict")) {
                 ("deny", _) => c.blocked += 1,
+                ("refused_first", _) => c.refused += 1,
                 ("hold" | "held_client_prompt" | "allow_approved", _) => c.held += 1,
                 ("observed", _) => c.would += 1,
                 _ => c.recorded += 1,
@@ -265,19 +267,19 @@ pub(crate) fn status(env: &Env, cwd: &Path, out: &mut dyn Write) -> u8 {
         let _ = writeln!(out, "Rules that matched (7 days):");
         let _ = writeln!(
             out,
-            "  {:<36} {:>7} {:>5} {:>10} {:>8}",
-            "rule", "blocked", "held", "would-stop", "recorded"
+            "  {:<36} {:>7} {:>7} {:>5} {:>10} {:>8}",
+            "rule", "blocked", "refused", "held", "would-stop", "recorded"
         );
         for (rule, c) in &per_rule {
             let _ = writeln!(
                 out,
-                "  {rule:<36} {:>7} {:>5} {:>10} {:>8}",
-                c.blocked, c.held, c.would, c.recorded
+                "  {rule:<36} {:>7} {:>7} {:>5} {:>10} {:>8}",
+                c.blocked, c.refused, c.held, c.would, c.recorded
             );
         }
         let _ = writeln!(
             out,
-            "  Calls where the rule matched, by what happened to the call (a call can match several rules).\n  would-stop: would have been held or denied, but ran in observe mode. recorded: ran; the rule's tier only records here (`clampd enforce <rule>` raises it)."
+            "  Calls where the rule matched, by what happened to the call (a call can match several rules).\n  refused: refused once with a hint for the agent to fix the call; sent again unchanged, it is held.\n  would-stop: would have been held or denied, but ran in observe mode. recorded: ran; the rule's tier only records here (`clampd enforce <rule>` raises it)."
         );
     }
     let stopped: Vec<&Evidence> = records
@@ -285,7 +287,7 @@ pub(crate) fn status(env: &Env, cwd: &Path, out: &mut dyn Write) -> u8 {
         .filter(|r| {
             matches!(
                 s(r, "verdict"),
-                "observed" | "hold" | "held_client_prompt" | "deny"
+                "observed" | "hold" | "held_client_prompt" | "refused_first" | "deny"
             )
         })
         .collect();

@@ -71,7 +71,7 @@ impl Effect {
 /// What a fired guardrail asks for, parsed at compile time from its annotations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Obligation {
-    /// Human approval (`@approval`, `@sod`, `@expires`).
+    /// Human approval (`@approval`, `@sod`, `@expires`, `@first`).
     Approval {
         /// Approver group.
         group: String,
@@ -79,6 +79,9 @@ pub enum Obligation {
         sod: bool,
         /// How long the approval request stays open.
         expires_ms: Option<u64>,
+        /// `@first("refuse")`: on a laptop the first attempt is refused
+        /// with the hint, and only the same call again is held (doc 24).
+        first_refuse: bool,
     },
     /// Rate limit (`@rate("5/1m")`).
     Throttle(RateSpec),
