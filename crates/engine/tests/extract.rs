@@ -525,6 +525,35 @@ fn extra_roots_count_as_inside_the_workspace() {
     );
 }
 
+/// Doc 27 A5: with the home folder under a temp root, deleting it or
+/// anything in it is not a delete inside the workspace.
+#[test]
+fn a_temp_root_does_not_cover_a_home_folder_inside_it() {
+    let ctx = Context {
+        home: Some("/tmp/h"),
+        extra_roots: &["/tmp"],
+        ..CTX
+    };
+    let run = |cmd: &str| {
+        let f = extract(
+            &spec("/command", Parser::Shell),
+            &json!({ "command": cmd }),
+            &ctx,
+            &ExtractLimits::default(),
+        );
+        flag(&f, Fact::ShellDeleteInWorkspace)
+    };
+    assert_eq!(run("rm -rf ~"), Some(false));
+    assert_eq!(run("rm -rf ~/Documents"), Some(false));
+    assert_eq!(run("rm -rf /tmp"), Some(false), "a folder above home");
+    assert_eq!(
+        run("rm -rf /tmp/build"),
+        Some(true),
+        "the rest of the temp root"
+    );
+    assert_eq!(run("rm -rf /work/proj/target"), Some(true));
+}
+
 // ---------------------------------------------------------------- urls
 
 fn url(u: &str) -> Facts {

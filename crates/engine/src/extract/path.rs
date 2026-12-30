@@ -121,17 +121,40 @@ pub(super) fn real(p: &str, follow_last: bool, ctx: &Context<'_>) -> Option<Stri
         .map(|(_, r)| r)
 }
 
+/// Whether canonical `canon` is the home folder or a folder above it:
+/// never inside, even when a root (a temp folder, doc 27 A5) holds it.
+fn holds_home(canon: &str, ctx: &Context<'_>) -> bool {
+    ctx.home
+        .is_some_and(|h| inside(&canonical(h, &Context::default()), canon))
+}
+
+/// Whether extra root `root` (a temp folder) holds the home folder and
+/// `canon` is in it: the root then does not count for `canon` (doc 27 A5).
+/// The workspace root is not limited, so an agent started in `~` works.
+fn home_in_root(root: &str, canon: &str, ctx: &Context<'_>) -> bool {
+    ctx.home.is_some_and(|h| {
+        let h = canonical(h, &Context::default());
+        inside(&h, root) && inside(canon, &h)
+    })
+}
+
 /// Whether real path `r` is inside the workspace or an extra root, each
 /// resolved through the links as well.
 pub(super) fn in_real_roots(r: &str, ctx: &Context<'_>) -> bool {
     let Some(ws) = ctx.workspace else {
         return false;
     };
-    std::iter::once(ws)
-        .chain(ctx.extra_roots.iter().copied())
-        .any(|root| {
-            let c = canonical(root, &Context::default());
-            inside(r, &real(&c, true, ctx).unwrap_or(c))
+    if holds_home(r, ctx) {
+        return false;
+    }
+    let real_root = |root: &str| {
+        let c = canonical(root, &Context::default());
+        real(&c, true, ctx).unwrap_or(c)
+    };
+    inside(r, &real_root(ws))
+        || ctx.extra_roots.iter().any(|root| {
+            let c = real_root(root);
+            inside(r, &c) && !home_in_root(&c, r, ctx)
         })
 }
 
@@ -152,11 +175,12 @@ pub(super) fn in_roots(canon: &str, ctx: &Context<'_>) -> bool {
         return false;
     };
     canon.starts_with('/')
+        && !holds_home(canon, ctx)
         && (inside(canon, &canonical(ws, &Context::default()))
-            || ctx
-                .extra_roots
-                .iter()
-                .any(|r| inside(canon, &canonical(r, &Context::default()))))
+            || ctx.extra_roots.iter().any(|r| {
+                let r = canonical(r, &Context::default());
+                inside(canon, &r) && !home_in_root(&r, canon, ctx)
+            }))
 }
 
 pub(super) fn record(p: &str, source: &str, out: &mut Out<'_>) {
