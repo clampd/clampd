@@ -98,6 +98,10 @@ pub enum Fact {
     FsPath,
     /// Every absolute path is inside the workspace.
     FsInWorkspace,
+    /// Per path under a control folder the hook names (doc 27 A1): Clampd's
+    /// config and state folders and a client's hooks, where the user's
+    /// environment (`XDG_CONFIG_HOME`, `COPILOT_HOME`) puts them.
+    FsControl,
     /// Serialized URL.
     UrlFull,
     /// URL scheme.
@@ -167,6 +171,7 @@ impl Fact {
         Self::CiNetwork,
         Self::FsPath,
         Self::FsInWorkspace,
+        Self::FsControl,
         Self::UrlFull,
         Self::UrlScheme,
         Self::UrlHost,
@@ -210,6 +215,7 @@ impl Fact {
             Self::CiNetwork => "ci.network",
             Self::FsPath => "fs.path[*]",
             Self::FsInWorkspace => "fs.in_workspace",
+            Self::FsControl => "fs.control[*]",
             Self::UrlFull => "url.full[*]",
             Self::UrlScheme => "url.scheme[*]",
             Self::UrlHost => "url.host[*]",
@@ -408,6 +414,7 @@ impl Parser {
                 F::ShellScriptMaybe,
                 F::FsPath,
                 F::FsInWorkspace,
+                F::FsControl,
                 F::UrlFull,
                 F::UrlScheme,
                 F::UrlHost,
@@ -419,7 +426,7 @@ impl Parser {
                 F::SqlTable,
                 F::SqlHasWhere,
             ],
-            Self::Path => &[F::FsPath, F::FsInWorkspace],
+            Self::Path => &[F::FsPath, F::FsInWorkspace, F::FsControl],
             Self::Url => &[
                 F::UrlFull,
                 F::UrlScheme,
@@ -429,7 +436,7 @@ impl Parser {
                 F::UrlPath,
             ],
             Self::Sql(_) => &[F::SqlText, F::SqlKind, F::SqlTable, F::SqlHasWhere],
-            Self::Patch => &[F::FsPath, F::FsInWorkspace],
+            Self::Patch => &[F::FsPath, F::FsInWorkspace, F::FsControl],
             Self::Text => &[],
         }
     }
@@ -466,6 +473,8 @@ pub struct Context<'a> {
     /// Symlinks on the paths of delete targets and roots, with their real
     /// paths, as the hook found them (doc 26 V9): the engine does no IO.
     pub links: &'a [(String, String)],
+    /// Control folders and files, as the hook knows them (doc 27 A1).
+    pub control: &'a [String],
 }
 
 /// Work limits for one call.
@@ -509,6 +518,11 @@ pub const SCRIPT_CODE: &str = "script.code:";
 /// the link's real path as the text. The hook sends one for each link on
 /// the path of a delete target or a root.
 pub const FS_LINK: &str = "fs.link:";
+
+/// The text-field prefix for a control folder or file (doc 27 A1):
+/// `fs.control:<path>`, with no text. A path at or under it gets
+/// `fs.control`.
+pub const FS_CONTROL: &str = "fs.control:";
 
 /// The work limits for one script, separate from the call's own (doc 22 §6).
 pub const SCRIPT_LIMITS: ExtractLimits = ExtractLimits {
@@ -604,6 +618,14 @@ pub fn extract(
         here: Vec::new(),
         script: false,
     };
+    // Arguments that are not an object cannot hold the fields the tool's
+    // bindings name: a failure, which holds, not a call with no facts
+    // (doc 27 A2).
+    if !args.is_object()
+        && let Some(b) = spec.bindings.iter().find(|b| !b.pointer.is_empty())
+    {
+        out.fail(b.parser, "", "the arguments are not an object");
+    }
     // A patch that parses has its text leaf replaced by the lines it adds.
     let mut patches: Vec<String> = Vec::new();
     for binding in &spec.bindings {

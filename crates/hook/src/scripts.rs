@@ -211,6 +211,7 @@ pub fn collect(
         workspace: place.root.as_deref(),
         extra_roots: &extra,
         links: &[],
+        control: &[],
     };
     let (_, facts) = engine
         .bundle()
@@ -343,6 +344,7 @@ pub fn record_written(out: &ToolOutput, env: &Env, store: &Store) {
         workspace: place.root.as_deref(),
         extra_roots: &extra,
         links: &[],
+        control: &[],
     };
     let facts = extract::extract(&spec, &out.args, &ctx, &ExtractLimits::default());
     let session = format!("{}:{}", out.client.name(), out.session);

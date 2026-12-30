@@ -832,12 +832,21 @@ fn facts(spec: Option<&ExtractSpec>, input: &DecisionInput, profile: &Profile) -
             Some((link.to_owned(), t.text.clone()))
         })
         .collect();
+    let control: Vec<String> = input
+        .request
+        .text_fields
+        .iter()
+        .filter_map(|t| t.path.as_str().strip_prefix(extract::FS_CONTROL))
+        .filter(|c| c.starts_with('/'))
+        .map(str::to_owned)
+        .collect();
     let ctx = Context {
         cwd: w.cwd.as_ref().map(BoundedString::as_str),
         home: w.home.as_ref().map(BoundedString::as_str),
         workspace: w.root.as_ref().map(BoundedString::as_str),
         extra_roots: &extra,
         links: &links,
+        control: &control,
     };
     let mut facts = extract::extract(
         spec.unwrap_or(&empty),
@@ -850,7 +859,7 @@ fn facts(spec: Option<&ExtractSpec>, input: &DecisionInput, profile: &Profile) -
     envs.add(&facts);
     for t in &input.request.text_fields {
         let path = t.path.as_str();
-        if path.starts_with(extract::FS_LINK) {
+        if path.starts_with(extract::FS_LINK) || path.starts_with(extract::FS_CONTROL) {
             continue;
         }
         let script = path

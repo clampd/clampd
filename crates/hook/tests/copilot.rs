@@ -151,6 +151,16 @@ fn a_dangerous_command_is_denied_in_copilot_format() {
     assert!(why.contains("Clampd"), "{why}");
 }
 
+/// Doc 27 A2: `toolArgs` sent as a JSON string is decided as the object.
+#[test]
+fn tool_args_sent_as_text_are_decided_as_the_object() {
+    let h = h();
+    let mut e = fixture(&h, "pre-bash");
+    e["toolArgs"] = json!(json!({ "command": "rm -rf ~" }).to_string());
+    let why = answer(&send(&h, Client::Copilot, &e)).expect("denied");
+    assert!(why.contains("Clampd"), "{why}");
+}
+
 /// OI-102 D1: `ask` is not used in Copilot; a hold is a deny with a code.
 #[test]
 fn a_hold_is_a_deny_with_an_approval_code() {

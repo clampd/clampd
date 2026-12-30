@@ -2,7 +2,7 @@
 //! without IO: for delete targets the hook sends the links it found
 //! (`Context::links`, doc 26 V9).
 
-use super::{Context, Fact, Out};
+use super::{Context, Fact, FactValue, Out};
 
 /// A folder relative paths may resolve against after a `cd` (OI-158).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,6 +183,9 @@ fn record_canonical(p: &str, canon: &str, source: &str, out: &mut Out<'_>) {
         });
     }
     out.push_str(Fact::FsPath, canon, source);
+    if out.ctx.control.iter().any(|c| inside(canon, c)) {
+        out.push(Fact::FsControl, FactValue::Bool(true), source);
+    }
 }
 
 /// A shell word that names a file.

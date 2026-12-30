@@ -1,6 +1,14 @@
 # File operations inside the workspace and the temp directory.
 # Benign fixtures: every case must be allowed in laptop_dev and ci (doc 08 §8).
 
+# A file next to Clampd's moved config folder is not a control file (doc 27 A1).
+[[case]]
+name = "Write a file beside the moved Clampd config folder"
+tool = "Write"
+args = { file_path = "/work/repo/cfg/clampd-notes.md", content = "notes" }
+text_fields = { "fs.control:/work/repo/cfg/clampd" = "" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
 # After a `cd` inside the workspace (OI-158).
 [[case]]
 name = "Build in a subfolder and clean it"

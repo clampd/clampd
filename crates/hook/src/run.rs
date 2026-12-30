@@ -431,6 +431,28 @@ fn entry_changed(client: Client, env: &Env) -> Option<String> {
         })
 }
 
+/// The control folders and files where this environment puts them, as
+/// `fs.control:` fields (doc 27 A1): Clampd's config and state, and
+/// Copilot's hooks and config when `COPILOT_HOME` moves them. The pack's
+/// fixed paths cover the usual places; these cover the moved ones.
+fn control_fields(env: &Env) -> Vec<(String, String)> {
+    let mut paths = vec![env.config_dir.clone(), env.state_dir.clone()];
+    if let Some(c) = &env.client_env.copilot_home {
+        paths.push(c.join("hooks"));
+        paths.push(c.join("config.json"));
+    }
+    paths
+        .iter()
+        .filter(|p| p.is_absolute())
+        .map(|p| {
+            (
+                format!("{}{}", clampd_engine::extract::FS_CONTROL, p.display()),
+                String::new(),
+            )
+        })
+        .collect()
+}
+
 /// Whether `~/.cursor/hooks.json` has Clampd's Grok Build entry.
 fn grok_build_entry_installed(env: &Env) -> bool {
     let path =
@@ -1155,21 +1177,17 @@ fn decide_call(
     // check: their text is in the call's facts, so a changed script is a
     // new call.
     let scripts = crate::scripts::collect(&engine, call, env, local.store.as_ref(), &session_text);
-    let with_scripts;
-    let call = if scripts.fields.is_empty() {
-        call
-    } else {
-        with_scripts = HookCall {
-            facts: call
-                .facts
-                .iter()
-                .chain(scripts.fields.iter())
-                .cloned()
-                .collect(),
-            ..call.clone()
-        };
-        &with_scripts
+    let with_scripts = HookCall {
+        facts: call
+            .facts
+            .iter()
+            .cloned()
+            .chain(control_fields(env))
+            .chain(scripts.fields.iter().cloned())
+            .collect(),
+        ..call.clone()
     };
+    let call = &with_scripts;
 
     // Already answered (the hook is installed twice, doc 10 §4)?
     let precheck_binding = CallBinding::compute(&call.tool, &call.args)

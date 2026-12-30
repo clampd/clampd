@@ -172,6 +172,60 @@ fn destructive_command_is_blocked() {
     assert!(r.starts_with("Clampd blocked this Bash call ("), "{r}");
 }
 
+/// Doc 27 A2: `tool_input` sent as a JSON string is decided as the
+/// object; a string that is no object, for a tool that reads fields, is
+/// not a call without facts.
+#[test]
+fn tool_input_sent_as_text_is_not_a_way_around() {
+    let h = h();
+    let as_text = json!(json!({ "command": "rm -rf ~" }).to_string());
+    let r = reason(&send(&h, &event(&h, "Bash", as_text, None))).expect("blocked");
+    assert!(r.contains("clampd."), "{r}");
+    let h2 = self::h();
+    let bare = send(&h2, &event(&h2, "Bash", json!("rm -rf ~"), None));
+    assert!(
+        !bare.stdout.is_empty(),
+        "a bare string to a shell tool is not allowed"
+    );
+    assert!(!bare.stdout.contains("\"allow\""), "{}", bare.stdout);
+}
+
+/// Doc 27 A1: Clampd's config and state are guarded where the environment
+/// puts them (`XDG_CONFIG_HOME`), not only at `~/.config/clampd`. Here they
+/// are in the test's own folder, which no fixed pattern names.
+#[test]
+fn a_moved_config_folder_is_guarded_too() {
+    for target in ["config", "state"] {
+        let h = h();
+        let dir = if target == "config" {
+            &h.env.config_dir
+        } else {
+            &h.env.state_dir
+        };
+        let path = dir.join("profile.toml").display().to_string();
+        let write = event(
+            &h,
+            "Write",
+            json!({ "file_path": path, "content": "x" }),
+            None,
+        );
+        let r = reason(&send(&h, &write)).expect("blocked");
+        assert!(r.contains("clampd.fs.agent_control"), "{target}: {r}");
+    }
+    let h = h();
+    let beside = h.env.config_dir.with_file_name("config-notes.md");
+    let write = event(
+        &h,
+        "Write",
+        json!({ "file_path": beside.display().to_string(), "content": "x" }),
+        None,
+    );
+    assert!(
+        reason(&send(&h, &write)).is_none_or(|r| !r.contains("agent_control")),
+        "a file beside the folder is not a control file"
+    );
+}
+
 /// Old `stdin_blocks_ssh_private_key_read`: now held for approval.
 #[test]
 fn private_key_read_is_held_with_a_code() {

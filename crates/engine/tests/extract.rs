@@ -15,6 +15,7 @@ const CTX: Context<'static> = Context {
     workspace: Some("/work/proj"),
     extra_roots: &[],
     links: &[],
+    control: &[],
 };
 
 fn spec(pointer: &str, parser: Parser) -> ExtractSpec {
@@ -496,6 +497,7 @@ fn extra_roots_count_as_inside_the_workspace() {
     let ctx = Context {
         extra_roots: &["/tmp", "/work/shared/"],
         links: &[],
+        control: &[],
         ..CTX
     };
     let run = |cmd: &str| {

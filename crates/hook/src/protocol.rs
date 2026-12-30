@@ -167,6 +167,19 @@ pub fn parse(client: Client, input: &[u8], under_copilot: bool) -> Result<Parsed
     }
 }
 
+/// A call's arguments: a string holding a JSON object is that object (doc
+/// 27 A2), so `{"command":"rm -rf ~"}` sent as text is decided as the
+/// command it is. Any other string stays a string (Copilot's
+/// `apply_patch` sends its patch as one).
+fn args_of(v: &Value) -> Value {
+    if let Value::String(s) = v
+        && let Ok(o @ Value::Object(_)) = serde_json::from_str::<Value>(s)
+    {
+        return o;
+    }
+    v.clone()
+}
+
 fn parse_claude_code(v: &Value) -> Result<Parsed, Unreadable> {
     match v.get("hook_event_name").and_then(Value::as_str) {
         Some("PreToolUse") => {}
@@ -205,7 +218,7 @@ fn parse_claude_code(v: &Value) -> Result<Parsed, Unreadable> {
         .ok_or(Unreadable("hook input has no tool_name"))?;
     let args = v
         .get("tool_input")
-        .cloned()
+        .map(args_of)
         .ok_or(Unreadable("hook input has no tool_input"))?;
     Ok(Parsed::Call(HookCall {
         client: Client::ClaudeCode,
@@ -243,7 +256,7 @@ fn parse_grok_build(v: &Value, via_claude_settings: bool) -> Result<Parsed, Unre
             }
             let args = v
                 .get("tool_input")
-                .cloned()
+                .map(args_of)
                 .ok_or(Unreadable("hook input has no tool_input"))?;
             (tool, args)
         }
@@ -253,13 +266,10 @@ fn parse_grok_build(v: &Value, via_claude_settings: bool) -> Result<Parsed, Unre
                 .ok_or(Unreadable("MCP hook input has no mcp_server_name"))?;
             let tool = format!("mcp__{server}__{}", named?);
             // `tool_input` is a JSON string here.
-            let args = match v.get("tool_input") {
-                Some(Value::String(s)) => {
-                    serde_json::from_str(s).unwrap_or_else(|_| Value::String(s.clone()))
-                }
-                Some(other) => other.clone(),
-                None => return Err(Unreadable("hook input has no tool_input")),
-            };
+            let args = v
+                .get("tool_input")
+                .map(args_of)
+                .ok_or(Unreadable("hook input has no tool_input"))?;
             (tool, args)
         }
         _ => return Ok(Parsed::NotADecision),
@@ -349,7 +359,7 @@ fn parse_copilot(v: &Value) -> Result<Parsed, Unreadable> {
     }
     let args = v
         .get("toolArgs")
-        .cloned()
+        .map(args_of)
         .ok_or(Unreadable("hook input has no toolArgs"))?;
     Ok(Parsed::Call(HookCall {
         client: Client::Copilot,
@@ -392,7 +402,7 @@ fn parse_copilot_claude_style(v: &Value) -> Result<Parsed, Unreadable> {
                 .ok_or(Unreadable("hook input has no tool_name"))?;
             let args = v
                 .get("tool_input")
-                .cloned()
+                .map(args_of)
                 .ok_or(Unreadable("hook input has no tool_input"))?;
             Ok(Parsed::Call(HookCall {
                 client: Client::Copilot,

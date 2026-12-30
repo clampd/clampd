@@ -78,6 +78,7 @@ fn shell_facts(cmd: &str) -> Facts {
         workspace: Some("/w"),
         extra_roots: &[],
         links: &[],
+        control: &[],
     };
     extract(
         &spec,

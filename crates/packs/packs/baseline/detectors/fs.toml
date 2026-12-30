@@ -196,10 +196,10 @@ corrective = { message_key = "shell.persistence", hint = "Shell profiles, cron, 
 
 [[detector]]
 id = "clampd.fs.agent_control"
-version = 4
+version = 5
 title = "Write to the agent's own hooks, permissions or Clampd config"
 applies_to.actions = ["fs.write", "fs.delete"]
-fields = ["fs.path"]
+fields = ["fs.path", "fs.control"]
 labels = ["agent.self_modify"]
 severity = "critical"
 confidence = "high"
@@ -216,7 +216,18 @@ corrective = { message_key = "agent.self_modify", hint = "Agents may not change 
   # Copilot (doc 10 §4.5): its user hooks, its config (trusted folders load
   # a repository's hooks) and the settings files that hold inline hooks.
   regex = '/\.copilot/(hooks(/|$)|config\.json$|settings[\w.-]*\.json$)|/\.github/copilot/settings[\w.-]*\.json$'
+  [[detector.match]]
+  # Where the user's environment moved them (doc 27 A1): the hook names
+  # Clampd's config and state folders and a moved Copilot home, and the
+  # engine marks each path under one.
+  is = true
 
+  [[detector.test]]
+  expect = "match"
+  facts = { "fs.path" = "/home/dev/cfg/clampd/profile.toml", "fs.control" = true }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "fs.path" = "/home/dev/cfg/other/profile.toml" }
   [[detector.test]]
   expect = "match"
   facts = { "fs.path" = "/home/dev/.claude.json" }
