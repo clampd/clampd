@@ -28,6 +28,11 @@ pub struct Manifest {
     pub status: PackStatus,
     /// One line for listings.
     pub description: String,
+    /// A built-in pack loaded without being named (doc 23 D1). Other
+    /// built-in packs load when a profile's `[profile] packs` names them.
+    /// Packs read from a folder load anyway, so for them it means nothing.
+    #[serde(default)]
+    pub default: bool,
     /// Labels this pack raises to a tier (doc 11 §10): add-only, with the
     /// same checks as a profile's `[tiers]`, so even an untrusted pack can
     /// only make decisions stricter.

@@ -88,7 +88,15 @@ fn a_project_pack_is_discovered_and_its_failures_fail_the_run() {
     assert_eq!(code(&o), 1, "{}", stdout(&o));
     let r: serde_json::Value = serde_json::from_slice(&o.stdout).expect("json");
     assert_eq!(r["findings"][0]["id"], "L002");
-    assert_eq!(r["bundle"]["packs"][1]["id"], "acme/test");
+    // The baseline, the built-in packs on by default (doc 23 D1), then the
+    // project's or user's.
+    let ids: Vec<&str> = r["bundle"]["packs"]
+        .as_array()
+        .expect("packs")
+        .iter()
+        .filter_map(|p| p["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["clampd/baseline", "clampd/cloud", "acme/test"]);
     // The benign case is held on a laptop and denied in CI: exit 1.
     let o = clampd(dir.path(), &["policy", "test"]);
     assert_eq!(code(&o), 1, "{}", stdout(&o));
@@ -124,7 +132,15 @@ fn lint_checks_the_users_local_packs() {
     assert_eq!(code(&o), 1, "{}", stdout(&o));
     let r: serde_json::Value = serde_json::from_slice(&o.stdout).expect("json");
     assert_eq!(r["findings"][0]["id"], "L002");
-    assert_eq!(r["bundle"]["packs"][1]["id"], "acme/test");
+    // The baseline, the built-in packs on by default (doc 23 D1), then the
+    // project's or user's.
+    let ids: Vec<&str> = r["bundle"]["packs"]
+        .as_array()
+        .expect("packs")
+        .iter()
+        .filter_map(|p| p["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["clampd/baseline", "clampd/cloud", "acme/test"]);
 }
 
 #[test]

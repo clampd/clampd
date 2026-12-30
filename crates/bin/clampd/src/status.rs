@@ -187,6 +187,12 @@ pub(crate) fn status(env: &Env, cwd: &Path, out: &mut dyn Write) -> u8 {
                 },
                 b.digest()
             );
+            let packs: Vec<String> = b
+                .packs()
+                .iter()
+                .map(|m| format!("{} {}", m.id, m.version))
+                .collect();
+            let _ = writeln!(out, "Packs: {}", packs.join(", "));
         }
         Err(e) => {
             problems += 1;

@@ -988,6 +988,287 @@ fn git_forms(args: &[String]) -> Vec<String> {
     forms
 }
 
+/// A cloud or cluster CLI, for `shell.cloud` (doc 23 D4).
+struct CloudCli {
+    /// Its name in the form.
+    name: &'static str,
+    /// Its own global options that take a value: removed with the value.
+    globals: &'static [&'static str],
+    /// Options of its commands that take a value: kept with the value, so
+    /// the value is never read as a word of the operation.
+    values: &'static [&'static str],
+    /// How many words name the operation; `None`: every word up to the
+    /// first option.
+    words: Option<usize>,
+}
+
+const KUBE_GLOBALS: &[&str] = &[
+    "-n",
+    "--namespace",
+    "--context",
+    "--kubeconfig",
+    "--cluster",
+    "--user",
+    "-s",
+    "--server",
+    "--token",
+    "--as",
+    "--as-group",
+    "--as-uid",
+    "--certificate-authority",
+    "--client-certificate",
+    "--client-key",
+    "--request-timeout",
+    "--tls-server-name",
+    "--cache-dir",
+];
+
+const CLOUD_CLIS: &[(&[&str], CloudCli)] = &[
+    (
+        &["aws"],
+        CloudCli {
+            name: "aws",
+            globals: &[
+                "--profile",
+                "--region",
+                "--output",
+                "--endpoint-url",
+                "--query",
+                "--ca-bundle",
+                "--cli-read-timeout",
+                "--cli-connect-timeout",
+                "--color",
+                "--cli-binary-format",
+            ],
+            values: &[],
+            words: Some(2),
+        },
+    ),
+    (
+        &["gcloud"],
+        CloudCli {
+            name: "gcloud",
+            globals: &[
+                "--project",
+                "--account",
+                "--configuration",
+                "--impersonate-service-account",
+                "--billing-project",
+                "--verbosity",
+                "--format",
+                "--flags-file",
+            ],
+            values: &[],
+            words: None,
+        },
+    ),
+    (
+        &["az"],
+        CloudCli {
+            name: "az",
+            globals: &["--subscription", "--output", "-o", "--query"],
+            values: &[],
+            words: None,
+        },
+    ),
+    (
+        &["kubectl", "oc"],
+        CloudCli {
+            name: "kubectl",
+            globals: KUBE_GLOBALS,
+            values: &[
+                "-l",
+                "--selector",
+                "-f",
+                "--filename",
+                "-o",
+                "--output",
+                "--field-selector",
+                "-c",
+                "--container",
+                "--grace-period",
+                "--timeout",
+                "-p",
+                "--patch",
+                "--type",
+                "-k",
+                "--kustomize",
+                "--image",
+                "--overrides",
+                "--clusterrole",
+                "--role",
+                "--serviceaccount",
+            ],
+            words: Some(2),
+        },
+    ),
+    (
+        &["helm"],
+        CloudCli {
+            name: "helm",
+            globals: &[
+                "-n",
+                "--namespace",
+                "--kube-context",
+                "--kubeconfig",
+                "--kube-apiserver",
+                "--kube-token",
+                "--registry-config",
+                "--repository-cache",
+                "--repository-config",
+                "--burst-limit",
+                "--qps",
+            ],
+            values: &[
+                "-f",
+                "--values",
+                "--set",
+                "--set-string",
+                "--set-file",
+                "--version",
+                "--repo",
+                "--timeout",
+                "-o",
+                "--output",
+            ],
+            words: Some(1),
+        },
+    ),
+    (
+        &["terraform", "tofu", "pulumi"],
+        CloudCli {
+            name: "iac",
+            globals: &["-chdir", "--cwd", "-C", "--stack", "-s"],
+            values: &["-var", "-var-file", "-target", "-out"],
+            words: Some(1),
+        },
+    ),
+];
+
+/// Kubernetes kinds by their short and plural names, for the kind word of
+/// a `kubectl` form.
+const KUBE_KINDS: &[(&str, &str)] = &[
+    ("ns", "namespace"),
+    ("namespaces", "namespace"),
+    ("no", "node"),
+    ("nodes", "node"),
+    ("pv", "persistentvolume"),
+    ("persistentvolumes", "persistentvolume"),
+    ("pvc", "persistentvolumeclaim"),
+    ("persistentvolumeclaims", "persistentvolumeclaim"),
+    ("crd", "customresourcedefinition"),
+    ("crds", "customresourcedefinition"),
+    ("customresourcedefinitions", "customresourcedefinition"),
+    ("clusterroles", "clusterrole"),
+    ("clusterrolebindings", "clusterrolebinding"),
+    ("rolebindings", "rolebinding"),
+    ("deploy", "deployment"),
+    ("deployments", "deployment"),
+    ("sts", "statefulset"),
+    ("statefulsets", "statefulset"),
+    ("po", "pod"),
+    ("pods", "pod"),
+    ("secrets", "secret"),
+    ("sa", "serviceaccount"),
+    ("serviceaccounts", "serviceaccount"),
+];
+
+/// `shell.cloud` for one cloud or cluster CLI command, from its words
+/// after the program (doc 23 D4): `<cli>:<operation words> <the rest>`.
+/// The CLI's global options are removed wherever they are, and each other
+/// option stays in the rest with its value. A `kubectl` kind is written by
+/// its full name (`ns` is `namespace`), `kind/name` puts the name in the
+/// rest, and a list of kinds gives a form for each.
+fn cloud_forms(prog: &str, args: &[String]) -> Vec<String> {
+    let Some((_, cli)) = CLOUD_CLIS.iter().find(|(p, _)| p.contains(&prog)) else {
+        return Vec::new();
+    };
+    let global = |w: &str| {
+        cli.globals
+            .iter()
+            .any(|g| w.strip_prefix(g).is_some_and(|r| r.starts_with('=')))
+    };
+    let mut head: Vec<String> = Vec::new();
+    let mut rest: Vec<String> = Vec::new();
+    let mut head_done = false;
+    let mut words = args.iter();
+    while let Some(w) = words.next() {
+        let w = w.as_str();
+        if w == "--" {
+            rest.push(w.to_owned());
+            rest.extend(words.by_ref().map(|w| one_line(w)));
+            break;
+        }
+        if w.len() > 1 && w.starts_with('-') {
+            if cli.globals.contains(&w) {
+                words.next();
+                continue;
+            }
+            if global(w) {
+                continue;
+            }
+            head_done |= cli.words.is_none() && !head.is_empty();
+            rest.push(one_line(w));
+            if cli.values.contains(&w)
+                && let Some(v) = words.next()
+            {
+                rest.push(one_line(v));
+            }
+            continue;
+        }
+        if !head_done && cli.words.is_none_or(|n| head.len() < n) {
+            head.push(one_line(w).to_lowercase());
+        } else {
+            head_done = true;
+            rest.push(one_line(w));
+        }
+    }
+    let mut kinds = vec![None];
+    if cli.name == "kubectl"
+        && let Some(kind) = head.get(1).cloned()
+    {
+        let (kind, name) = kind
+            .split_once('/')
+            .map_or((kind.as_str(), None), |(k, n)| (k, Some(n)));
+        if let Some(n) = name {
+            rest.insert(0, n.to_owned());
+        }
+        kinds = kind
+            .split(',')
+            .map(|k| {
+                let k = k.split('.').next().unwrap_or(k);
+                Some(
+                    KUBE_KINDS
+                        .iter()
+                        .find(|(short, _)| *short == k)
+                        .map_or(k, |(_, full)| full)
+                        .to_owned(),
+                )
+            })
+            .collect();
+    }
+    let rest = rest.join(" ");
+    kinds
+        .into_iter()
+        .map(|kind| {
+            let mut words: Vec<&str> = vec![cli.name];
+            match &kind {
+                Some(k) => {
+                    words.extend(head.first().map(String::as_str));
+                    words.push(k);
+                }
+                None => words.extend(head.iter().map(String::as_str)),
+            }
+            let form = words.join(":");
+            if rest.is_empty() {
+                form
+            } else {
+                format!("{form} {rest}")
+            }
+        })
+        .collect()
+}
+
 /// A word with its whitespace runs as single spaces, so a value with
 /// spaces stays one word's worth of text in `shell.git`.
 fn one_line(w: &str) -> String {
@@ -1876,6 +2157,9 @@ impl Shell<'_, '_> {
                 for form in git_forms(args) {
                     self.out.push_str(Fact::ShellGit, &form, self.source);
                 }
+            }
+            for form in cloud_forms(&prog, args) {
+                self.out.push_str(Fact::ShellCloud, &form, self.source);
             }
             let interpreter = INTERPRETERS.contains(&prog.as_str());
             let stdin_program = interpreter && reads_program_from_stdin(&prog, args);

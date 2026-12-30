@@ -49,7 +49,7 @@ tools/ci/check-engine-deps.sh        # the engine must stay free of IO crates
 
 ## Checking a policy
 
-The `clampd policy` commands run the same engine the hook will run, on your machine, with no service. With no flags they use what the hook uses: the baseline pack, your own policy in `~/.config/clampd/` (`profile.toml`, `exceptions.toml`, `packs/*/`), then whatever is in `./.clampd/`, trusted or not.
+The `clampd policy` commands run the same engine the hook will run, on your machine, with no service. With no flags they use what the hook uses: the baseline pack and the built-in packs that are on by default (the cloud pack), your own policy in `~/.config/clampd/` (`profile.toml`, `exceptions.toml`, `packs/*/`), then whatever is in `./.clampd/`, trusted or not.
 
 ```sh
 cargo build --release -p clampd

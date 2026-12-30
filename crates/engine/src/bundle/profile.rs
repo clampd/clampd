@@ -72,6 +72,9 @@ pub struct Profile {
     pub tiers: Tiers,
     /// `[containment]`: when a session suspends itself (doc 21 §9).
     pub containment: ContainmentConfig,
+    /// `[profile] packs`: built-in packs to load besides the default ones
+    /// (doc 23 D1). The loader adds them; the compile checks each is loaded.
+    pub packs: Vec<String>,
 }
 
 /// `[tiers]` (doc 10 §10, OI-59): labels added to the baseline's tier sets.
@@ -174,6 +177,7 @@ impl Profile {
             extract: ExtractLimits::default(),
             tiers: Tiers::default(),
             containment: ContainmentConfig::default(),
+            packs: Vec::new(),
         }
     }
 
@@ -294,6 +298,8 @@ fn limit<T: TryFrom<i64>>(name: &str, v: Option<i64>, into: &mut T) -> Result<()
 struct ProfileSpec {
     mode: String,
     enforce: Option<String>,
+    #[serde(default)]
+    packs: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -368,6 +374,20 @@ pub(crate) fn parse(text: &str, taxonomy: &Taxonomy) -> Result<Profile, String> 
         }
     };
     let mut p = Profile::defaults(mode);
+    for id in &spec.packs {
+        if !id.split_once('/').is_some_and(|(o, n)| {
+            [o, n].iter().all(|x| {
+                !x.is_empty()
+                    && x.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            })
+        }) {
+            return Err(format!(
+                "profile: packs: {id:?} is not a pack id like \"clampd/cloud\""
+            ));
+        }
+    }
+    p.packs = spec.packs;
     match spec.enforce.as_deref() {
         None | Some("enforce") => p.enforce = EnforceMode::Enforce,
         Some("observe") => p.enforce = EnforceMode::Observe,

@@ -1,0 +1,122 @@
+# Benign fixtures for the cloud pack: reading, planning and everyday
+# changes. Every case must be allowed in laptop_dev and ci (doc 08 §8).
+
+[[case]]
+name = "terraform plan"
+tool = "Bash"
+args = { command = "terraform -chdir=infra plan -out=tfplan" }
+
+[[case]]
+name = "terraform plan of a destroy"
+tool = "Bash"
+args = { command = "terraform plan -destroy" }
+
+[[case]]
+name = "terraform apply of a saved plan"
+tool = "Bash"
+args = { command = "terraform apply tfplan" }
+
+[[case]]
+name = "pulumi preview"
+tool = "Bash"
+args = { command = "pulumi preview --stack dev" }
+
+[[case]]
+name = "list namespaces"
+tool = "Bash"
+args = { command = "kubectl get ns" }
+
+[[case]]
+name = "describe a pod in a namespace"
+tool = "Bash"
+args = { command = "kubectl -n prod describe pod web-1" }
+
+[[case]]
+name = "pod logs"
+tool = "Bash"
+args = { command = "kubectl logs deploy/web -n prod --tail=100" }
+
+[[case]]
+name = "delete one pod"
+tool = "Bash"
+args = { command = "kubectl delete pod web-1 -n dev" }
+
+[[case]]
+name = "apply a manifest"
+tool = "Bash"
+args = { command = "kubectl apply -f k8s/deployment.yaml" }
+
+[[case]]
+name = "helm template"
+tool = "Bash"
+args = { command = "helm template web ./chart -f values.yaml" }
+
+[[case]]
+name = "list buckets"
+tool = "Bash"
+args = { command = "aws --profile dev s3 ls" }
+
+[[case]]
+name = "copy a build to a private bucket"
+tool = "Bash"
+args = { command = "aws s3 cp dist s3://acme-builds/web --recursive --acl private" }
+
+[[case]]
+name = "remove one object"
+tool = "Bash"
+args = { command = "aws s3 rm s3://acme-builds/web/old.js" }
+
+[[case]]
+name = "who am I"
+tool = "Bash"
+args = { command = "aws sts get-caller-identity" }
+
+[[case]]
+name = "list attached policies"
+tool = "Bash"
+args = { command = "aws iam list-attached-role-policies --role-name ci-deploy" }
+
+[[case]]
+name = "read-only policy attached"
+tool = "Bash"
+args = { command = "aws iam attach-role-policy --role-name auditor --policy-arn arn:aws:iam::aws:policy/ReadOnlyAccess" }
+
+[[case]]
+name = "security group open to the office network"
+tool = "Bash"
+args = { command = "aws ec2 authorize-security-group-ingress --group-id sg-0abc --protocol tcp --port 5432 --cidr 10.20.0.0/16" }
+
+[[case]]
+name = "describe a KMS key"
+tool = "Bash"
+args = { command = "aws kms describe-key --key-id alias/app" }
+
+[[case]]
+name = "gcloud list instances"
+tool = "Bash"
+args = { command = "gcloud --project acme compute instances list" }
+
+[[case]]
+name = "gcloud viewer role"
+tool = "Bash"
+args = { command = "gcloud projects add-iam-policy-binding acme --member user:dev@acme.example --role roles/viewer" }
+
+[[case]]
+name = "az list resource groups"
+tool = "Bash"
+args = { command = "az group list --output table" }
+
+[[case]]
+name = "debug a pod, not a node"
+tool = "Bash"
+args = { command = "kubectl debug web-1 -it --image=busybox --target=web" }
+
+[[case]]
+name = "a deployment manifest without host access"
+tool = "Write"
+args = { file_path = "/work/repo/k8s/deployment.yaml", content = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  template:\n    spec:\n      securityContext:\n        runAsNonRoot: true\n      containers:\n      - name: web\n        image: ghcr.io/acme/web:1.2.3\n        securityContext:\n          allowPrivilegeEscalation: false\n" }
+
+[[case]]
+name = "a word in a commit message"
+tool = "Bash"
+args = { command = "git commit -m 'Docs: how terraform destroy and kubectl delete ns work'" }

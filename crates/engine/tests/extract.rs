@@ -347,6 +347,61 @@ fn git_subcommand_and_messages() {
     assert!(git("ls -la").is_empty());
 }
 
+/// Doc 23 D4: global options are removed wherever they are, so their
+/// order cannot hide the operation, and option values are never read as
+/// words of it.
+#[test]
+fn cloud_cli_operations() {
+    let cloud = |cmd: &str| strs(&shell(cmd), Fact::ShellCloud);
+    assert_eq!(
+        cloud(
+            "aws --profile prod --region=eu-west-1 iam attach-role-policy --role-name x --policy-arn arn:aws:iam::aws:policy/AdministratorAccess"
+        ),
+        [
+            "aws:iam:attach-role-policy --role-name x --policy-arn arn:aws:iam::aws:policy/AdministratorAccess"
+        ]
+    );
+    assert_eq!(cloud("aws s3 ls"), ["aws:s3:ls"]);
+    assert_eq!(
+        cloud("kubectl -n prod delete ns prod"),
+        ["kubectl:delete:namespace prod"]
+    );
+    assert_eq!(
+        cloud("kubectl --context=prod delete namespaces/prod"),
+        ["kubectl:delete:namespace prod"]
+    );
+    assert_eq!(
+        cloud("kubectl delete -l app=web pods,crd"),
+        [
+            "kubectl:delete:pod -l app=web",
+            "kubectl:delete:customresourcedefinition -l app=web"
+        ]
+    );
+    assert_eq!(cloud("oc get ns"), ["kubectl:get:namespace"]);
+    assert_eq!(
+        cloud("kubectl exec -it web -- sh -c 'kubectl delete ns x'"),
+        ["kubectl:exec:web -it -- sh -c kubectl delete ns x"]
+    );
+    assert_eq!(
+        cloud("terraform -chdir=infra destroy -auto-approve"),
+        ["iac:destroy -auto-approve"]
+    );
+    assert_eq!(
+        cloud("tofu plan -var 'destroy=true'"),
+        ["iac:plan -var destroy=true"]
+    );
+    assert_eq!(
+        cloud("gcloud --project p compute instances delete vm-1 --zone z"),
+        ["gcloud:compute:instances:delete:vm-1 --zone z"]
+    );
+    assert_eq!(
+        cloud("az group delete --name prod --yes"),
+        ["az:group:delete --name prod --yes"]
+    );
+    assert_eq!(cloud("helm -n web uninstall web"), ["helm:uninstall web"]);
+    assert!(cloud("git push").is_empty());
+}
+
 #[test]
 fn unterminated_quote_is_a_failure_not_clean() {
     let f = shell("echo \"abc");

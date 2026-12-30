@@ -44,7 +44,7 @@ fn render() -> String {
     };
 
     let mut out = String::from(
-        "<!-- Generated from packs/baseline by crates/policy/tests/rules_doc.rs. Do not edit. -->\n\
+        "<!-- Generated from the built-in packs by crates/policy/tests/rules_doc.rs. Do not edit. -->\n\
          # What Clampd checks, and what it does\n\n\
          Every tool call a coding agent makes is checked against these rules before it runs. \
          Each rule has a tier. The tier decides what happens on your laptop, where you can answer \
@@ -65,19 +65,20 @@ fn render() -> String {
          the block tier cannot be named. Limits: [limits.md](limits.md).\n",
     );
 
-    let dir = root().join("packs/baseline/detectors");
-    let mut files: Vec<PathBuf> = fs::read_dir(&dir)
-        .expect("detectors")
-        .map(|e| e.expect("entry").path())
-        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+    // The detectors of every built-in pack loaded by default (doc 23 D1),
+    // the baseline's first.
+    let files: Vec<(&str, &str)> = policy
+        .packs
+        .iter()
+        .filter(|p| p.origin == "built-in")
+        .flat_map(|p| p.files_under("detectors/"))
         .collect();
-    files.sort();
-    for file in files {
-        let t: toml::Table = fs::read_to_string(&file)
-            .expect("reads")
-            .parse()
-            .expect("toml");
-        let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    for (file, text) in files {
+        let t: toml::Table = text.parse().expect("toml");
+        let stem = file
+            .strip_prefix("detectors/")
+            .and_then(|f| f.strip_suffix(".toml"))
+            .unwrap_or("");
         let _ = write!(
             out,
             "\n## {}\n\n| Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |\n|---|---|---|---|---|---|---|\n",
@@ -89,6 +90,7 @@ fn render() -> String {
                 "shell" => "Shell",
                 "sql" => "Databases",
                 "supply_chain" => "Packages and supply chain",
+                "cloud" => "Cloud and Kubernetes (the `clampd/cloud` pack, on by default)",
                 other => other,
             }
         );

@@ -28,6 +28,14 @@ pub enum Fact {
     /// in an option value or a commit message cannot read as a subcommand
     /// or a flag. Each `-c key=value` is also its own `git -c key=value`.
     ShellGit,
+    /// Each cloud or cluster CLI command (`aws`, `gcloud`, `az`, `kubectl`,
+    /// `oc`, `helm`, `terraform`, `tofu`, `pulumi`) as
+    /// `<cli>:<operation words> <the rest>`, with the CLI's own global
+    /// options removed, so option order cannot hide the operation (doc 23
+    /// D4): `aws --profile x iam attach-role-policy …` is
+    /// `aws:iam:attach-role-policy …`, `kubectl -n prod delete ns prod` is
+    /// `kubectl:delete:namespace prod`, `terraform destroy` is `iac:destroy`.
+    ShellCloud,
     /// Each program basename, including wrappers.
     ShellProgram,
     /// Every word.
@@ -153,6 +161,7 @@ impl Fact {
         Self::ShellCmd,
         Self::ShellCommand,
         Self::ShellGit,
+        Self::ShellCloud,
         Self::ShellProgram,
         Self::ShellArgv,
         Self::ShellPipeline,
@@ -197,6 +206,7 @@ impl Fact {
             Self::ShellCmd => "shell.cmd",
             Self::ShellCommand => "shell.command[*]",
             Self::ShellGit => "shell.git[*]",
+            Self::ShellCloud => "shell.cloud[*]",
             Self::ShellProgram => "shell.program[*]",
             Self::ShellArgv => "shell.argv[*]",
             Self::ShellPipeline => "shell.pipeline[*]",
@@ -402,6 +412,7 @@ impl Parser {
                 F::ShellCmd,
                 F::ShellCommand,
                 F::ShellGit,
+                F::ShellCloud,
                 F::ShellProgram,
                 F::ShellArgv,
                 F::ShellPipeline,

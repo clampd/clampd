@@ -105,7 +105,7 @@ fn load(c: &Common) -> Result<Policy, String> {
             layers.push(read_layer("user", &env.config_dir)?);
         }
         layers.push(read_layer("repository", &project.join(".clampd"))?);
-        return Ok(policy(&layers.iter().collect::<Vec<_>>()));
+        return Ok(policy(&layers.iter().collect::<Vec<_>>(), false));
     }
     Policy::load(&Selection {
         profile: c.profile.clone(),

@@ -244,6 +244,19 @@ impl Bundle {
                 .map_err(|m| errors.push(err(&s.name, None, m)))
                 .ok(),
         };
+        if let (Some(p), Some(s)) = (&profile, &sources.profile) {
+            for id in p
+                .packs
+                .iter()
+                .filter(|id| !manifests.iter().any(|m| &m.id == *id))
+            {
+                errors.push(err(
+                    &s.name,
+                    None,
+                    format!("profile: packs: {id} is not a built-in pack (doc 23 D1)"),
+                ));
+            }
+        }
         let mut ex = Extractors::default();
         for s in &sources.extractors {
             if let Err(es) = extractors::parse(&s.toml, &taxonomy, &mut ex) {

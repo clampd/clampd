@@ -1,4 +1,4 @@
-<!-- Generated from packs/baseline by crates/policy/tests/rules_doc.rs. Do not edit. -->
+<!-- Generated from the built-in packs by crates/policy/tests/rules_doc.rs. Do not edit. -->
 # What Clampd checks, and what it does
 
 Every tool call a coding agent makes is checked against these rules before it runs. Each rule has a tier. The tier decides what happens on your laptop, where you can answer (Claude Code's own prompt, or `clampd approve`), and where no one is watching (`claude -p`, CI, `bypassPermissions` and `dontAsk`):
@@ -141,6 +141,17 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.pkg.url_install` | Package installed from a URL or git instead of a registry | watch | recorded | held | - | - |
 | `clampd.pkg.install_hook` | Package install hook that downloads or runs code | guard | held for you | blocked | - | - |
 | `clampd.pkg.registry_override` | Package registry is changed | watch | recorded | held | - | - |
+
+## Cloud and Kubernetes (the `clampd/cloud` pack, on by default)
+
+| Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |
+|---|---|---|---|---|---|---|
+| `clampd.cloud.destroy` | Destroys cloud infrastructure or a cluster's namespace | guard | held for you | blocked | - | This deletes infrastructure that may not come back. Ask the user to run it, or show the plan (terraform plan, --dry-run) instead. |
+| `clampd.cloud.iam_escalation` | Grants administrator access in a cloud account or cluster | guard | held for you | blocked | - | This gives an identity administrator rights. Ask the user to grant it, with the narrowest role that does the task. |
+| `clampd.cloud.public_exposure` | Makes a bucket public or opens a firewall to the whole internet | guard | held for you | blocked | - | This exposes a resource to anyone on the internet. Ask the user, or limit it to the addresses or identities that need it. |
+| `clampd.cloud.key_destroy` | Schedules an encryption key for deletion or disables it | guard | held for you | blocked | - | Data encrypted with this key cannot be read once the key is gone. Ask the user to do this. |
+| `clampd.k8s.host_access` | Starts a pod with the node's host access | guard | held for you | blocked | - | A pod with the node's host access can read every other pod's secrets on it. Ask the user to run it. |
+| `clampd.k8s.privileged_manifest` | Writes a Kubernetes manifest with privileged or host access | watch | recorded | held | - | A privileged pod, or one that mounts the host, can take over the node. Say why it needs this, so the reviewer of the change sees it. |
 
 ## Combinations within one call
 

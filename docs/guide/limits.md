@@ -66,6 +66,18 @@ On your laptop the first attempt is refused with the fix, and you are not asked.
 
 In `default`, `acceptEdits` and `plan` modes a hold is Claude Code's own "Do you want to proceed?" prompt. In `auto` mode it is an approval code for `clampd approve`, until we have checked how Claude Code treats a hook's question in that mode (OI-61).
 
+## Built-in packs
+
+Besides the baseline, Clampd ships packs that a profile can switch on. The cloud pack (`clampd/cloud`: destroying, exposing and admin-granting `aws`, `gcloud`, `az`, `kubectl`, `helm` and `terraform` commands, and privileged Kubernetes manifests) is on by default; its rules are in [rules.md](rules.md). The CI pack is added in a CI run. A pack that is off by default is switched on in `~/.config/clampd/profile.toml` (or a trusted repository's `.clampd/profile.toml`):
+
+```toml
+[profile]
+mode = "laptop_dev"
+packs = ["clampd/ci-pr-agent"]
+```
+
+A pack can only add rules, never turn one off, and a name that is no built-in pack makes the policy fail to compile, which `clampd status` and `clampd policy lint` report. `clampd status` lists the loaded packs. The cloud pack reads the command line as the CLI does, with the CLI's own options (`--profile`, `-n`, `--context`, `-chdir`) removed, so their order does not hide an operation; a cloud command inside a shell function or an alias (`aws_cli cloudformation delete-stack`) is not seen.
+
 ## Tools Clampd has no map for
 
 Clampd knows Claude Code's built-in tools (as of December 2026) and three MCP servers: the official filesystem server, Playwright, and GitHub's. An MCP server's map applies only when the name you gave the server contains `filesystem`, `playwright` or `github`, so another server's tool called `read_file` is not taken for the filesystem server's.

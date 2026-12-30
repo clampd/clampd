@@ -15,7 +15,7 @@ use clampd_local::evidence::Kind;
 use serde_json::{Map, Value, json};
 
 use crate::protocol::{self, Client, PromptEvent, Rendered, ToolOutput};
-use crate::run::{CI_PACK, Env, Fail, Local};
+use crate::run::{Env, Fail, Local};
 use crate::workspace::{self, Layer};
 
 /// The note the model reads next to a masked output.
@@ -216,11 +216,7 @@ fn record_fails(local: &Local, env: &Env, client: Client, fails: &[Fail]) {
 /// change.
 #[must_use]
 pub fn builtin_redactor() -> Option<Redactor> {
-    let mut policy = workspace::policy(&[]);
-    if let Some(p) = clampd_policy::load::Pack::builtin(CI_PACK) {
-        policy.packs.insert(1.min(policy.packs.len()), p);
-    }
-    policy
+    workspace::policy(&[], true)
         .sources(None)
         .ok()
         .and_then(|s| Redactor::compile(&s.detectors).ok())
@@ -256,7 +252,7 @@ fn redactor(
     let all: Vec<&Layer> = layers.iter().collect();
     // Observe mode is the user's or repository's choice, kept even when a
     // broken pack sends masking to the built-in packs.
-    let observe = workspace::policy(&all).observes();
+    let observe = workspace::policy(&all, false).observes();
     for (i, cand) in [all, Vec::new()].iter().enumerate() {
         let last = i == 1;
         let action = if last {
@@ -264,13 +260,7 @@ fn redactor(
         } else {
             "use_builtin_packs"
         };
-        let mut policy = workspace::policy(cand);
-        if env.ci.is_some()
-            && let Some(p) = clampd_policy::load::Pack::builtin(CI_PACK)
-        {
-            policy.packs.insert(1.min(policy.packs.len()), p);
-        }
-        let compiled = policy
+        let compiled = workspace::policy(cand, env.ci.is_some())
             .sources(None)
             .and_then(|s| Redactor::compile(&s.detectors));
         match compiled {

@@ -165,7 +165,7 @@ fn compile_with(
         layers.push(repo);
     }
     let refs: Vec<&Layer> = layers.iter().collect();
-    workspace::policy(&refs).compile(None).map_err(|es| {
+    workspace::policy(&refs, false).compile(None).map_err(|es| {
         es.iter()
             .map(|e| match &e.rule {
                 Some(r) => format!("{}: {r}: {}", e.source, e.message),
@@ -600,7 +600,7 @@ pub fn trust_plan(env: &Env, root: &Path) -> Result<(Sha256Digest, Vec<String>),
     let layer = workspace::read_layer("repository", &dot)?;
     let added = workspace::untrusted(layer.clone()).ignored;
     let user = workspace::read_layer("user", &env.config_dir)?;
-    workspace::policy(&[&user, &layer])
+    workspace::policy(&[&user, &layer], false)
         .compile(None)
         .map_err(|es| {
             es.iter()

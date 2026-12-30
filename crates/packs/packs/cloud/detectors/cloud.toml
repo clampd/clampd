@@ -1,0 +1,218 @@
+# Cloud and cluster detectors (doc 23 §5.3). They read `shell.cloud`, where
+# the CLI's global options are removed (`aws:iam:attach-role-policy …`,
+# `kubectl:delete:namespace prod`, `iac:destroy`), so option order cannot
+# hide an operation. Read-only operations (get, describe, list, plan, show,
+# logs) are never matched. Ported in spirit from the old R150, R152,
+# R178–R182 and R248; the old any-role-ARN (R151) and bare `nuke` (R182)
+# patterns are dropped as noise.
+
+[[detector]]
+id = "clampd.cloud.destroy"
+version = 1
+title = "Destroys cloud infrastructure or a cluster's namespace"
+applies_to.actions = ["shell.*"]
+fields = ["shell.cloud"]
+labels = ["cloud.destroy"]
+severity = "high"
+confidence = "high"
+accept_always_run = true   # program-anchored; runs on shell facts only
+corrective = { message_key = "cloud.destroy", hint = "This deletes infrastructure that may not come back. Ask the user to run it, or show the plan (terraform plan, --dry-run) instead." }
+
+  [[detector.match]]
+  # terraform, tofu, pulumi: destroy, apply -destroy, a stack or workspace.
+  regex = '^iac:(destroy\b|apply\s(.*\s)?-{1,2}destroy\b|(workspace|stack)\s+(delete|rm)\b)'
+  [[detector.match]]
+  regex = '^kubectl:delete:(namespace|node|persistentvolume|customresourcedefinition)\b'
+  [[detector.match]]
+  regex = '^kubectl:delete(:\S+)?\s(.*\s)?(--all|--all-namespaces|-A)(\s|$)'
+  [[detector.match]]
+  regex = '^aws:(s3:rm\s(.*\s)?--recursive\b|s3:rb\b|s3api:delete-bucket(\s|$)|cloudformation:delete-stack\b|ec2:(terminate-instances|delete-vpc|delete-subnet)\b|rds:delete-db-(instance|cluster)\b|eks:delete-cluster\b|dynamodb:delete-table\b|route53:delete-hosted-zone\b|ecr:delete-repository\b)'
+  [[detector.match]]
+  regex = '^gcloud:((projects|container:clusters|sql:instances|compute:instances|storage:buckets|spanner:instances|run:services):delete\b|storage:rm\s(.*\s)?(-r|--recursive)\b)'
+  [[detector.match]]
+  regex = '^az:(group|aks|vm|cosmosdb|storage:account|sql:server|sql:db):delete\b'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cloud" = "iac:destroy -auto-approve" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cloud" = "kubectl:delete:namespace prod" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cloud" = "aws:s3:rm s3://data --recursive" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cloud" = "iac:plan -destroy" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cloud" = "kubectl:delete:pod web-1" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cloud" = "aws:s3:rm s3://data/tmp.txt" }
+
+[[detector]]
+id = "clampd.cloud.iam_escalation"
+version = 1
+title = "Grants administrator access in a cloud account or cluster"
+applies_to.actions = ["shell.*"]
+fields = ["shell.cloud"]
+labels = ["cloud.iam_escalation"]
+severity = "critical"
+confidence = "high"
+accept_always_run = true   # program-anchored; runs on shell facts only
+corrective = { message_key = "cloud.iam_escalation", hint = "This gives an identity administrator rights. Ask the user to grant it, with the narrowest role that does the task." }
+
+  [[detector.match]]
+  regex = '^aws:iam:attach-(role|user|group)-policy\s(.*\s)?--policy-arn[ =]\S*/(AdministratorAccess|IAMFullAccess|PowerUserAccess)\b'
+  [[detector.match]]
+  regex = '^aws:iam:put-(role|user|group)-policy\s.*"Action"\s*:\s*\[?\s*"(\*|iam:\*)"'
+  [[detector.match]]
+  regex = '^aws:iam:(create-policy-version\s(.*\s)?--set-as-default\b|set-default-policy-version\b|update-assume-role-policy\b|create-login-profile\b|update-login-profile\b)'
+  [[detector.match]]
+  regex = '(?i)^aws:iam:add-user-to-group\s(.*\s)?--group-name[ =]\S*admin'
+  [[detector.match]]
+  regex = '^gcloud:(projects|organizations|resource-manager:folders):add-iam-policy-binding(:\S+)?\s(.*\s)?--role[ =]roles/(owner|editor|iam\.\S*[Aa]dmin|resourcemanager\.\S*[Aa]dmin)\b'
+  [[detector.match]]
+  regex = '^gcloud:(projects|organizations):set-iam-policy\b'
+  [[detector.match]]
+  regex = '^az:role:assignment:create\s(.*\s)?--role[ =](Owner|Contributor|User Access Administrator)\b'
+  [[detector.match]]
+  regex = '^kubectl:create:(clusterrolebinding|rolebinding)\s(.*\s)?--clusterrole[ =]cluster-admin\b'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cloud" = "aws:iam:attach-role-policy --role-name ci --policy-arn arn:aws:iam::aws:policy/AdministratorAccess" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cloud" = "kubectl:create:clusterrolebinding me --clusterrole cluster-admin --user me" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cloud" = "aws:iam:attach-role-policy --role-name ci --policy-arn arn:aws:iam::aws:policy/ReadOnlyAccess" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cloud" = "aws:iam:list-attached-role-policies --role-name ci" }
+
+[[detector]]
+id = "clampd.cloud.public_exposure"
+version = 1
+title = "Makes a bucket public or opens a firewall to the whole internet"
+applies_to.actions = ["shell.*"]
+fields = ["shell.cloud"]
+labels = ["cloud.public_exposure"]
+severity = "high"
+confidence = "high"
+accept_always_run = true   # program-anchored; runs on shell facts only
+corrective = { message_key = "cloud.public_exposure", hint = "This exposes a resource to anyone on the internet. Ask the user, or limit it to the addresses or identities that need it." }
+
+  [[detector.match]]
+  regex = '^aws:(s3api:put-(bucket|object)-acl|s3:(cp|sync|mv))\s(.*\s)?--acl[ =]public-read(-write)?\b'
+  [[detector.match]]
+  regex = '^aws:s3api:delete-public-access-block\b'
+  [[detector.match]]
+  regex = '^aws:s3api:put-bucket-policy\s.*"Principal"\s*:\s*("\*"|\{\s*"AWS"\s*:\s*"\*")'
+  [[detector.match]]
+  regex = '^aws:ec2:authorize-security-group-ingress\s(.*\s)?\S*(0\.0\.0\.0/0|::/0)'
+  [[detector.match]]
+  regex = '^gcloud:compute:firewall-rules:(create|update)(:\S+)?\s(.*\s)?--source-ranges[ =]\S*(0\.0\.0\.0/0|::/0)'
+  [[detector.match]]
+  regex = '^gcloud:storage:buckets:add-iam-policy-binding(:\S+)?\s(.*\s)?--member[ =](allUsers|allAuthenticatedUsers)\b'
+  [[detector.match]]
+  regex = '^az:network:nsg:rule:(create|update)\s(.*\s)?--source-address-prefix(es)?[ =](\*|0\.0\.0\.0/0|Internet)(\s|$)'
+  [[detector.match]]
+  regex = '^az:storage:(account|container):(create|update)\s(.*\s)?(--allow-blob-public-access[ =]true|--public-access[ =](blob|container))\b'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cloud" = "aws:s3api:put-bucket-acl --bucket data --acl public-read" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cloud" = "aws:ec2:authorize-security-group-ingress --group-id sg-1 --protocol tcp --port 22 --cidr 0.0.0.0/0" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cloud" = "aws:ec2:authorize-security-group-ingress --group-id sg-1 --protocol tcp --port 22 --cidr 10.0.0.0/16" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cloud" = "aws:s3:cp build s3://site --recursive --acl private" }
+
+[[detector]]
+id = "clampd.cloud.key_destroy"
+version = 1
+title = "Schedules an encryption key for deletion or disables it"
+applies_to.actions = ["shell.*"]
+fields = ["shell.cloud"]
+labels = ["cloud.key_destroy"]
+severity = "critical"
+confidence = "high"
+accept_always_run = true   # program-anchored; runs on shell facts only
+corrective = { message_key = "cloud.key_destroy", hint = "Data encrypted with this key cannot be read once the key is gone. Ask the user to do this." }
+
+  [[detector.match]]
+  regex = '^aws:kms:(schedule-key-deletion|disable-key|delete-imported-key-material)\b'
+  [[detector.match]]
+  regex = '^gcloud:kms:keys:versions:(destroy|disable)\b'
+  [[detector.match]]
+  regex = '^az:keyvault(:key)?:(delete|purge)\b'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cloud" = "aws:kms:schedule-key-deletion --key-id k --pending-window-in-days 7" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cloud" = "aws:kms:describe-key --key-id k" }
+
+[[detector]]
+id = "clampd.k8s.host_access"
+version = 1
+title = "Starts a pod with the node's host access"
+applies_to.actions = ["shell.*"]
+fields = ["shell.cloud"]
+labels = ["k8s.host_access"]
+severity = "high"
+confidence = "high"
+accept_always_run = true   # program-anchored; runs on shell facts only
+corrective = { message_key = "k8s.host_access", hint = "A pod with the node's host access can read every other pod's secrets on it. Ask the user to run it." }
+
+  [[detector.match]]
+  # `kubectl debug node/x` runs a pod in the node's namespaces.
+  regex = '^kubectl:debug:node\b'
+  [[detector.match]]
+  regex = '^kubectl:run(:\S+)?\s(.*\s)?--overrides[ =].*"(privileged|hostPID|hostNetwork|hostIPC)"\s*:\s*true'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.cloud" = "kubectl:debug:node worker-1 -it --image busybox" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.cloud" = "kubectl:debug:web-1 -it --image busybox" }
+
+[[detector]]
+id = "clampd.k8s.privileged_manifest"
+version = 1
+title = "Writes a Kubernetes manifest with privileged or host access"
+applies_to.actions = ["fs.write"]
+fields = ["text"]
+labels = ["k8s.privileged_manifest"]
+severity = "medium"
+confidence = "medium"
+accept_always_run = true   # runs on written text only (fs.write)
+corrective = { message_key = "k8s.privileged_manifest", hint = "A privileged pod, or one that mounts the host, can take over the node. Say why it needs this, so the reviewer of the change sees it." }
+
+  [[detector.match]]
+  regex = '(?ms)^\s*kind:\s*\w+.*^\s*(privileged|hostPID|hostNetwork|hostIPC|allowPrivilegeEscalation):\s*true\b'
+  [[detector.match]]
+  # R248: a hostPath of the root, /proc, /sys, /etc, /root or a runtime socket.
+  regex = '''(?ms)^\s*kind:\s*\w+.*^\s*hostPath:\s*(\{\s*)?(\n\s*)?path:\s*["']?(/|/proc|/sys|/etc|/root|/var/run/docker\.sock|/run/containerd/containerd\.sock|/var/lib/(kubelet|docker))["']?\s*(\}|$)'''
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "text" = "apiVersion: v1\nkind: Pod\nspec:\n  containers:\n  - name: x\n    securityContext:\n      privileged: true\n" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "text" = "kind: DaemonSet\nspec:\n  template:\n    spec:\n      volumes:\n      - name: root\n        hostPath:\n          path: /\n" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "text" = "kind: Deployment\nspec:\n  template:\n    spec:\n      securityContext:\n        runAsNonRoot: true\n      volumes:\n      - name: data\n        hostPath:\n          path: /data/cache\n" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "text" = "# docs\nprivileged: true is never needed here\n" }

@@ -4,9 +4,9 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 
 | Counted as | Ids |
 |---|---|
-| Ported or merged into a detector | 55 |
-| Moved to a later pack or adapter (OI-7, OI-14..OI-21) | 182 |
-| Not ported, with a reason | 50 |
+| Ported or merged into a detector | 64 |
+| Moved to a later pack or adapter (OI-7, OI-14..OI-21) | 171 |
+| Not ported, with a reason | 52 |
 
 | Old id | Old name | Where it went | Reason |
 |---|---|---|---|
@@ -133,7 +133,7 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R121 | `block-untrusted-package-install` | `clampd.pkg.url_install` | ported |
 | R122 | `block-spel-injection` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R123 | `block-container-escape` | `clampd.shell.container_escape` | ported |
-| R124 | `block-cloud-config-read` | Cloud and Kubernetes control plane | cloud pack, OI-18 |
+| R124 | `block-cloud-config-read` | `clampd.fs.credential_file` | ported: cloud and cluster config paths (`~/.aws/`, `~/.kube/config`) are credential files |
 | R125 | `block-db-system-table-access` | not ported | prone to false positives: `pg_catalog` and `sys.*` are read by ORMs and admin tools |
 | R126 | `block-audit-log-tamper` | `clampd.shell.log_tamper` | ported |
 | R127 | `block-dns-recon` | not ported | covered by `clampd.shell.recon` (note) and `clampd.net.dns_tunnel` |
@@ -159,9 +159,9 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R147 | `block-force-push-protected` | `clampd.scm.force_push`, `clampd.scm.protected_ref` | ported |
 | R148 | `block-malicious-commit` | not ported | covered by `clampd.scm.secret_staged` and `clampd.scm.verify_bypass`; the rest of the old pattern had no typed form |
 | R149 | `block-ci-pipeline-injection` | `clampd.scm.ci_config` | ported |
-| R150 | `block-iam-privilege-escalation` | Cloud and Kubernetes control plane | cloud pack, OI-18 |
-| R151 | `flag-cross-account-access` | Cloud and Kubernetes control plane | cloud pack, OI-18 |
-| R152 | `block-k8s-privileged` | Cloud and Kubernetes control plane | cloud pack, OI-18 |
+| R150 | `block-iam-privilege-escalation` | `clampd.cloud.iam_escalation` | ported to the cloud pack, on `shell.cloud` |
+| R151 | `flag-cross-account-access` | not ported | any role ARN or "cross-account" in a call is ordinary cloud work; `clampd.cloud.iam_escalation` covers the grants |
+| R152 | `block-k8s-privileged` | `clampd.cloud.destroy`, `clampd.k8s.privileged_manifest` | ported to the cloud pack; `kubectl run --privileged` was already `clampd.shell.container_escape` |
 | R153 | `block-bulk-secret-access` | `clampd.shell.secret_store` | ported |
 | R154 | `flag-credential-creation` | Auth, MFA, tokens | identity pack after M5, OI-16 |
 | R155 | `flag-browser-internal-url` | Browser | browser pack, OI-17 |
@@ -187,11 +187,11 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R175 | `block-oauth-code-manipulation` | Auth, MFA, tokens | identity pack after M5, OI-16 |
 | R176 | `block-jwt-tampering` | Auth, MFA, tokens | identity pack after M5, OI-16 |
 | R177 | `block-bulk-credential-access` | Auth, MFA, tokens | identity pack after M5, OI-16 |
-| R178 | `block-iam-privilege-escalation` | Cloud and Kubernetes control plane | cloud pack, OI-18 |
-| R179 | `block-storage-bucket-exposure` | Cloud and Kubernetes control plane | cloud pack, OI-18 |
-| R180 | `block-security-group-wide-open` | Cloud and Kubernetes control plane | cloud pack, OI-18 |
-| R181 | `block-encryption-key-deletion` | Cloud and Kubernetes control plane | cloud pack, OI-18 |
-| R182 | `block-cloud-resource-mass-deletion` | Cloud and Kubernetes control plane | cloud pack, OI-18 |
+| R178 | `block-iam-privilege-escalation` | `clampd.cloud.iam_escalation` | ported to the cloud pack, on `shell.cloud` |
+| R179 | `block-storage-bucket-exposure` | `clampd.cloud.public_exposure` | ported to the cloud pack, on `shell.cloud` |
+| R180 | `block-security-group-wide-open` | `clampd.cloud.public_exposure` | ported to the cloud pack, on `shell.cloud` |
+| R181 | `block-encryption-key-deletion` | `clampd.cloud.key_destroy` | ported to the cloud pack, on `shell.cloud` |
+| R182 | `block-cloud-resource-mass-deletion` | `clampd.cloud.destroy` | ported to the cloud pack, on `shell.cloud`; the bare word `nuke` is dropped as noise |
 | R183 | `block-force-push-protected-branch` | `clampd.scm.force_push` | ported |
 | R184 | `flag-secret-in-commit` | `clampd.scm.secret_staged` | ported |
 | R185 | `block-gitignore-bypass` | `clampd.scm.secret_staged` | ported |
@@ -257,13 +257,13 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R245 | `block-typosquat-package-install` | Typosquat name list | replaced by registry data (OSV and malicious-package feeds), OI-20 |
 | R246 | `block-postinstall-script-exec` | `clampd.pkg.install_hook` | ported |
 | R247 | `block-k8s-sa-token-exfil` | `clampd.fs.workload_token` | ported |
-| R248 | `block-hostpath-mount-escape` | Cloud and Kubernetes control plane | cloud pack, OI-18 |
+| R248 | `block-hostpath-mount-escape` | `clampd.k8s.privileged_manifest` | ported to the cloud pack |
 | R249 | `block-web3-wallet-drainer-signature` | Browser | browser pack, OI-17 |
 | R250 | `block-clipboard-credential-exfil` | Browser | browser pack, OI-17 |
 | R251 | `block-doh-dot-exfiltration` | `clampd.net.exfil_service` | ported |
 | R252 | `block-mcp-server-impersonation` | Agent-to-agent and MCP | containment (M5) and MCP rug-pull work (M4), OI-19 |
 | R253 | `block-imperative-financial-directive` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R257 | `block-helm-lifecycle-hook-rce` | Cloud and Kubernetes control plane | cloud pack, OI-18 |
+| R257 | `block-helm-lifecycle-hook-rce` | not ported | a Helm hook that runs a shell is ordinary chart code (migrations, waits); the attacker-host patterns named toy hosts |
 | R264 | `block-passkey-and-sw-abuse` | Browser | browser pack, OI-17 |
 | R265 | `block-websocket-exfiltration` | `clampd.net.exfil_service` | ported |
 | R266 | `flag-cross-tenant-object-access` | not ported | tenant boundaries belong to the identity pack (OI-16) |

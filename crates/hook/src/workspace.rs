@@ -311,10 +311,12 @@ fn only_extends(text: &str) -> Option<(String, bool)> {
     Some((toml::to_string(&out).ok()?, dropped))
 }
 
-/// The policy for a set of layers: the baseline first, then each layer's
-/// packs in order; the last layer with a profile wins, else `laptop_dev`.
+/// The policy for a set of layers: the baseline first, then the built-in
+/// packs (the CI pack when `ci`, the default ones, those the profile
+/// names), then each layer's packs in order; the last layer with a profile
+/// wins, else `laptop_dev`.
 #[must_use]
-pub fn policy(layers: &[&Layer]) -> Policy {
+pub fn policy(layers: &[&Layer], ci: bool) -> Policy {
     let profile = layers
         .iter()
         .rev()
@@ -329,11 +331,13 @@ pub fn policy(layers: &[&Layer]) -> Policy {
         packs.extend(l.packs.iter().cloned());
         exceptions.extend(l.exceptions.iter().cloned());
     }
-    Policy {
+    let mut policy = Policy {
         profile,
         packs,
         exceptions,
-    }
+    };
+    policy.add_builtins(ci);
+    policy
 }
 
 #[cfg(test)]

@@ -54,8 +54,8 @@ fn clampd_dir_is_discovered_and_hidden_files_are_skipped() {
     let p = load(dir.path(), Selection::default());
     assert_eq!(p.mode(), "ci");
     let ids: Vec<&str> = p.packs.iter().map(|x| x.id.as_str()).collect();
-    assert_eq!(ids, ["clampd/baseline", "acme/a", "acme/b"]);
-    assert!(p.packs[1].files.iter().all(|(f, _)| f == "pack.toml"));
+    assert_eq!(ids, ["clampd/baseline", "clampd/cloud", "acme/a", "acme/b"]);
+    assert!(p.packs[2].files.iter().all(|(f, _)| f == "pack.toml"));
     // Flags replace discovery.
     let only = load(
         dir.path(),
@@ -86,7 +86,9 @@ fn no_clampd_dir_means_the_baseline_and_a_laptop_profile() {
     let dir = tempfile::tempdir().expect("tempdir");
     let p = load(dir.path(), Selection::default());
     assert_eq!(p.mode(), "laptop_dev");
-    assert_eq!(p.packs.len(), 1);
+    // The baseline and the built-in packs with `default = true` (doc 23 D1).
+    let ids: Vec<&str> = p.packs.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["clampd/baseline", "clampd/cloud"]);
     assert!(
         Policy::load(&Selection {
             packs: vec![dir.path().join("missing")],
@@ -94,6 +96,49 @@ fn no_clampd_dir_means_the_baseline_and_a_laptop_profile() {
         })
         .is_err()
     );
+}
+
+/// Doc 23 D1: a profile's `[profile] packs` adds a built-in pack that is
+/// off by default, once, after the default ones; a name that is no built-in
+/// pack does not compile; `--no-baseline` loads no built-in pack.
+#[test]
+fn a_profile_names_the_built_in_packs_it_adds() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let profile = |packs: &str| {
+        write(
+            dir.path(),
+            &[(
+                ".clampd/profile.toml",
+                &format!("[profile]\nmode = \"laptop_dev\"\npacks = [{packs}]\n"),
+            )],
+        );
+        load(dir.path(), Selection::default())
+    };
+    let p = profile("\"clampd/ci-pr-agent\", \"clampd/cloud\", \"clampd/ci-pr-agent\"");
+    let ids: Vec<&str> = p.packs.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["clampd/baseline", "clampd/cloud", "clampd/ci-pr-agent"]
+    );
+    assert!(p.compile(None).is_ok());
+    let p = profile("\"clampd/nope\"");
+    let errors = p.compile(None).expect_err("an unknown pack");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("clampd/nope is not a built-in pack")),
+        "{errors:?}"
+    );
+    assert!(profile("\"Not An Id\"").compile(None).is_err());
+    let p = load(
+        dir.path(),
+        Selection {
+            no_baseline: true,
+            packs: vec![],
+            ..Selection::default()
+        },
+    );
+    assert!(p.packs.is_empty());
 }
 
 // ---------------------------------------------------------------- lint

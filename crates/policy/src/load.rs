@@ -16,6 +16,8 @@ const MAX_FILES: usize = 10_000;
 pub const DEFAULT_PROFILE: &str = "[profile]\nmode = \"laptop_dev\"\n";
 /// Profile modes.
 pub const MODES: [&str; 4] = ["laptop_dev", "managed", "ci", "server"];
+/// The built-in pack a CI run adds (doc 11 §10).
+pub const CI_PACK: &str = "ci-pr-agent";
 
 /// A pack's files, as `(path relative to the pack, text)`, sorted by path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +56,16 @@ impl Pack {
                 name,
             )
         })
+    }
+
+    /// Whether its `pack.toml` says `default = true` (doc 23 D1).
+    fn is_default(&self) -> bool {
+        self.files
+            .iter()
+            .find(|(p, _)| p == "pack.toml")
+            .and_then(|(_, t)| t.parse::<toml::Table>().ok())
+            .and_then(|t| t.get("default").and_then(toml::Value::as_bool))
+            .unwrap_or(false)
     }
 
     fn from_files(origin: String, mut files: Vec<(String, String)>, fallback: &str) -> Self {
@@ -184,7 +196,8 @@ impl Policy {
             },
         };
         let mut packs = Vec::new();
-        if !sel.no_baseline {
+        let builtins = !sel.no_baseline;
+        if builtins {
             packs.push(Pack::baseline());
         }
         let dirs = if sel.packs.is_empty() {
@@ -203,11 +216,63 @@ impl Policy {
                 toml: std::fs::read_to_string(&ex).map_err(|e| format!("{}: {e}", ex.display()))?,
             });
         }
-        Ok(Self {
+        let mut policy = Self {
             profile,
             packs,
             exceptions,
-        })
+        };
+        if builtins {
+            policy.add_builtins(false);
+        }
+        Ok(policy)
+    }
+
+    /// Add the built-in packs after the baseline (doc 23 D1): in a CI run
+    /// the CI pack, then every built-in pack with `default = true`, then
+    /// those the profile's `[profile] packs` names, each once. A name that
+    /// is no built-in pack is not added, so the compile reports it.
+    pub fn add_builtins(&mut self, ci: bool) {
+        let named: Vec<String> = self
+            .profile
+            .toml
+            .parse::<toml::Table>()
+            .ok()
+            .and_then(|t| {
+                t.get("profile")
+                    .and_then(|p| p.get("packs"))
+                    .and_then(toml::Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(toml::Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+            })
+            .unwrap_or_default();
+        let embedded: Vec<Pack> = clampd_packs::PACKS
+            .iter()
+            .filter(|(name, _)| *name != "baseline")
+            .filter_map(|(name, _)| Pack::builtin(name))
+            .collect();
+        let ci_pack = embedded
+            .iter()
+            .filter(|_| ci)
+            .filter(|p| p.id == format!("clampd/{CI_PACK}"));
+        let defaults = embedded.iter().filter(|p| p.is_default());
+        let by_name = named
+            .iter()
+            .filter_map(|id| embedded.iter().find(|p| &p.id == id));
+        let mut at = self
+            .packs
+            .iter()
+            .take_while(|p| p.origin == "built-in")
+            .count();
+        for p in ci_pack.chain(defaults).chain(by_name) {
+            if !self.packs.iter().any(|x| x.id == p.id) {
+                self.packs.insert(at, p.clone());
+                at += 1;
+            }
+        }
     }
 
     /// Bundle sources, with the profile's mode replaced when `mode` is given.

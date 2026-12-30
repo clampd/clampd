@@ -590,17 +590,16 @@ fn engine_for(
         if !tried.insert(cand.len()) {
             continue;
         }
-        let mut policy: Policy = workspace::policy(cand);
         // A CI run adds the CI pack after the baseline (doc 11 §10).
-        if env.ci.is_some()
-            && let Some(p) = clampd_policy::load::Pack::builtin(CI_PACK)
-        {
-            policy.packs.insert(1.min(policy.packs.len()), p);
-        }
+        let mut policy: Policy = workspace::policy(cand, env.ci.is_some());
         // `egress: allowlist` (doc 16 §12.3): its rule, and the workflow's
-        // hosts, after the CI pack.
+        // hosts, after the built-in packs.
         if let Some(run) = env.ci.as_ref().filter(|r| r.allowlist()) {
-            let at = 2.min(policy.packs.len());
+            let at = policy
+                .packs
+                .iter()
+                .take_while(|p| p.origin == "built-in")
+                .count();
             if let Some(p) = clampd_policy::load::Pack::builtin(crate::ci::EGRESS_PACK) {
                 policy.packs.insert(at, p);
             }
@@ -858,9 +857,6 @@ enum Approval {
     /// will show.
     RefusedFirst { code: String },
 }
-
-/// The pack a CI run adds (doc 11 §10).
-pub const CI_PACK: &str = "ci-pr-agent";
 
 /// Said to the agent after every stop in a CI run (doc 11 §8.3).
 const CI_FINAL: &str = "Nobody can approve calls in this run. Do not retry it another way; say in your reply what you needed and why.";
