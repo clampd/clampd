@@ -1,5 +1,6 @@
 //! Lexical path canonicalization (doc 01 §5a.2). Symlinks cannot be resolved
-//! without IO; the runtime may add `fs.real_path` later.
+//! without IO: for delete targets the hook sends the links it found
+//! (`Context::links`, doc 26 V9).
 
 use super::{Context, Fact, Out};
 
@@ -101,6 +102,37 @@ fn inside(path: &str, root: &str) -> bool {
         || path
             .strip_prefix(root)
             .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The real path of canonical, absolute `p` through the hook's links (doc
+/// 26 V9): the longest link above `p`, or `p` itself when `follow_last`,
+/// replaced by where it points. `None` when no link is on the way.
+pub(super) fn real(p: &str, follow_last: bool, ctx: &Context<'_>) -> Option<String> {
+    ctx.links
+        .iter()
+        .filter_map(|(link, to)| {
+            if follow_last && p == link {
+                return Some((link.len(), to.clone()));
+            }
+            let rest = p.strip_prefix(link.as_str())?.strip_prefix('/')?;
+            Some((link.len(), format!("{}/{rest}", to.trim_end_matches('/'))))
+        })
+        .max_by_key(|(n, _)| *n)
+        .map(|(_, r)| r)
+}
+
+/// Whether real path `r` is inside the workspace or an extra root, each
+/// resolved through the links as well.
+pub(super) fn in_real_roots(r: &str, ctx: &Context<'_>) -> bool {
+    let Some(ws) = ctx.workspace else {
+        return false;
+    };
+    std::iter::once(ws)
+        .chain(ctx.extra_roots.iter().copied())
+        .any(|root| {
+            let c = canonical(root, &Context::default());
+            inside(r, &real(&c, true, ctx).unwrap_or(c))
+        })
 }
 
 /// Record one path and update the workspace check.

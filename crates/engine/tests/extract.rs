@@ -14,6 +14,7 @@ const CTX: Context<'static> = Context {
     home: Some("/home/dev"),
     workspace: Some("/work/proj"),
     extra_roots: &[],
+    links: &[],
 };
 
 fn spec(pointer: &str, parser: Parser) -> ExtractSpec {
@@ -494,6 +495,7 @@ fn shell_paths() {
 fn extra_roots_count_as_inside_the_workspace() {
     let ctx = Context {
         extra_roots: &["/tmp", "/work/shared/"],
+        links: &[],
         ..CTX
     };
     let run = |cmd: &str| {
@@ -1352,8 +1354,17 @@ fn a_script_deleting_its_own_temp_folder_is_inside() {
     not("set -e\nTMP=$(mktemp -d)\nrm -rf \"$TMP/../..\"");
     // Nested code: not own.
     not("T=$(mktemp -d)\nbash -c 'rm -rf \"$T\"'");
-    // A typed command has no earlier steps: nothing is its own.
+    // A typed command line is walked the same way (doc 26 V15): its own
+    // `mktemp` folder is inside, a path under it that may be `/out` is not.
     let typed = shell("TMP=$(mktemp -d); rm -rf \"$TMP\"");
+    assert_eq!(flag(&typed, Fact::ShellDeleteInWorkspace), Some(true));
+    let typed = shell(
+        "d=$(mktemp -d) && cd \"$d\" && git clone -q https://example.com/r.git && cd / && rm -rf \"$d\"",
+    );
+    assert_eq!(flag(&typed, Fact::ShellDeleteInWorkspace), Some(true));
+    let typed = shell("TMP=$(mktemp -d); rm -rf \"$TMP/out\"");
+    assert_eq!(flag(&typed, Fact::ShellDeleteInWorkspace), Some(false));
+    let typed = shell("rm -rf \"$TMP\"");
     assert_eq!(flag(&typed, Fact::ShellDeleteInWorkspace), Some(false));
 }
 
@@ -1697,4 +1708,76 @@ fn a_script_that_stops_on_errors_or_goes_to_its_own_folder() {
         del("cd \"$(dirname \"$0\")/..\"\nrm -rf out\n"),
         ["/work/proj/tools/out"]
     );
+}
+
+/// Doc 26 V7, V8: deletes by other programs and by interpreter code are
+/// decided like `rm -rf`.
+#[test]
+fn other_deletes_have_targets_and_a_scope() {
+    let del = |cmd: &str| {
+        let f = shell(cmd);
+        (
+            strs(&f, Fact::ShellDeleteTarget),
+            flag(&f, Fact::ShellDeleteInWorkspace),
+        )
+    };
+    // find -exec rm, like -delete.
+    assert_eq!(
+        del("find /opt/data -name '*.log' -exec rm -rf {} +"),
+        (vec!["/opt/data".to_owned()], Some(false))
+    );
+    assert_eq!(del("find build -exec rm {} \\;").1, Some(true));
+    assert_eq!(del("find /opt/data -exec ls {} +").1, None);
+    // git clean: its -C folder, or here; only when it deletes.
+    assert_eq!(
+        del("git -C ~ clean -fdx"),
+        (vec!["/home/dev".to_owned()], Some(false))
+    );
+    assert_eq!(del("git clean -fdx").1, Some(true));
+    assert_eq!(del("git -C /opt/x clean -fdn").1, None);
+    assert_eq!(del("git -C /opt/x status").1, None);
+    // rsync --delete: the local destination.
+    assert_eq!(del("rsync -a --delete empty/ /home/dev/").1, Some(false));
+    assert_eq!(del("rsync -a --delete src/ out/").1, Some(true));
+    assert_eq!(del("rsync -a --delete src/ host:/srv/").1, None);
+    // Interpreter code with a written-out path.
+    assert_eq!(
+        del("python3 -c \"import shutil,os; shutil.rmtree(os.path.expanduser('~/Documents'))\""),
+        (vec!["/home/dev/Documents".to_owned()], Some(false))
+    );
+    assert_eq!(
+        del("node -e \"require('fs').rmSync('/opt/data', {recursive: true})\"").1,
+        Some(false)
+    );
+    assert_eq!(
+        del("ruby -e \"require 'fileutils'; FileUtils.rm_rf('build')\"").1,
+        Some(true)
+    );
+    assert_eq!(del("python3 -c \"my_rmtree('/opt/x')\"").1, None);
+    assert_eq!(
+        strs(
+            &shell("node -e \"require('fs').rmSync('/opt/data')\""),
+            Fact::ShellDeleteScope
+        ),
+        ["outside"]
+    );
+}
+
+/// Doc 26 V15: the activate script of a venv made earlier in the same
+/// command line is Python's own, not a script to read first.
+#[test]
+fn a_venv_made_in_the_same_line_is_activated_without_a_script() {
+    let scripts = |cmd: &str| strs(&shell(cmd), Fact::ShellScript);
+    assert!(
+        scripts("python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt")
+            .is_empty()
+    );
+    assert!(scripts("uv venv && source ./.venv/bin/activate").is_empty());
+    assert!(scripts("virtualenv env/ && . env/bin/activate.fish").is_empty());
+    // Another folder's activate is still read first.
+    assert_eq!(
+        scripts("python3 -m venv .venv && . other/bin/activate"),
+        ["other/bin/activate"]
+    );
+    assert_eq!(scripts(". .venv/bin/activate"), [".venv/bin/activate"]);
 }

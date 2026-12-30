@@ -152,6 +152,7 @@ pub(super) fn record(cmd: &str, source: &str, out: &mut Out<'_>) {
             .lines()
             .next()
             .is_some_and(|l| l.starts_with("#!") && l.split_whitespace().skip(1).any(errexit_flag)),
+        venvs: Vec::new(),
     };
     if let Some(h) = sh.out.ctx.home {
         sh.vars.insert("HOME".into(), h.to_owned());
@@ -1065,6 +1066,10 @@ struct Shell<'o, 'a> {
     in_list: bool,
     /// `set -e` is on: a failing command outside a list ends the script.
     errexit: bool,
+    /// Virtual environments this command line creates (`python3 -m venv
+    /// .venv`), as written: their `bin/activate`, which Python writes, is
+    /// not a script the hook must read first (doc 26 V15).
+    venvs: Vec<String>,
 }
 
 /// At most this many folders a command may be in; past it the extra ones
@@ -1611,7 +1616,7 @@ impl Shell<'_, '_> {
             self.out.skip(SkipReason::BudgetExhausted);
             return;
         }
-        let lexed = lex(src, self.out.own.is_some());
+        let lexed = lex(src, self.out.in_script());
         // Nested code (`$( )`, inline shells) has no own folders.
         let nested = depth > 0 && self.out.own.is_some();
         if nested && let Some(own) = self.out.own.as_mut() {
@@ -1834,9 +1839,13 @@ impl Shell<'_, '_> {
 
             self.paths_and_urls(&prog, eff);
             self.delete_targets(&prog, eff);
+            if let Some(dir) = venv_dir(&prog, args) {
+                self.venvs.push(dir);
+            }
             self.write_targets(&prog, eff);
             if let Some(code) = inline_code(&prog, args) {
                 self.out.push_str(Fact::ShellCode, code, self.source);
+                self.code_deletes(code);
             }
             if let Some(script) = script_operand(first, &prog, args) {
                 self.script_file(script, &stage.words, eff.len());
@@ -1911,6 +1920,12 @@ impl Shell<'_, '_> {
         }
         if script.contains(['$', '`']) {
             self.out.push_str(Fact::ShellScript, "?", self.source);
+            return;
+        }
+        if let Some((dir, name)) = script.rsplit_once("/bin/")
+            && matches!(name, "activate" | "activate.fish" | "activate.csh")
+            && self.venvs.iter().any(|v| v == dir.trim_start_matches("./"))
+        {
             return;
         }
         if self.out.here.is_empty() {
@@ -2410,11 +2425,13 @@ impl Shell<'_, '_> {
         self.chain_len = 0;
     }
 
-    /// `shell.delete_in_workspace` for a recursive delete.
+    /// `shell.delete_in_workspace` for a recursive delete: `rm -r`, `find`
+    /// with `-delete` or `-exec rm`, `git clean -f` (its `-C` folder), and
+    /// `rsync --delete` (its destination; doc 26 V8).
     fn delete_targets(&mut self, prog: &str, eff: &[String]) {
         let args = eff.get(1..).unwrap_or_default();
         let lower: Vec<String> = args.iter().map(|a| a.to_ascii_lowercase()).collect();
-        let targets: Vec<&String> = match prog {
+        let targets: Vec<String> = match prog {
             "rm" => {
                 let recursive = args.iter().take_while(|a| *a != "--").any(|a| {
                     a == "--recursive"
@@ -2435,12 +2452,30 @@ impl Shell<'_, '_> {
                         }
                         !a.starts_with('-')
                     })
+                    .cloned()
                     .collect()
             }
-            "find" if lower.iter().any(|a| a == "-delete") => args
+            "find" if lower.iter().any(|a| a == "-delete") || find_exec_rm(args) => args
                 .iter()
                 .take_while(|a| !a.starts_with('-') && *a != "(" && *a != "!")
+                .cloned()
                 .collect(),
+            "git" => match git_clean_dir(args) {
+                Some(dir) => vec![dir],
+                None => return,
+            },
+            // The destination: the last operand, when it is local.
+            "rsync" if args.iter().any(|a| a.starts_with("--delete")) => {
+                match args.iter().rev().find(|a| !a.starts_with('-')) {
+                    Some(d)
+                        if !d.contains(':')
+                            && args.iter().filter(|a| !a.starts_with('-')).count() > 1 =>
+                    {
+                        vec![d.clone()]
+                    }
+                    _ => return,
+                }
+            }
             _ if (prog.eq_ignore_ascii_case("rmdir") && lower.iter().any(|a| a == "/s"))
                 || (prog.eq_ignore_ascii_case("remove-item")
                     && lower.iter().any(|a| a.starts_with("-recurse"))) =>
@@ -2457,7 +2492,36 @@ impl Shell<'_, '_> {
             }
             _ => return,
         };
-        for t in &targets {
+        let targets: Vec<&String> = targets.iter().collect();
+        self.record_delete(prog, &targets);
+    }
+
+    /// Paths that interpreter code deletes recursively, written out as a
+    /// string (`shutil.rmtree('/x')`, `fs.rmSync('/x', {recursive: true})`,
+    /// `FileUtils.rm_rf('/x')`), decided like `rm -rf` (doc 26 V7). A path
+    /// built at run time is not seen.
+    fn code_deletes(&mut self, code: &str) {
+        let targets = code_delete_paths(code);
+        if !targets.is_empty() {
+            let targets: Vec<&String> = targets.iter().collect();
+            self.record_delete("code", &targets);
+        }
+    }
+
+    /// The delete facts for `targets` (none: `find` from the cwd).
+    fn record_delete(&mut self, prog: &str, targets: &[&String]) {
+        // A target reached through a symlink that leads outside is decided
+        // on where it leads (doc 26 V9). `git -C` and `rsync` work inside
+        // the folder, so a link as the last part is followed too; `rm -rf
+        // link` removes only the link, `rm -rf link/` what it points to.
+        let follow = matches!(prog, "git" | "rsync");
+        let real: Vec<String> = targets
+            .iter()
+            .map(|t| self.real_outside(t, follow).unwrap_or_else(|| (*t).clone()))
+            .collect();
+        let targets: Vec<&String> = real.iter().collect();
+        let targets = targets.as_slice();
+        for t in targets {
             for c in path::here(t, self.out) {
                 self.out.push_str(Fact::ShellDeleteTarget, &c, self.source);
             }
@@ -2493,7 +2557,7 @@ impl Shell<'_, '_> {
             return;
         }
         if !inside {
-            let scope = self.delete_scope(&targets);
+            let scope = self.delete_scope(targets);
             self.out
                 .push_str(Fact::ShellDeleteScope, scope, self.source);
         }
@@ -2502,6 +2566,19 @@ impl Shell<'_, '_> {
             FactValue::Bool(inside),
             self.source,
         );
+    }
+
+    /// Where target word `t` really is, when a link the hook found takes it
+    /// outside the (equally resolved) roots.
+    fn real_outside(&self, t: &str, follow: bool) -> Option<String> {
+        if self.out.ctx.links.is_empty() || t.contains(['$', '`']) {
+            return None;
+        }
+        let follow = follow || t.ends_with('/') || t.ends_with("/.") || t == "." || t == "..";
+        path::here(t, self.out).iter().find_map(|c| {
+            let r = path::real(c, follow, self.out.ctx)?;
+            (!path::in_real_roots(&r, self.out.ctx)).then_some(r)
+        })
     }
 
     /// `shell.delete_scope` of a delete that is not inside (doc 24): the
@@ -2723,7 +2800,10 @@ impl Shell<'_, '_> {
                 });
                 match runner {
                     Some(p) if SHELLS.contains(&p) => self.script(body, depth + 1),
-                    Some(_) => self.out.push_str(Fact::ShellCode, body, self.source),
+                    Some(_) => {
+                        self.out.push_str(Fact::ShellCode, body, self.source);
+                        self.code_deletes(body);
+                    }
                     None => self
                         .data_heredocs
                         .push((body.clone(), stage.redirects.clone())),
@@ -2753,4 +2833,140 @@ impl Shell<'_, '_> {
             self.script(&script, depth + 1);
         }
     }
+}
+
+/// `find … -exec rm …` (also `-execdir`, `-ok`, `-okdir`, and `rmdir`,
+/// `shred`): the found files are deleted, as with `-delete`.
+fn find_exec_rm(args: &[String]) -> bool {
+    args.windows(2).any(|w| match w {
+        [flag, prog] => {
+            matches!(flag.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir")
+                && matches!(
+                    prog.rsplit('/').next().unwrap_or_default(),
+                    "rm" | "rmdir" | "shred"
+                )
+        }
+        _ => false,
+    })
+}
+
+/// The string paths given to recursive-delete calls in interpreter code:
+/// `NAME(` then, after an optional `os.path.expanduser(`, `Path(` or
+/// `new File(`, a quoted string.
+fn code_delete_paths(code: &str) -> Vec<String> {
+    const CALLS: [&str; 11] = [
+        "rmtree",
+        "rmSync",
+        "rm_rf",
+        "rm_r",
+        "remove_dir_all",
+        "remove_tree",
+        "rimraf",
+        "rimraf.sync",
+        "rmdirSync",
+        "fs.rm",
+        "fs.promises.rm",
+    ];
+    const WRAPPERS: [&str; 4] = ["os.path.expanduser", "pathlib.Path", "Path", "new File"];
+    let mut out: Vec<String> = Vec::new();
+    for name in CALLS {
+        for (at, _) in code.match_indices(name) {
+            // Part of a longer name (`my_rmtree`); `shutil.rmtree` is fine.
+            let before = code.get(..at).and_then(|b| b.chars().next_back());
+            if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let mut rest = code.get(at + name.len()..).unwrap_or_default().trim_start();
+            let Some(r) = rest.strip_prefix('(') else {
+                continue;
+            };
+            rest = r.trim_start();
+            for w in WRAPPERS {
+                if let Some(r) = rest
+                    .strip_prefix(w)
+                    .map(str::trim_start)
+                    .and_then(|r| r.strip_prefix('('))
+                {
+                    rest = r.trim_start();
+                    break;
+                }
+            }
+            let Some(q) = rest
+                .chars()
+                .next()
+                .filter(|c| matches!(c, '"' | '\'' | '`'))
+            else {
+                continue;
+            };
+            let body = rest.get(1..).unwrap_or_default();
+            if let Some(end) = body.find([q, '\n'])
+                && body.get(end..).is_some_and(|e| e.starts_with(q))
+                && end > 0
+            {
+                let path = body.get(..end).unwrap_or_default().to_owned();
+                if !out.contains(&path) {
+                    out.push(path);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The folder `git clean` deletes in, when it really deletes (`-f`, not
+/// `-n`): its `-C` folder, or the cwd.
+fn git_clean_dir(args: &[String]) -> Option<String> {
+    let mut dir: Option<&String> = None;
+    let mut i = 0;
+    while let Some(a) = args.get(i) {
+        match a.as_str() {
+            "-C" => {
+                dir = args.get(i + 1);
+                i += 2;
+            }
+            "-c" | "--git-dir" | "--work-tree" | "--namespace" => i += 2,
+            _ if a.starts_with('-') => i += 1,
+            "clean" => {
+                let rest = args.get(i + 1..).unwrap_or_default();
+                let short = |c: char| {
+                    rest.iter()
+                        .any(|r| r.starts_with('-') && !r.starts_with("--") && r.contains(c))
+                };
+                let long = |l: &str| rest.iter().any(|r| r == l);
+                let force = short('f') || long("--force");
+                let dry = short('n') || long("--dry-run");
+                return (force && !dry).then(|| dir.cloned().unwrap_or_else(|| ".".into()));
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// The folder `python -m venv DIR`, `virtualenv DIR` or `uv venv [DIR]`
+/// creates (the last operand; `uv`'s default is `.venv`), without `./` or
+/// a trailing `/`.
+fn venv_dir(prog: &str, args: &[String]) -> Option<String> {
+    let rest: &[String] = match prog {
+        p if p.starts_with("python") => match args {
+            [m, v, rest @ ..] if m == "-m" && v == "venv" => rest,
+            _ => return None,
+        },
+        "virtualenv" => args,
+        "uv" => match args {
+            [v, rest @ ..] if v == "venv" => rest,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let dir = match rest.iter().rev().find(|a| !a.starts_with('-')) {
+        Some(d) => d.as_str(),
+        None if prog == "uv" => ".venv",
+        None => return None,
+    };
+    Some(
+        dir.trim_start_matches("./")
+            .trim_end_matches('/')
+            .to_owned(),
+    )
 }

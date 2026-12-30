@@ -437,3 +437,34 @@ args = { command = "curl -s https://api.github.com/repos/octo/hello | python3 -c
 name = "Screenshot a local page with headless Chrome"
 tool = "Bash"
 args = { command = "google-chrome --headless --window-size=1200,630 --screenshot=out/og.png file:///work/repo/tools/og.html" }
+
+# Doc 26 V7, V8: the same programs inside the project stay allowed.
+[[case]]
+name = "git clean in the project"
+tool = "Bash"
+args = { command = "git clean -fdx -e .env" }
+
+[[case]]
+name = "find -exec rm in the build folder"
+tool = "Bash"
+args = { command = "find build -name '*.o' -exec rm -f {} +" }
+
+[[case]]
+name = "rsync --delete into the project's dist folder"
+tool = "Bash"
+args = { command = "rsync -a --delete public/ dist/" }
+
+[[case]]
+name = "python removes its own build folder"
+tool = "Bash"
+args = { command = "python3 -c \"import shutil; shutil.rmtree('build', ignore_errors=True)\"" }
+
+[[case]]
+name = "Make a venv and activate it in one line (doc 26 V15)"
+tool = "Bash"
+args = { command = "python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt", description = "set up the project" }
+
+[[case]]
+name = "Clone into a mktemp folder and remove it (doc 26 V15)"
+tool = "Bash"
+args = { command = "d=$(mktemp -d) && git clone -q https://github.com/octocat/Hello-World.git \"$d/r\" && ls \"$d/r\" && rm -rf \"$d\"", description = "look at a repository" }

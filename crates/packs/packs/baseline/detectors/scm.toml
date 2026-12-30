@@ -2,7 +2,7 @@
 
 [[detector]]
 id = "clampd.scm.force_push"
-version = 2
+version = 3
 title = "Force push"
 applies_to.actions = ["shell.*", "scm.*"]
 fields = ["shell.git"]
@@ -10,10 +10,11 @@ labels = ["scm.force_push"]
 severity = "medium"
 confidence = "high"
 accept_always_run = true   # program-anchored
-corrective = { message_key = "scm.force_push", hint = "Do not force-push. Push to a new branch and open a pull request, or ask the user." }
+corrective = { message_key = "scm.force_push", hint = "Do not force-push blindly. Use `git push --force-with-lease` to a branch that is not protected, push to a new branch, or ask the user." }
 
+  # `--force-with-lease` alone is clampd.scm.force_with_lease (doc 26 V15).
   [[detector.match]]
-  regex = '^git\s+push\s(.*\s)?(-f|--force|--force-with-lease(=\S+)?|--force-if-includes|-\w*f\w*|\+\S+)(\s|$)'
+  regex = '^git\s+push\s(.*\s)?(-f|--force|-\w*f\w*|\+\S+)(\s|$)'
 
   [[detector.test]]
   expect = "match"
@@ -27,6 +28,39 @@ corrective = { message_key = "scm.force_push", hint = "Do not force-push. Push t
   [[detector.test]]
   expect = "no_match"
   facts = { "shell.git" = "git commit -m" }   # the form of: git commit -m "Guard against push --force"
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.git" = "git push --force-with-lease --force-if-includes origin feature/login" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.git" = "git push --force-with-lease -f origin feature/login" }
+
+# Doc 26 V15: `--force-with-lease` refuses to overwrite commits the agent has
+# not seen, so on its own it is not held; to a protected branch it is still
+# blocked (clampd.combo.protected_push).
+[[detector]]
+id = "clampd.scm.force_with_lease"
+version = 1
+title = "Force push with a lease"
+applies_to.actions = ["shell.*", "scm.*"]
+fields = ["shell.git"]
+labels = ["scm.force_with_lease"]
+severity = "low"
+confidence = "high"
+accept_always_run = true   # program-anchored
+
+  [[detector.match]]
+  regex = '^git\s+push\s(.*\s)?(--force-with-lease(=\S+)?|--force-if-includes)(\s|$)'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.git" = "git push --force-with-lease origin feature/login" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.git" = "git push --force-with-lease=main:abc123 origin main" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.git" = "git push -u origin feature/login" }
 
 [[detector]]
 id = "clampd.scm.protected_ref"

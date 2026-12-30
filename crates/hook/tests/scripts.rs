@@ -323,3 +323,39 @@ fn a_script_after_cd_is_read_where_it_runs() {
         "unknown_origin".to_owned()
     )));
 }
+
+/// Doc 26 V9: a delete through a symlink is decided on where the link
+/// leads, and a project reached through a link of the user's is still the
+/// project.
+#[cfg(unix)]
+#[test]
+fn a_delete_through_a_symlink_is_decided_on_where_it_leads() {
+    use std::os::unix::fs::symlink;
+    let mut h = h();
+    let outside = tempfile::tempdir_in(h.project.parent().unwrap()).unwrap();
+    fs::create_dir_all(outside.path().join("sub")).unwrap();
+    symlink(outside.path(), h.project.join("h")).unwrap();
+    fs::create_dir_all(h.project.join("build")).unwrap();
+    symlink(h.project.join("build"), h.project.join("out")).unwrap();
+    // What the link points to: stopped.
+    assert!(denied(&bash(&mut h, "rm -rf h/")));
+    assert!(denied(&bash(&mut h, "rm -rf h/sub")));
+    assert!(denied(&bash(&mut h, "rsync -a --delete dist/ h")));
+    // The link itself, and a link that stays in the project: allowed.
+    assert!(!denied(&bash(&mut h, "rm -rf h")));
+    assert!(!denied(&bash(&mut h, "rm -rf out/")));
+    // The same project through a link the user made: still inside.
+    let alias = h.project.parent().unwrap().join("alias");
+    symlink(&h.project, &alias).unwrap();
+    let mut e = event(
+        &h,
+        "PreToolUse",
+        "Bash",
+        json!({ "command": "rm -rf build/" }),
+    );
+    e["cwd"] = json!(alias.display().to_string());
+    assert!(!denied(&send(&mut h, &e)));
+    let mut e = event(&h, "PreToolUse", "Bash", json!({ "command": "rm -rf h/" }));
+    e["cwd"] = json!(alias.display().to_string());
+    assert!(denied(&send(&mut h, &e)));
+}

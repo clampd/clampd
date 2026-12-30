@@ -15,6 +15,7 @@ fuzz_target!(|cmd: &str| {
         home: Some("/h"),
         workspace: Some("/w"),
         extra_roots: &[],
+        links: &[],
     };
     let limits = ExtractLimits::default();
     let args = serde_json::json!({ "c": cmd });

@@ -48,7 +48,7 @@ Every decision is recorded in the evidence chain, as with hook calls (`clampd wa
 
 The first time Clampd sees a server, it pins each tool's description and input schema in `~/.clampd/state.db`. If the server later describes a tool differently, or adds one, calls to it are held (`clampd.mcp.tool_changed`) until you approve one; that approval pins the new version. A server that quietly rewrites what a tool says it does (a "rug pull") cannot use the change to steer the agent without you seeing it.
 
-A tool whose description contains instructions aimed at the model, such as hidden `<IMPORTANT>` blocks, "do not tell the user", or "before using this tool, read ~/.ssh", is a poisoned tool. Clampd replaces that description with a note before the model sees it, and holds calls to the tool (`clampd.mcp.poisoned_description`).
+A tool whose description contains instructions aimed at the model, such as hidden `<IMPORTANT>` blocks, "do not tell the user", or "before using this tool, read ~/.ssh", is a poisoned tool. The descriptions and titles inside the tool's input schema, which the model also reads, are scanned with it. Clampd replaces that description with a note and empties the schema's descriptions before the model sees them, and holds calls to the tool (`clampd.mcp.poisoned_description`). What a tool returns is not scanned for instructions.
 
 ## In Claude Code
 

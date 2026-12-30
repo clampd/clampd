@@ -463,6 +463,9 @@ pub struct Context<'a> {
     pub workspace: Option<&'a str>,
     /// Other roots that count as inside the workspace (doc 08 §11).
     pub extra_roots: &'a [&'a str],
+    /// Symlinks on the paths of delete targets and roots, with their real
+    /// paths, as the hook found them (doc 26 V9): the engine does no IO.
+    pub links: &'a [(String, String)],
 }
 
 /// Work limits for one call.
@@ -501,6 +504,11 @@ impl Default for ExtractLimits {
 pub const SCRIPT_SHELL: &str = "script.shell:";
 /// A non-shell script (Python, Node, Perl, …): checked as `shell.code`.
 pub const SCRIPT_CODE: &str = "script.code:";
+
+/// The text-field prefix for a symlink (doc 26 V9): `fs.link:<path>`, with
+/// the link's real path as the text. The hook sends one for each link on
+/// the path of a delete target or a root.
+pub const FS_LINK: &str = "fs.link:";
 
 /// The work limits for one script, separate from the call's own (doc 22 §6).
 pub const SCRIPT_LIMITS: ExtractLimits = ExtractLimits {
@@ -542,6 +550,7 @@ pub fn script_with_env(
             own: Some(own),
             inherited: env,
             here: Vec::new(),
+            script: true,
         };
         shell::record(text, &source, &mut out);
         if let Some((inside, src)) = out.workspace.take() {
@@ -558,6 +567,7 @@ pub fn script_with_env(
             own: None,
             inherited: &[],
             here: Vec::new(),
+            script: true,
         };
         out.push_str(Fact::ShellCode, text, &source);
         return out.facts;
@@ -592,6 +602,7 @@ pub fn extract(
         own: None,
         inherited: &[],
         here: Vec::new(),
+        script: false,
     };
     // A patch that parses has its text leaf replaced by the lines it adds.
     let mut patches: Vec<String> = Vec::new();
@@ -602,7 +613,7 @@ pub fn extract(
                 continue;
             };
             match binding.parser {
-                Parser::Shell => shell::record(text, &source, &mut out),
+                Parser::Shell => shell_command(text, &source, &mut out),
                 Parser::Path => path::record(text, &source, &mut out),
                 Parser::Url => urls::record(text, &source, &mut out, true),
                 Parser::Sql(dialect) => sql::record(text, dialect, &source, &mut out),
@@ -622,20 +633,43 @@ pub fn extract(
     out.facts
 }
 
+/// A command line typed as a call's argument, with its own `mktemp`
+/// folders known as in a script (doc 22 §10.2, doc 26 V15): pass 1 on a
+/// scratch copy, then the real pass. Without reruns, which only make more
+/// variables own.
+fn shell_command(text: &str, source: &str, out: &mut Out<'_>) {
+    let mut scratch = Out {
+        facts: Facts::default(),
+        limits: out.limits,
+        ctx: out.ctx,
+        workspace: None,
+        own: Some(own::Own::collecting()),
+        inherited: &[],
+        here: Vec::new(),
+        script: false,
+    };
+    shell::record(text, source, &mut scratch);
+    out.own = scratch.own.as_ref().map(own::Own::checking);
+    shell::record(text, source, out);
+    out.own = None;
+}
+
 pub(crate) struct Out<'a> {
     facts: Facts,
     limits: &'a ExtractLimits,
     ctx: &'a Context<'a>,
     /// (all absolute paths inside so far, source of the first path)
     workspace: Option<(bool, String)>,
-    /// In a script (doc 22 §10.2): its own temporary folders. `None` for a
-    /// call's own arguments, which have no earlier steps.
+    /// Its own temporary folders (doc 22 §10.2): in a script, and in a
+    /// command line while it is walked (doc 26 V15).
     own: Option<own::Own>,
     /// In a script: the variables the command that runs it gives it.
     inherited: &'a [(String, String)],
     /// The folders relative paths resolve against after a `cd` (OI-158),
     /// the most likely first; empty until one, for the context's `cwd`.
     here: Vec<path::Base>,
+    /// These facts come from a script the call runs (doc 22).
+    script: bool,
 }
 
 /// Distinct variable sets one script is run with, at most this many; more
@@ -688,7 +722,7 @@ impl Out<'_> {
 
     /// Whether these facts come from a script the call runs (doc 22).
     pub(super) fn in_script(&self) -> bool {
-        self.own.is_some()
+        self.script
     }
 
     fn push(&mut self, fact: Fact, value: FactValue, source: &str) {

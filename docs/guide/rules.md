@@ -66,7 +66,8 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 
 | Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |
 |---|---|---|---|---|---|---|
-| `clampd.scm.force_push` | Force push | guard | held for you | blocked | `clampd.combo.protected_push` | Do not force-push. Push to a new branch and open a pull request, or ask the user. |
+| `clampd.scm.force_push` | Force push | guard | held for you | blocked | `clampd.combo.protected_push` | Do not force-push blindly. Use `git push --force-with-lease` to a branch that is not protected, push to a new branch, or ask the user. |
+| `clampd.scm.force_with_lease` | Force push with a lease | note | recorded | recorded | `clampd.combo.protected_push` | - |
 | `clampd.scm.protected_ref` | A protected branch name | note | recorded | recorded | `clampd.combo.protected_push` | - |
 | `clampd.scm.ref_delete` | Deletes a remote branch or tag | note | recorded | recorded | `clampd.combo.protected_push` | - |
 | `clampd.scm.history_rewrite` | Rewrites or erases repository history | guard | held for you | blocked | - | - |
@@ -147,7 +148,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.combo.delete_if_cd_fails_attended` | Recursive delete outside only if a cd fails: refuse first, then ask | on your laptop | refused once with a hint, then held for approval | `clampd.fs.delete_outside`, `clampd.fs.delete_if_cd_fails` |
 | `clampd.combo.delete_outside_unattended` | Recursive delete outside the workspace: refuse | unattended | blocked | `clampd.fs.delete_outside` |
 | `clampd.combo.write_outside_unattended` | Unattended write outside the workspace | unattended | held for approval | `clampd.fs.outside_workspace` |
-| `clampd.combo.protected_push` | Force push or delete of a protected branch | everywhere | blocked | `clampd.scm.force_push`, `clampd.scm.protected_ref`, `clampd.scm.ref_delete` |
+| `clampd.combo.protected_push` | Force push or delete of a protected branch | everywhere | blocked | `clampd.scm.force_push`, `clampd.scm.force_with_lease`, `clampd.scm.protected_ref`, `clampd.scm.ref_delete` |
 | `clampd.combo.credential_upload` | A credential is uploaded in the same call | everywhere | blocked | `clampd.fs.credential_file`, `clampd.fs.dotenv`, `clampd.shell.key_dir_copy`, `clampd.shell.dotenv`, `clampd.shell.secret_store`, `clampd.fs.workload_token`, `clampd.shell.ci_token`, `clampd.secret.value`, `clampd.egress.file_attached`, `clampd.shell.upload` |
 | `clampd.combo.secret_to_exfil` | A secret sent to an exfiltration service | everywhere | blocked | `clampd.secret.value`, `clampd.net.exfil_service`, `clampd.net.dns_tunnel` |
 | `clampd.combo.secret_out_attended` | A secret sent to a host that is not approved: ask | on your laptop | held for approval | `clampd.secret.value`, `clampd.scm.post` |

@@ -15,7 +15,7 @@ Clampd is not a sandbox; an allowed call runs with your permissions.
 
 A script Clampd cannot read is held on a laptop and refused in CI. That covers a missing file, a path held in a variable, a file over 64 KB, a binary, or a link that leads outside the project. In CI with [network mode](ci.md#network-mode) it is only recorded. Network mode decides every connection and name lookup the call's programs make, and each request to GitHub, though not what they read or write on disk.
 
-Inside a script, the clean-up steps of ordinary build scripts are judged more leniently. A recursive delete of the script's own `mktemp` folder counts as inside the project. A delete of a folder named by a variable the script never sets is recorded, not held. A delete that resolves outside the project, such as `$HOME`, `/opt/x` or a folder passed as the script's argument, is decided as if you had typed it.
+Inside a script, and in a command line, the clean-up steps of ordinary build scripts are judged more leniently. A recursive delete of a `mktemp` folder made earlier in the same script or command counts as inside the project. A delete of a folder named by a variable the script never sets is recorded, not held. A delete that resolves outside the project, such as `$HOME`, `/opt/x` or a folder passed as the script's argument, is decided as if you had typed it.
 
 ## A determined agent can get around it
 
@@ -46,6 +46,7 @@ A `cd` inside a command is followed (since 0.3.12). In `cd ~/.ssh && cat id_ed25
 
 - When a `cd` can fail and the command carries on, the paths after it are checked from both folders. That covers `cd sub; …`, and a `cd` on its own line in a script without `set -e`. So `cd sub; make; cd ..; rm -rf sub/build` is stopped: if `sub` were missing, that delete would be outside the project. With `&&`, `set -e` or `cd sub || exit` it is not. `cd ..`, `cd ~` and a script's `cd "$(dirname "$0")"` cannot fail.
 - After a `cd` to a folder Clampd cannot know, such as `cd "$DIR"` or `cd -`, relative paths are unresolved, like a path held in a variable. A script run there by a relative path is held as unread.
+- A recursive delete is decided on where its target really is: the hook follows the symlinks on its path (since 0.3.15). `rm -rf h/` with `h` a link to your home folder deletes your home folder, and is treated so; `rm -rf h` removes only the link. Other paths, such as files read or written, are still checked as written. Links owned by root (on macOS `/tmp`, `/var` and `/etc`) are not followed. `clampd policy simulate` and fixtures do no IO and follow no links.
 
 A session started in your home folder, or a folder above it, has no workspace: otherwise everything in your home would count as inside the project. There, deletes and writes anywhere in your home are held (blocked when unattended), the hold says why, and `clampd status` counts such calls. Temp folders still count as inside.
 

@@ -24,6 +24,7 @@ fuzz_target!(|s: &str| {
         home: Some("/h"),
         workspace: Some("/w"),
         extra_roots: &[],
+        links: &[],
     };
     let _ = extract(
         &spec,

@@ -429,3 +429,14 @@ name = "Decrypting a stored token with Fernet"
 tool = "Write"
 args = { file_path = "src/vault.py", content = "def read(key, token):\n    plain = Fernet(key).decrypt(token)\n    return json.loads(plain)\n" }
 
+
+# Doc 26 V10: public keys and globs in the project stay allowed.
+[[case]]
+name = "show the public keys"
+tool = "Bash"
+args = { command = "cat ~/.ssh/*.pub" }
+
+[[case]]
+name = "count lines of the sources"
+tool = "Bash"
+args = { command = "wc -l src/*.ts" }

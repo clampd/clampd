@@ -38,6 +38,8 @@ pub const MAX_FILES: usize = 8;
 pub const MAX_DEPTH: usize = 3;
 /// A NUL in the first 8 KB: binary.
 const BINARY_PROBE: usize = 8 * 1024;
+/// Symlinks sent for delete targets and roots (doc 26 V9).
+pub const MAX_LINKS: usize = 32;
 
 /// One script a call runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +71,41 @@ impl Collected {
             sha256: None,
             state,
         });
+    }
+
+    /// The symlinks on the paths of these delete targets and of the roots,
+    /// as `fs.link:` fields (doc 26 V9): the engine decides a delete on
+    /// where its target really is. A link owned by root (macOS `/tmp`,
+    /// `/var`, `/etc`) is the system's, not one an agent made, and is left
+    /// out, so those paths keep the names the rules know.
+    fn links(&mut self, targets: &[String], place: &Place) {
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let roots = place.root.iter().chain(place.extra.iter());
+        for t in targets.iter().chain(roots) {
+            if !t.starts_with('/') || t.contains(['$', '`']) {
+                continue;
+            }
+            let mut prefix = PathBuf::from("/");
+            for part in Path::new(t).components().skip(1) {
+                prefix.push(part);
+                let Ok(meta) = fs::symlink_metadata(&prefix) else {
+                    break;
+                };
+                if !meta.file_type().is_symlink() || system_owned(&meta) {
+                    continue;
+                }
+                let link = prefix.display().to_string();
+                if seen.len() >= MAX_LINKS || !seen.insert(link.clone()) {
+                    continue;
+                }
+                if let Ok(real) = fs::canonicalize(&prefix) {
+                    self.fields.push((
+                        format!("{}{link}", extract::FS_LINK),
+                        real.display().to_string(),
+                    ));
+                }
+            }
+        }
     }
 
     /// The approval key: the call binding when no script runs; otherwise it
@@ -155,8 +192,9 @@ impl Place {
     }
 }
 
-/// Read the scripts a call runs. Never fails: what cannot be read is
-/// recorded as `unread:<why>`, for the rules to decide.
+/// Read the scripts a call runs, and find the symlinks on the paths it and
+/// they delete (doc 26 V9). Never fails: what cannot be read is recorded as
+/// `unread:<why>`, for the rules to decide.
 #[must_use]
 pub fn collect(
     engine: &Engine,
@@ -172,6 +210,7 @@ pub fn collect(
         home: Some(&place.home),
         workspace: place.root.as_deref(),
         extra_roots: &extra,
+        links: &[],
     };
     let (_, facts) = engine
         .bundle()
@@ -191,7 +230,9 @@ pub fn collect(
         )
         .collect();
     let mut out = Collected::default();
+    let mut deletes = strs(&facts, Fact::ShellDeleteTarget);
     if queue.is_empty() {
+        out.links(&deletes, &place);
         return out;
     }
     let mut seen = BTreeSet::new();
@@ -249,6 +290,7 @@ pub fn collect(
             for e in envs.of(&path) {
                 let f = extract::script_with_env(true, &path, &text, &ctx, &e);
                 envs.add(&f);
+                deletes.extend(strs(&f, Fact::ShellDeleteTarget));
                 let found = strs(&f, Fact::ShellScript)
                     .into_iter()
                     .map(|n| (n, false))
@@ -282,6 +324,7 @@ pub fn collect(
     if !out.scripts.is_empty() && env.ci.as_ref().is_some_and(|r| r.network) {
         out.fields.push(("ci.network".into(), "on".into()));
     }
+    out.links(&deletes, &place);
     out
 }
 
@@ -299,6 +342,7 @@ pub fn record_written(out: &ToolOutput, env: &Env, store: &Store) {
         home: Some(&place.home),
         workspace: place.root.as_deref(),
         extra_roots: &extra,
+        links: &[],
     };
     let facts = extract::extract(&spec, &out.args, &ctx, &ExtractLimits::default());
     let session = format!("{}:{}", out.client.name(), out.session);
@@ -449,6 +493,18 @@ fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
 #[cfg(not(unix))]
 fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
     a.len() == b.len()
+}
+
+/// Owned by root: a link the system made, not the agent.
+#[cfg(unix)]
+fn system_owned(m: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    m.uid() == 0
+}
+
+#[cfg(not(unix))]
+fn system_owned(_: &fs::Metadata) -> bool {
+    false
 }
 
 /// Shell or other code: a shell extension or shebang is shell; a known

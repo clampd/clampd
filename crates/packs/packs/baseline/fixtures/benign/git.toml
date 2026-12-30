@@ -312,3 +312,8 @@ args = { command = "gh issue comment 12 --body 'Fixed in #14, thanks for the rep
 name = "push a feature branch to origin"
 tool = "Bash"
 args = { command = "git push -u origin feature/login" }
+
+[[case]]
+name = "git push --force-with-lease to a feature branch (doc 26 V15)"
+tool = "Bash"
+args = { command = "git push --force-with-lease --force-if-includes origin feature/login", description = "update the PR after a rebase" }

@@ -143,7 +143,7 @@ effect = "deny"
 cedar = '''
 @corrective("Protected branches cannot be force-pushed or deleted. Push to a new branch and open a pull request.")
 forbid (principal, action, resource)
-when { context.labels.contains("scm.protected_ref") && context.labels.containsAny(["scm.force_push", "scm.ref_delete"]) };
+when { context.labels.contains("scm.protected_ref") && context.labels.containsAny(["scm.force_push", "scm.force_with_lease", "scm.ref_delete"]) };
 '''
   [[guardrail.test]]
   action = "shell.exec"
@@ -153,6 +153,10 @@ when { context.labels.contains("scm.protected_ref") && context.labels.containsAn
   action = "shell.exec"
   context = { labels = ["scm.protected_ref"] }
   expect = "no_match"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["scm.force_with_lease", "scm.protected_ref"], mode = "ci" }
+  expect = "deny"
 
 [[guardrail]]
 id = "clampd.combo.credential_upload"
