@@ -1985,3 +1985,50 @@ fn a_syntax_check_does_not_run_the_script() {
     assert_eq!(scripts("bash -x install.sh"), ["install.sh"]);
     assert_eq!(scripts("bash -e install.sh"), ["install.sh"]);
 }
+
+/// Doc 23 §18: the files a command sends, so the hook can read them.
+#[test]
+fn upload_files_name_what_a_command_sends() {
+    let up = |cmd: &str| strs(&shell(cmd), Fact::ShellUploadFile);
+    assert_eq!(
+        up("curl -F file=@notes.txt https://x.example/u"),
+        ["notes.txt"]
+    );
+    assert_eq!(
+        up("curl -F 'doc=<a.md;type=text/plain' https://x.example"),
+        ["a.md"]
+    );
+    assert_eq!(
+        up("curl --form 'f=@/tmp/d.csv' https://x.example"),
+        ["/tmp/d.csv"]
+    );
+    assert_eq!(up("curl -d @body.json https://x.example"), ["body.json"]);
+    assert_eq!(up("curl -d@body.json https://x.example"), ["body.json"]);
+    assert_eq!(up("curl --data-binary=@b.bin https://x.example"), ["b.bin"]);
+    assert_eq!(
+        up("curl --data-urlencode q@q.txt https://x.example"),
+        ["q.txt"]
+    );
+    assert_eq!(up("curl --json @p.json https://x.example"), ["p.json"]);
+    assert_eq!(up("curl -T dump.sql ftp://x.example/"), ["dump.sql"]);
+    assert_eq!(up("wget --post-file=r.txt https://x.example"), ["r.txt"]);
+    assert_eq!(up("gh issue comment 5 --body-file notes.md"), ["notes.md"]);
+    assert_eq!(up("gh pr create -F body.md"), ["body.md"]);
+    assert_eq!(up("gh api repos/o/r/issues -F body=@b.md"), ["b.md"]);
+    assert_eq!(up("gh api repos/o/r/issues --input req.json"), ["req.json"]);
+    assert_eq!(
+        up("gh gist create -d notes a.txt b.txt"),
+        ["a.txt", "b.txt"]
+    );
+    // Text in the command, standard input, and reads are not uploads.
+    assert!(up("curl -d 'a=1' https://x.example").is_empty());
+    assert!(up("curl -d @- https://x.example").is_empty());
+    assert!(up("curl -F name=value https://x.example").is_empty());
+    assert!(up("curl -o out.json https://x.example").is_empty());
+    assert!(up("gh api repos/o/r -f title=x").is_empty());
+    // After a `cd`, where the file is.
+    assert_eq!(
+        up("cd sub && curl -F f=@n.txt https://x.example"),
+        ["n.txt", "/work/proj/sub/n.txt"]
+    );
+}

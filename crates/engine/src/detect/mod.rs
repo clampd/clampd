@@ -9,7 +9,7 @@
 mod matcher;
 pub mod redact;
 mod spec;
-mod validators;
+pub(crate) mod validators;
 
 use crate::contracts::decision::{DecodeStep, Severity, SkipReason};
 use crate::contracts::primitives::{ActionClass, Label, RuleId};
@@ -498,6 +498,20 @@ pub(super) struct Lists<'a> {
     pub names: &'a NameLists,
 }
 
+/// What a redact or response detector's match block may hold: the
+/// regexes first, then the checks that apply to each match. Masking and
+/// the response gate read no lists, so they skip `not_in_list`: a listed
+/// test number is masked, and a full scan decides what is withheld.
+const PER_MATCH: [&str; 7] = [
+    "regex",
+    "regex_set",
+    "validator",
+    "not_after",
+    "near",
+    "near_window",
+    "not_in_list",
+];
+
 fn compile_inner(
     sources: &[Source],
     lists: Lists<'_>,
@@ -652,6 +666,17 @@ fn compile_detector(
     }
     let redact = d.tags.iter().any(|t| t == redact::REDACT_TAG);
     let response = matches!(d.phase, PhaseSpec::Response);
+    if let Some(g) = &d.mask_opt_in {
+        if !redact {
+            return Err("mask_opt_in needs tags = [\"redact\"]".into());
+        }
+        if !redact::MASK_OPT_IN.contains(&g.as_str()) {
+            return Err(format!(
+                "mask_opt_in {g:?} is not one of {:?}",
+                redact::MASK_OPT_IN
+            ));
+        }
+    }
     // What a response detector matched is withheld from the agent, so each
     // match needs a position in the text as the agent reads it (doc 23 §16).
     if response && redact {
@@ -674,17 +699,34 @@ fn compile_detector(
                 return Err("mask_as must be a non-empty string".into());
             }
         }
-        // Masking needs each match's position: only plain regexes.
-        if redact && table.keys().any(|k| k != "regex" && k != "regex_set") {
-            return Err("a redact detector's match blocks may only use regex or regex_set".into());
+        // Masking and withholding need each match's position: regexes, and
+        // checks that apply to each match (doc 23 §18).
+        if redact && table.keys().any(|k| !PER_MATCH.contains(&k.as_str())) {
+            return Err(format!(
+                "a redact detector's match blocks may only use {}",
+                PER_MATCH.join(", ")
+            ));
         }
         if response
             && table
                 .keys()
-                .any(|k| k != "regex" && k != "regex_set" && k != "unless")
+                .any(|k| k != "unless" && !PER_MATCH.contains(&k.as_str()))
+        {
+            return Err(format!(
+                "a response detector's match blocks may only use {}, and unless",
+                PER_MATCH.join(", ")
+            ));
+        }
+        // A per-match check applies to the block's `regex` (as `eval`
+        // does), so a mask or a withheld span is a match that passed it.
+        if (redact || response)
+            && table
+                .keys()
+                .any(|k| PER_MATCH.iter().skip(2).any(|p| p == k))
+            && (!table.contains_key("regex") || table.contains_key("regex_set"))
         {
             return Err(
-                "a response detector's match blocks may only use regex or regex_set, and unless"
+                "validator, not_after, near and not_in_list check each match of regex: use regex, not regex_set"
                     .into(),
             );
         }

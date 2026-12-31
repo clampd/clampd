@@ -506,6 +506,204 @@ confidence = "high"
     );
 }
 
+/// One detector per PII validator (doc 23 §18), with the scoped checks
+/// the PII pack uses.
+const PII: &str = r#"
+[[detector]]
+id = "t.card"
+version = 1
+title = "card"
+labels = ["data.pii"]
+severity = "high"
+confidence = "high"
+accept_always_run = true
+  [[detector.match]]
+  regex = '\b(\d{13,16}|\d{4} \d{4} \d{4} \d{4}|3[47]\d{2} \d{6} \d{5})\b'
+  validator = "card"
+  not_after = "."
+[[detector]]
+id = "t.ssn"
+version = 1
+title = "ssn"
+labels = ["data.pii"]
+severity = "high"
+confidence = "medium"
+accept_always_run = true
+  [[detector.match]]
+  regex = '\b\d{3}-\d{2}-\d{4}\b'
+  validator = "ssn"
+  near = '(?i)\bssn\b|social security'
+[[detector]]
+id = "t.ids"
+version = 1
+title = "ids"
+labels = ["data.pii"]
+severity = "high"
+confidence = "high"
+accept_always_run = true
+  [[detector.match]]
+  regex = '\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b'
+  validator = "gstin"
+  [[detector.match]]
+  regex = '\b[1-6]\d{10}\b'
+  validator = "isikukood"
+  near = '(?i)isikukood'
+  [[detector.match]]
+  regex = '\b[2-9]\d{3} ?\d{4} ?\d{4}\b'
+  validator = "aadhaar"
+  near = '(?i)aadhaar'
+  [[detector.match]]
+  regex = '\b[A-Z]{5}\d{4}[A-Z]\b'
+  validator = "pan"
+  near = '(?i)pan[\s_-]*(card|no|number)'
+  [[detector.match]]
+  regex = '\b[A-Z]{2}\d{6}[A-D]\b'
+  validator = "nino"
+  near = '(?i)national insurance|\bnino\b'
+"#;
+
+#[test]
+fn pii_validators_check_digits_shape_and_made_up_numbers() {
+    let c = build(PII);
+    let hit = |t: &str| ids(&c, "egress.send", &text_facts(t));
+    // Cards: Luhn, an issuer prefix with its length, not made up.
+    assert_eq!(hit("card 4242 4242 4242 4242 exp 04/29"), ["t.card"]);
+    assert!(hit("card 4242 4242 4242 4241").is_empty(), "fails Luhn");
+    assert!(
+        hit("id 9242424242424001").is_empty(),
+        "no issuer starts with 9"
+    );
+    assert!(
+        hit("card 4000 0000 0000 0002").is_empty(),
+        "made up: 5 zeros"
+    );
+    assert!(
+        hit("p = 0.4242424242424242").is_empty(),
+        "the digits of a fraction"
+    );
+    assert!(hit("snowflake 581738731934056449").is_empty(), "18 digits");
+    // SSN: range rules and a label word near it.
+    assert_eq!(hit("SSN: 078-05-1120"), ["t.ssn"]);
+    assert!(hit("ticket 078-05-1120").is_empty(), "no label word");
+    assert!(hit("SSN: 666-05-1120").is_empty(), "area 666");
+    assert!(hit("SSN: 111-11-1111").is_empty(), "made up");
+    let far = format!("SSN below{}078-05-1120", " ".repeat(200));
+    assert!(hit(&far).is_empty(), "label word too far away");
+    // GSTIN: mod-36 check and a PAN inside.
+    assert_eq!(hit("GSTIN 27AAPFU0939F1ZV"), ["t.ids"]);
+    assert!(
+        hit("GSTIN 27AAPFU0939F1ZW").is_empty(),
+        "bad check character"
+    );
+    // isikukood: birth date and check digit.
+    assert_eq!(hit("isikukood 49403136526"), ["t.ids"]);
+    assert!(hit("isikukood 49413136526").is_empty(), "month 14");
+    assert!(hit("isikukood 49403136527").is_empty(), "bad check digit");
+    // Aadhaar: Verhoeff, not the sandbox range.
+    assert_eq!(hit("aadhaar 2341 2341 2346"), ["t.ids"]);
+    assert!(hit("aadhaar 2341 2341 2345").is_empty(), "fails Verhoeff");
+    assert!(hit("aadhaar 999941057058").is_empty(), "UIDAI sandbox");
+    // PAN: holder type; NINO: prefix and suffix rules.
+    assert_eq!(hit("pan card AAPFU0939F"), ["t.ids"]);
+    assert!(hit("pan card AAPXU0939F").is_empty(), "X is no holder type");
+    // No documented NINO passes the checks (HMRC's example has a Q
+    // prefix and a counting run), so only rejections are tested here.
+    assert!(
+        hit("national insurance QQ123456C").is_empty(),
+        "HMRC's example"
+    );
+    assert!(
+        hit("national insurance AB123456C").is_empty(),
+        "made up: a counting run"
+    );
+    assert!(hit("national insurance GB103759A").is_empty(), "GB prefix");
+    // IBAN: the registry length now.
+    let iban = build(
+        r#"
+[[detector]]
+id = "t.iban"
+version = 1
+title = "IBAN"
+labels = ["data.pii"]
+severity = "high"
+confidence = "high"
+accept_always_run = true
+  [[detector.match]]
+  regex = '\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b'
+  validator = "iban"
+"#,
+    );
+    assert_eq!(
+        ids(&iban, "egress.send", &text_facts("EE382200221020145685")),
+        ["t.iban"]
+    );
+    assert!(
+        ids(&iban, "egress.send", &text_facts("EE3822002210201456851")).is_empty(),
+        "EE IBANs have 20 characters"
+    );
+}
+
+#[test]
+fn not_in_list_skips_test_numbers_in_list_form() {
+    use clampd_engine::detect::{NameList, NameLists};
+    use std::sync::Arc;
+    let mut names = NameLists::new();
+    names.insert(
+        "t.test_numbers".into(),
+        Arc::new(NameList::new(vec![Arc::from(
+            "card:4242424242424242\nssn:078051120\n",
+        )])),
+    );
+    let src = [Source {
+        name: "test.toml".into(),
+        toml: PII
+            .replace(
+                "  not_after = \".\"",
+                "  not_after = \".\"\n  not_in_list = \"t.test_numbers\"",
+            )
+            .replace(
+                "  validator = \"ssn\"",
+                "  validator = \"ssn\"\n  not_in_list = \"t.test_numbers\"",
+            ),
+    }];
+    let c = compile_with(
+        &src,
+        CompileOptions {
+            name_lists: names,
+            ..CompileOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e:#?}"));
+    let hit = |t: &str| ids(&c, "egress.send", &text_facts(t));
+    assert!(
+        hit("card 4242 4242 4242 4242").is_empty(),
+        "listed, spaces ignored"
+    );
+    assert!(hit("SSN 078-05-1120").is_empty(), "listed, dashes ignored");
+    assert_eq!(hit("card 5105 1051 0510 5100"), ["t.card"]);
+}
+
+#[test]
+fn scoped_check_options_are_checked_at_compile() {
+    let err = |extra: &str| {
+        let src = [Source {
+            name: "t.toml".into(),
+            toml: format!(
+                "[[detector]]\nid = \"t.x\"\nversion = 1\ntitle = \"x\"\nlabels = [\"x\"]\nseverity = \"low\"\nconfidence = \"low\"\naccept_always_run = true\n  [[detector.match]]\n  regex = '\\d{{9}}'\n  {extra}\n"
+            ),
+        }];
+        match compile(&src) {
+            Ok(_) => panic!("expected an error for {extra}"),
+            Err(e) => format!("{e:?}"),
+        }
+    };
+    assert!(err("validator = \"luhnn\"").contains("unknown validator"));
+    assert!(err("near_window = 10").contains("near_window needs near"));
+    assert!(err("near = 'x'\n  near_window = 5000").contains("near_window must be"));
+    assert!(err("validator = \"luhn\"\n  not_in_list = \"x\"").contains("list form"));
+    assert!(err("validator = \"card\"\n  not_in_list = \"x\"").contains("no name list"));
+}
+
 /// 40 distinct alphanumerics, built at run time so the source holds no
 /// key-shaped literal (secret scanners).
 fn mixed_token() -> String {

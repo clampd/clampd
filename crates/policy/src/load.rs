@@ -352,6 +352,13 @@ impl Policy {
             })
             .unwrap_or(false)
     }
+
+    /// The opt-in masking groups the profile's `[masking]` turns on
+    /// (doc 23 §5.5).
+    #[must_use]
+    pub fn masking(&self) -> Vec<String> {
+        clampd_engine::bundle::masking(&self.profile.toml)
+    }
 }
 
 /// Pack directories under `.clampd/packs/`: those holding a `pack.toml`,

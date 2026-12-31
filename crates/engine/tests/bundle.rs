@@ -594,7 +594,25 @@ fn name_lists_merge_and_check_entries() {
         names_match(&lists, "name_in_list = \"acme.popular\"", "npm:left-pad"),
         Ok(true)
     );
+    // PII test numbers (doc 23 §18) load in their list form.
+    let pii = "[[name_list]]\nid = \"acme.tests\"\nnames = '''\ncard:4242424242424242\niban:DE89370400440532013000\nssn:078051120\n'''\n";
+    assert_eq!(
+        names_match(
+            &[("lists/t.toml", pii)],
+            "name_in_list = \"acme.tests\"",
+            "card:4242424242424242"
+        ),
+        Ok(true)
+    );
     for (text, want) in [
+        (
+            "[[name_list]]\nid = \"acme.popular\"\nnames = \"card:4242 4242 4242 4242\"\n",
+            "without spaces or dashes, in upper case",
+        ),
+        (
+            "[[name_list]]\nid = \"acme.popular\"\nnames = \"iban:de89370400440532013000\"\n",
+            "without spaces or dashes, in upper case",
+        ),
         (
             "[[name_list]]\nid = \"acme.popular\"\nnames = \"npm:Lodash\"\n",
             "is not a normalised npm name",

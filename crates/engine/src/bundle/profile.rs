@@ -75,6 +75,8 @@ pub struct Profile {
     /// `[profile] packs`: built-in packs to load besides the default ones
     /// (doc 23 D1). The loader adds them; the compile checks each is loaded.
     pub packs: Vec<String>,
+    /// `[masking]`: the opt-in masking groups turned on (doc 23 §5.5).
+    pub masking: Vec<String>,
 }
 
 /// `[tiers]` (doc 10 §10, OI-59): labels added to the baseline's tier sets.
@@ -178,6 +180,7 @@ impl Profile {
             tiers: Tiers::default(),
             containment: ContainmentConfig::default(),
             packs: Vec::new(),
+            masking: Vec::new(),
         }
     }
 
@@ -217,6 +220,39 @@ struct File {
     limits: Option<LimitsSpec>,
     tiers: Option<Tiers>,
     containment: Option<ContainmentSpec>,
+    masking: Option<MaskingSpec>,
+}
+
+/// `[masking]`: opt-in masking groups (`redact` detectors with
+/// `mask_opt_in`).
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct MaskingSpec {
+    #[serde(default)]
+    pii: bool,
+}
+
+impl MaskingSpec {
+    fn groups(&self) -> Vec<String> {
+        [("pii", self.pii)]
+            .iter()
+            .filter(|(_, on)| *on)
+            .map(|(g, _)| (*g).to_owned())
+            .collect()
+    }
+}
+
+/// The masking groups a profile's `[masking]` turns on, read without
+/// compiling the profile: what the hook's masking path uses. A profile
+/// that does not parse turns none on (its compile reports why).
+#[must_use]
+pub fn masking(text: &str) -> Vec<String> {
+    text.parse::<toml::Table>()
+        .ok()
+        .and_then(|t| t.get("masking").cloned())
+        .and_then(|m| m.try_into::<MaskingSpec>().ok())
+        .map(|m| m.groups())
+        .unwrap_or_default()
 }
 
 #[derive(Deserialize)]
@@ -388,6 +424,7 @@ pub(crate) fn parse(text: &str, taxonomy: &Taxonomy) -> Result<Profile, String> 
         }
     }
     p.packs = spec.packs;
+    p.masking = file.masking.unwrap_or_default().groups();
     match spec.enforce.as_deref() {
         None | Some("enforce") => p.enforce = EnforceMode::Enforce,
         Some("observe") => p.enforce = EnforceMode::Observe,

@@ -21,7 +21,7 @@ use crate::session::{self, SessionRules};
 pub use exceptions::{Exception, Exceptions};
 pub use extractors::Extractors;
 pub use manifest::{ENGINE_VERSION, Manifest, PackStatus};
-pub use profile::{LIMIT_RANGES, Posture, Profile, Tiers};
+pub use profile::{LIMIT_RANGES, Posture, Profile, Tiers, masking};
 pub use tools::{CLIENTS, ToolMap};
 
 use crate::contracts::primitives::ActionClass;

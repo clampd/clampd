@@ -1,0 +1,5 @@
+# Documented test numbers the PII detectors skip (doc 23 §18).
+
+[[name_list]]
+id = "clampd.pii_test_numbers"
+file = "test_numbers.txt"

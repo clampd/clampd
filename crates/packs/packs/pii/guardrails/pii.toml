@@ -1,0 +1,92 @@
+# Personal data sent out of the machine (doc 23 §18): the forms of
+# `combos.toml`'s secret rules, for `data.pii`. Held on a laptop and refused
+# unattended, unless the host is approved. Writing and reading it is not
+# checked. In this pack, not the baseline, so it can be turned off alone.
+
+[[guardrail]]
+id = "clampd.pii.upload"
+title = "Personal data uploaded in the same call"
+effect = "deny"
+cedar = '''
+@corrective("The upload carries what looks like personal data (a card number, an IBAN or a national id). If it is test data, use a documented test number, or ask the user to add an exception for this host.")
+forbid (principal, action, resource)
+when { context.labels.contains("data.pii") && context.labels.contains("egress.upload") && ["ci", "server"].contains(context.mode) };
+'''
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["data.pii", "egress.upload"], mode = "ci" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "shell.exec"
+  context = { labels = ["egress.upload"], mode = "ci" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.pii.to_exfil"
+title = "Personal data sent to an exfiltration service"
+effect = "deny"
+cedar = '''
+forbid (principal, action, resource)
+when { context.labels.contains("data.pii") && context.labels.containsAny(["egress.exfil_service", "egress.dns_tunnel"]) };
+'''
+  [[guardrail.test]]
+  action = "net.http"
+  context = { labels = ["data.pii", "egress.exfil_service"], mode = "laptop_dev" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "net.http"
+  context = { labels = ["data.pii"], mode = "laptop_dev" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.pii.out_attended"
+title = "Personal data sent to a host that is not approved: ask"
+effect = "hold"
+cedar = '''
+@approval("agent-owner") @sod("false") @expires("15m")
+@corrective("The request carries what looks like personal data (a card number, an IBAN or a national id) to a host that is not on the approved list. Ask the user, or have them add the host.")
+forbid (principal, action, resource)
+when { context.labels.contains("data.pii") && ["laptop_dev", "managed"].contains(context.mode)
+  && (action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action in Clampd::Action::"browser" || action == Clampd::Action::"email.send" || action == Clampd::Action::"scm.push" || action == Clampd::Action::"scm.comment" || context.labels.contains("scm.post") || (action in Clampd::Action::"shell" && resource is Clampd::Host))
+  && !(resource is Clampd::Host && resource has approved && resource.approved) };
+'''
+  [[guardrail.test]]
+  action = "net.http"
+  resource = { host = "paste.example" }
+  context = { labels = ["data.pii"], mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "fs.write"
+  context = { labels = ["data.pii"], mode = "laptop_dev" }
+  expect = "no_match"
+  [[guardrail.test]]
+  action = "net.http"
+  resource = { host = "pay.example" }
+  hosts = [{ name = "pay.example", approved = true, internal = false }]
+  context = { labels = ["data.pii"], mode = "laptop_dev" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.pii.out_unattended"
+title = "Personal data sent to a host that is not approved: refuse"
+effect = "deny"
+cedar = '''
+@corrective("The request carries what looks like personal data (a card number, an IBAN or a national id) to a host that is not on the approved list.")
+forbid (principal, action, resource)
+when { context.labels.contains("data.pii") && ["ci", "server"].contains(context.mode)
+  && (action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action in Clampd::Action::"browser" || action == Clampd::Action::"email.send" || action == Clampd::Action::"scm.push" || action == Clampd::Action::"scm.comment" || context.labels.contains("scm.post") || (action in Clampd::Action::"shell" && resource is Clampd::Host))
+  && !(resource is Clampd::Host && resource has approved && resource.approved) };
+'''
+  [[guardrail.test]]
+  action = "net.http"
+  resource = { host = "paste.example" }
+  context = { labels = ["data.pii"], mode = "ci" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "scm.comment"
+  context = { labels = ["data.pii"], mode = "ci" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "fs.write"
+  context = { labels = ["data.pii"], mode = "ci" }
+  expect = "no_match"

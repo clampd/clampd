@@ -1,0 +1,13 @@
+# A query that reads personal-data columns, then data sent out (doc 23
+# §18): the baseline's dump-then-egress sequence, so its guardrails (hold on
+# a laptop, refuse unattended) apply.
+
+[[sequence]]
+id = "clampd.pii.seq.query_then_egress"
+label = "sequence.dump_then_egress"
+steps = [
+  { labels_any = ["data.pii_query"] },
+  { labels_any = ["egress.upload", "egress.exfil_service", "egress.dns_tunnel"] },
+]
+within = { calls = 20, time = "30m" }
+count = ["allow", "allow_with_obligations"]   # as the baseline's: a held read did not run

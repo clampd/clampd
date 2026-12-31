@@ -5,8 +5,11 @@
 //! says what a match is (default: the detector's title). Only these
 //! detectors are compiled, so masking a tool's output costs a few
 //! milliseconds where a full bundle compile would cost twenty. The normal
-//! compile checks that a `redact` detector's blocks are plain regexes, so a
-//! mask never depends on a condition it cannot check per match.
+//! compile checks that a `redact` detector's blocks are regexes and checks
+//! that apply to each match (`validator`, `not_after`, `near`), so a mask
+//! never depends on a condition it cannot check per match. Masking reads
+//! no lists (`not_in_list` is skipped), so a test number is masked like
+//! any other.
 //!
 //! The regexes of `phase = "response"` detectors are a first check: only
 //! output one of them matches needs the whole policy, which decides with
@@ -14,26 +17,36 @@
 //! literal prefilter and compile only when their literals are in the text,
 //! so output with none of their words costs no regex compile.
 
-use super::Prefilter;
-use super::matcher::{LazyRegex, build_regex};
+use super::matcher::{LazyRegex, Scoped, build_regex};
+use super::spec::Conditions;
 use super::spec::{File, PhaseSpec};
+use super::{HostLists, Lists, NameLists, Prefilter};
 use crate::pack::{CompileError, Source};
 use regex::bytes::Regex;
+use std::sync::Arc;
 
 /// The tag that makes a detector's patterns mask text.
 pub const REDACT_TAG: &str = "redact";
+
+/// Masking groups a profile turns on in `[masking]` (doc 23 §5.5): a
+/// `redact` detector with `mask_opt_in` masks only when its group is on.
+pub const MASK_OPT_IN: [&str; 1] = ["pii"];
 
 struct Pattern {
     re: Regex,
     mask: String,
     detector: String,
+    /// The block's per-match checks (`validator`, `not_after`, `near`):
+    /// a match that fails them is not masked (doc 23 §18).
+    scoped: Option<Arc<Scoped>>,
 }
 
 /// The compiled masking patterns of a set of detector sources, and the
 /// response detectors' regexes.
 pub struct Redactor {
     patterns: Vec<Pattern>,
-    response: Vec<LazyRegex>,
+    /// Each response detector's regexes, with the block's per-match checks.
+    response: Vec<(LazyRegex, Option<Arc<Scoped>>)>,
     prefilter: Prefilter,
 }
 
@@ -58,14 +71,22 @@ pub struct Masked {
 
 impl Redactor {
     /// Compile the `redact` detectors of these sources, and the regexes of
-    /// the response detectors. Other detectors are only parsed.
+    /// the response detectors. Other detectors are only parsed. A detector
+    /// with `mask_opt_in` is left out unless `opted_in` names its group
+    /// (the profile's `[masking]`).
     ///
     /// # Errors
     /// A source that is not valid TOML, or a pattern that does not compile.
-    pub fn compile(sources: &[Source]) -> Result<Self, Vec<CompileError>> {
+    pub fn compile(sources: &[Source], opted_in: &[String]) -> Result<Self, Vec<CompileError>> {
         let mut patterns = Vec::new();
         let mut response = Vec::new();
         let mut errors = Vec::new();
+        // Masking reads no lists: `not_in_list` is removed below.
+        let (hosts, names) = (HostLists::new(), NameLists::new());
+        let lists = Lists {
+            hosts: &hosts,
+            names: &names,
+        };
         for src in sources {
             let file: File = match toml::from_str(&src.toml) {
                 Ok(f) => f,
@@ -79,7 +100,8 @@ impl Redactor {
                 }
             };
             for d in &file.detector {
-                let redact = d.tags.iter().any(|t| t == REDACT_TAG);
+                let redact = d.tags.iter().any(|t| t == REDACT_TAG)
+                    && d.mask_opt_in.as_ref().is_none_or(|g| opted_in.contains(g));
                 let respond = matches!(d.phase, PhaseSpec::Response);
                 if !redact && !respond {
                     continue;
@@ -89,6 +111,31 @@ impl Redactor {
                         .get("mask_as")
                         .and_then(toml::Value::as_str)
                         .unwrap_or(&d.title);
+                    let scoped = if redact || respond {
+                        let mut t = table.clone();
+                        t.remove("mask_as");
+                        t.remove("unless");
+                        // No lists here (see the module doc).
+                        t.remove("not_in_list");
+                        match toml::Value::Table(t)
+                            .try_into::<Conditions>()
+                            .map_err(|e| e.to_string())
+                            .and_then(|c| Scoped::compile(&c, d.unicode, lists, true))
+                        {
+                            Ok(s) if s.is_empty() => None,
+                            Ok(s) => Some(Arc::new(s)),
+                            Err(e) => {
+                                errors.push(CompileError {
+                                    source: src.name.clone(),
+                                    rule: Some(d.id.clone()),
+                                    message: e,
+                                });
+                                continue;
+                            }
+                        }
+                    } else {
+                        None
+                    };
                     let mut regexes: Vec<&str> = Vec::new();
                     if let Some(r) = table.get("regex").and_then(toml::Value::as_str) {
                         regexes.push(r);
@@ -101,7 +148,7 @@ impl Redactor {
                             // Checked when the whole policy compiles; here
                             // compiled on first use only.
                             if let Ok(re) = LazyRegex::new(r, d.unicode, true) {
-                                response.push(re);
+                                response.push((re, scoped.clone()));
                             }
                             continue;
                         }
@@ -110,6 +157,7 @@ impl Redactor {
                                 re,
                                 mask: mask.to_owned(),
                                 detector: d.id.clone(),
+                                scoped: scoped.clone(),
                             }),
                             Err(e) => errors.push(CompileError {
                                 source: src.name.clone(),
@@ -125,7 +173,7 @@ impl Redactor {
             let prefilter = Prefilter::new(
                 &response
                     .iter()
-                    .map(|r| vec![r.literals()])
+                    .map(|(r, _)| vec![r.literals()])
                     .collect::<Vec<_>>(),
             );
             Ok(Self {
@@ -152,7 +200,16 @@ impl Redactor {
         self.response
             .iter()
             .zip(candidates)
-            .any(|(re, candidate)| candidate && re.is_match(text))
+            .any(|((re, scoped), candidate)| {
+                candidate
+                    && match scoped {
+                        None => re.is_match(text),
+                        Some(s) => re.get().is_some_and(|r| {
+                            r.find_iter(text.as_bytes())
+                                .any(|m| s.check(text, m.start(), m.end()))
+                        }),
+                    }
+            })
     }
 
     /// Replace every match with `«masked: <kind>»`. Overlapping matches are
@@ -162,7 +219,11 @@ impl Redactor {
         let mut spans: Vec<(usize, usize, usize)> = Vec::new();
         for (i, p) in self.patterns.iter().enumerate() {
             for m in p.re.find_iter(text.as_bytes()) {
-                if m.end() > m.start() {
+                if m.end() > m.start()
+                    && p.scoped
+                        .as_ref()
+                        .is_none_or(|s| s.check(text, m.start(), m.end()))
+                {
                     spans.push((m.start(), m.end(), i));
                 }
             }

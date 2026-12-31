@@ -1,5 +1,6 @@
 //! Matchers and the literals the prefilter needs from them (doc 01 §6.2–6.3).
 
+use super::redact;
 use super::spec::Conditions;
 use super::validators;
 use super::{Lists, NameList};
@@ -18,6 +19,10 @@ const MIN_REGEX_LITERAL: usize = 3;
 const LITERAL_LIMIT: usize = 64;
 /// Regex matches checked by a match-scoped validator or entropy test.
 const MAX_SCOPED_MATCHES: usize = 64;
+/// Bytes on each side of a match that `near` searches, by default.
+const NEAR_WINDOW: usize = 80;
+/// The widest `near_window` a detector may set.
+const MAX_NEAR_WINDOW: usize = 1024;
 const REGEX_SIZE_LIMIT: usize = 4 << 20;
 const REGEX_NEST_LIMIT: u32 = 64;
 
@@ -61,7 +66,7 @@ impl LazyRegex {
         })
     }
 
-    fn get(&self) -> Option<&Regex> {
+    pub(super) fn get(&self) -> Option<&Regex> {
         // Validated at compile time; `None` only if a cached bundle was corrupted.
         self.cell
             .get_or_init(|| build_regex(&self.src, self.unicode).ok())
@@ -136,14 +141,61 @@ pub(super) enum Validator {
     Luhn,
     Iban,
     AwsAccessKeyId,
+    Card,
+    Gstin,
+    Isikukood,
+    Aadhaar,
+    Pan,
+    Nino,
+    Ssn,
 }
 
 impl Validator {
+    fn parse(name: &str) -> Result<Self, String> {
+        Ok(match name {
+            "luhn" => Self::Luhn,
+            "iban" => Self::Iban,
+            "aws_access_key_id" => Self::AwsAccessKeyId,
+            "card" => Self::Card,
+            "gstin" => Self::Gstin,
+            "isikukood" => Self::Isikukood,
+            "aadhaar" => Self::Aadhaar,
+            "pan" => Self::Pan,
+            "nino" => Self::Nino,
+            "ssn" => Self::Ssn,
+            other => return Err(format!("unknown validator {other:?}")),
+        })
+    }
+
+    /// The name a test list's entries carry (`card:…`), if it has one.
+    fn kind(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Iban => "iban",
+            Self::Card => "card",
+            Self::Gstin => "gstin",
+            Self::Isikukood => "isikukood",
+            Self::Aadhaar => "aadhaar",
+            Self::Pan => "pan",
+            Self::Nino => "nino",
+            Self::Ssn => "ssn",
+            Self::Luhn | Self::AwsAccessKeyId => return None,
+        })
+    }
+
     fn check(self, s: &str) -> bool {
         match self {
             Self::Luhn => validators::luhn(s),
-            Self::Iban => validators::iban(s),
+            Self::Iban => {
+                validators::iban(s) && !validators::made_up(s.get(4..).unwrap_or_default())
+            }
             Self::AwsAccessKeyId => validators::aws_access_key_id(s),
+            Self::Card => validators::card(s),
+            Self::Gstin => validators::gstin(s),
+            Self::Isikukood => validators::isikukood(s),
+            Self::Aadhaar => validators::aadhaar(s),
+            Self::Pan => validators::pan(s),
+            Self::Nino => validators::nino(s),
+            Self::Ssn => validators::ssn(s),
         }
     }
 }
@@ -380,21 +432,107 @@ fn num(v: Val<'_>) -> Option<i64> {
 }
 
 /// Conditions that, with a `regex` in the same block, apply to each match.
-struct Scoped {
+pub(super) struct Scoped {
     validator: Option<Validator>,
     entropy_gt: Option<f64>,
+    /// Characters that may not come right before the match (`.` for the
+    /// digits of a decimal fraction, doc 23 §18).
+    not_after: Vec<char>,
+    /// A regex that must match within `near_window` bytes of the match.
+    near: Option<LazyRegex>,
+    near_window: usize,
+    /// A test list the match, in the validator's list form, is not on.
+    not_in: Option<Arc<NameList>>,
 }
 
 impl Scoped {
-    fn is_empty(&self) -> bool {
-        self.validator.is_none() && self.entropy_gt.is_none()
+    /// The scoped conditions of a block: `validator`, `entropy_gt`,
+    /// `not_after`, `near`, `near_window` and `not_in_list`.
+    pub(super) fn compile(
+        c: &Conditions,
+        unicode: bool,
+        lists: Lists<'_>,
+        verified: bool,
+    ) -> Result<Self, String> {
+        let validator = c.validator.as_deref().map(Validator::parse).transpose()?;
+        if let Some(e) = c.entropy_gt
+            && !(0.0..=8.0).contains(&e)
+        {
+            return Err(format!("entropy_gt {e} is outside 0..=8"));
+        }
+        let near_window = c.near_window.unwrap_or(NEAR_WINDOW);
+        if c.near_window.is_some() && c.near.is_none() {
+            return Err("near_window needs near".into());
+        }
+        if near_window == 0 || near_window > MAX_NEAR_WINDOW {
+            return Err(format!("near_window must be 1 to {MAX_NEAR_WINDOW} bytes"));
+        }
+        let not_in = match &c.not_in_list {
+            None => None,
+            Some(id) => {
+                if validator.and_then(Validator::kind).is_none() {
+                    return Err("not_in_list needs a validator with a list form (card, iban, gstin, isikukood, aadhaar, pan, nino, ssn)".into());
+                }
+                Some(Arc::clone(lists.names.get(id).ok_or_else(|| {
+                    format!("not_in_list: no name list {id:?} in the bundle")
+                })?))
+            }
+        };
+        Ok(Self {
+            validator,
+            entropy_gt: c.entropy_gt,
+            not_after: c.not_after.as_deref().unwrap_or_default().chars().collect(),
+            near: c
+                .near
+                .as_deref()
+                .map(|r| LazyRegex::new(r, unicode, verified))
+                .transpose()?,
+            near_window,
+            not_in,
+        })
     }
 
-    fn check(&self, s: &str) -> bool {
-        self.validator.is_none_or(|v| v.check(s))
-            && self
+    pub(super) fn is_empty(&self) -> bool {
+        self.validator.is_none()
+            && self.entropy_gt.is_none()
+            && self.not_after.is_empty()
+            && self.near.is_none()
+            && self.not_in.is_none()
+    }
+
+    /// Whether the match `t[start..end]` passes every scoped condition.
+    pub(super) fn check(&self, t: &str, start: usize, end: usize) -> bool {
+        let Some(s) = t.get(start..end) else {
+            return false;
+        };
+        if self
+            .not_after
+            .iter()
+            .any(|c| t.get(..start).is_some_and(|b| b.ends_with(*c)))
+        {
+            return false;
+        }
+        if !self.validator.is_none_or(|v| v.check(s))
+            || !self
                 .entropy_gt
                 .is_none_or(|e| shannon_entropy(s.as_bytes()) > e)
+        {
+            return false;
+        }
+        if let (Some(list), Some(form)) = (
+            &self.not_in,
+            self.validator
+                .and_then(Validator::kind)
+                .and_then(|k| validators::list_form(k, s)),
+        ) && list.contains(&form)
+        {
+            return false;
+        }
+        self.near.as_ref().is_none_or(|re| {
+            let from = redact::floor(t, start.saturating_sub(self.near_window));
+            let to = redact::ceil(t, end.saturating_add(self.near_window).min(t.len()));
+            t.get(from..to).is_some_and(|w| re.is_match(w))
+        })
     }
 }
 
@@ -411,6 +549,7 @@ impl AllOf {
         lists: Lists<'_>,
         verified: bool,
     ) -> Result<Self, String> {
+        let scoped = Scoped::compile(&c, unicode, lists, verified)?;
         let case_sensitive = c.case_sensitive.unwrap_or(false);
         let mut conds = Vec::new();
         if let Some(r) = c.regex {
@@ -504,25 +643,7 @@ impl AllOf {
         if let Some(b) = c.is {
             conds.push(Cond::Is(b));
         }
-        let validator = match c.validator.as_deref() {
-            None => None,
-            Some("luhn") => Some(Validator::Luhn),
-            Some("iban") => Some(Validator::Iban),
-            Some("aws_access_key_id") => Some(Validator::AwsAccessKeyId),
-            Some(other) => return Err(format!("unknown validator {other:?}")),
-        };
-        if let Some(e) = c.entropy_gt
-            && !(0.0..=8.0).contains(&e)
-        {
-            return Err(format!("entropy_gt {e} is outside 0..=8"));
-        }
-        Ok(Self {
-            conds,
-            scoped: Scoped {
-                validator,
-                entropy_gt: c.entropy_gt,
-            },
-        })
+        Ok(Self { conds, scoped })
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -553,24 +674,32 @@ impl AllOf {
             Some(re) => re
                 .find_iter(t.as_bytes())
                 .take(MAX_SCOPED_MATCHES)
-                .any(|m| std::str::from_utf8(m.as_bytes()).is_ok_and(|s| self.scoped.check(s))),
-            None => self.scoped.check(t),
+                .any(|m| self.scoped.check(t, m.start(), m.end())),
+            None => self.scoped.check(t, 0, t.len()),
         }
     }
 
     /// The byte ranges of this block's regex matches in `t`, empty matches
     /// left out: what a response detector withholds (doc 23 §16).
+    /// A match of the block's first `regex` must pass the scoped checks,
+    /// as in `eval`.
     pub(super) fn spans(&self, t: &str, out: &mut Vec<(usize, usize)>) {
+        let mut first_regex = true;
         for c in &self.conds {
-            let regexes = match c {
-                Cond::Regex(r) => std::slice::from_ref(r),
-                Cond::RegexSet(rs) => rs.as_slice(),
+            let (regexes, scoped) = match c {
+                Cond::Regex(r) => {
+                    let scoped = first_regex && !self.scoped.is_empty();
+                    first_regex = false;
+                    (std::slice::from_ref(r), scoped)
+                }
+                Cond::RegexSet(rs) => (rs.as_slice(), false),
                 _ => continue,
             };
             for re in regexes.iter().filter_map(LazyRegex::get) {
                 out.extend(
                     re.find_iter(t.as_bytes())
                         .filter(|m| m.end() > m.start())
+                        .filter(|m| !scoped || self.scoped.check(t, m.start(), m.end()))
                         .map(|m| (m.start(), m.end())),
                 );
             }

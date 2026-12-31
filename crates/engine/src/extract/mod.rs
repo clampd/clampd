@@ -103,6 +103,14 @@ pub enum Fact {
     /// The hook reads it when it exists and skips it when it does not:
     /// where `cd` goes is `shell.script`.
     ShellScriptMaybe,
+    /// A file whose content the command sends (doc 23 §18): `curl -d @f`,
+    /// `--data-binary @f`, `--data-urlencode name@f`, `--json @f`,
+    /// `-F name=@f` or `name=<f`, `-T f`; `wget --post-file f` and
+    /// `--body-file f`; `gh … --body-file f` (`-F f` for issues and pull
+    /// requests), `gh api --input f` and `-F name=@f`, and the files of
+    /// `gh gist create`. The hook reads it and sends its text as
+    /// `upload.file:<path>`, which the `text` detectors search.
+    ShellUploadFile,
     /// What the hook found about a script a call runs (doc 22 §4), from the
     /// text field `script.state`: `known`, `modified_after_check`,
     /// `unknown_origin`, `written_then_run`, or `unread:<why>`.
@@ -186,6 +194,7 @@ impl Fact {
         Self::ShellCode,
         Self::ShellScript,
         Self::ShellScriptMaybe,
+        Self::ShellUploadFile,
         Self::ScriptState,
         Self::CiNetwork,
         Self::FsPath,
@@ -232,6 +241,7 @@ impl Fact {
             Self::ShellCode => "shell.code[*]",
             Self::ShellScript => "shell.script[*]",
             Self::ShellScriptMaybe => "shell.script_maybe[*]",
+            Self::ShellUploadFile => "shell.upload_file[*]",
             Self::ScriptState => "script.state[*]",
             Self::CiNetwork => "ci.network",
             Self::FsPath => "fs.path[*]",
@@ -449,6 +459,7 @@ impl Parser {
                 F::ShellCode,
                 F::ShellScript,
                 F::ShellScriptMaybe,
+                F::ShellUploadFile,
                 F::FsPath,
                 F::FsInWorkspace,
                 F::FsControl,
@@ -550,6 +561,11 @@ impl Default for ExtractLimits {
 pub const SCRIPT_SHELL: &str = "script.shell:";
 /// A non-shell script (Python, Node, Perl, …): checked as `shell.code`.
 pub const SCRIPT_CODE: &str = "script.code:";
+
+/// The text-field prefix for a file a command sends (`shell.upload_file`,
+/// doc 23 §18): the hook reads it and sends its text under this prefix and
+/// the path. It is a `text` fact, so every `text` detector searches it.
+pub const UPLOAD_FILE: &str = "upload.file:";
 
 /// The text-field prefix for a symlink (doc 26 V9): `fs.link:<path>`, with
 /// the link's real path as the text. The hook sends one for each link on

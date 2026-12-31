@@ -1780,6 +1780,9 @@ fn decide_call(
     if !scripts.scripts.is_empty() {
         meta.insert("scripts".into(), scripts.evidence());
     }
+    if !scripts.uploads.is_empty() {
+        meta.insert("uploads".into(), scripts.upload_evidence());
+    }
     meta.insert(
         "dec".into(),
         serde_json::to_value(decision.id).unwrap_or(Value::Null),

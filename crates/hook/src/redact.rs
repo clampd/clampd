@@ -364,13 +364,13 @@ fn record_fails(local: &Local, env: &Env, client: Client, fails: &[Fail]) {
 /// The built-in packs' `redact` detectors, the CI pack included: what the
 /// CI proxy searches request bodies to GitHub with (doc 16 §11.3a). No user
 /// or repository layer: in network mode those are files the agent can
-/// change.
+/// change. So no opt-in masking group is on.
 #[must_use]
 pub fn builtin_redactor() -> Option<Redactor> {
     workspace::policy(&[], true)
         .sources(None)
         .ok()
-        .and_then(|s| Redactor::compile(&s.detectors).ok())
+        .and_then(|s| Redactor::compile(&s.detectors, &[]).ok())
 }
 
 /// The `redact` detectors of the user's policy and a trusted repository's,
@@ -411,9 +411,11 @@ fn redactor(
         } else {
             "use_builtin_packs"
         };
-        let compiled = workspace::policy(cand, env.ci.is_some())
+        let policy = workspace::policy(cand, env.ci.is_some());
+        let masking = policy.masking();
+        let compiled = policy
             .sources(None)
-            .and_then(|s| Redactor::compile(&s.detectors));
+            .and_then(|s| Redactor::compile(&s.detectors, &masking));
         match compiled {
             Ok(r) => return Some((r, observe)),
             Err(e) => fails.push(Fail::new("bundle_invalid", action, first(&e))),

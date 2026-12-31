@@ -5,6 +5,7 @@
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+use crate::detect::validators;
 use crate::detect::{HostList, HostLists, NameList, NameLists};
 use crate::extract::packages;
 use crate::policy::{Host, Repo, StoreInput, Vendor};
@@ -82,10 +83,22 @@ fn name_entry(line: &str) -> Result<&str, String> {
     let (eco, rest) = line
         .split_once(':')
         .ok_or_else(|| format!("{line:?} is not <ecosystem>:<name>"))?;
+    // A test number a PII validator's match is compared with (doc 23 §18),
+    // kept in the form the matcher looks up.
+    if validators::PII_KINDS.contains(&eco) {
+        return if validators::list_form(eco, rest).as_deref() == Some(line) && !rest.is_empty() {
+            Ok(line)
+        } else {
+            Err(format!(
+                "{line:?}: write a {eco} entry without spaces or dashes, in upper case"
+            ))
+        };
+    }
     if !packages::ECOSYSTEMS.contains(&eco) {
         return Err(format!(
-            "{line:?}: ecosystem {eco:?} is not one of {:?}",
-            packages::ECOSYSTEMS
+            "{line:?}: ecosystem {eco:?} is not one of {:?} or {:?}",
+            packages::ECOSYSTEMS,
+            validators::PII_KINDS
         ));
     }
     let at = rest.get(1..).and_then(|r| r.rfind('@')).map(|i| i + 1);

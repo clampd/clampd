@@ -15,7 +15,7 @@ fn baseline() -> Redactor {
             toml: (*t).to_owned(),
         })
         .collect();
-    let r = Redactor::compile(&sources).expect("compiles");
+    let r = Redactor::compile(&sources, &[]).expect("compiles");
     assert!(!r.is_empty());
     r
 }
@@ -95,13 +95,20 @@ fn compile_error(body: &str) -> String {
 }
 
 #[test]
-fn mask_as_needs_the_redact_tag_and_plain_regex_blocks() {
+fn mask_as_needs_the_redact_tag_and_per_match_blocks() {
     let e = compile_error("[[detector.match]]\nregex = 'zzzz'\nmask_as = \"thing\"\n");
     assert!(e.contains("mask_as needs tags"), "{e}");
     let e = compile_error(
         "tags = [\"redact\"]\n[[detector.match]]\nregex = 'zzzz'\nentropy_gt = 3.0\n",
     );
-    assert!(e.contains("only use regex or regex_set"), "{e}");
+    assert!(e.contains("may only use regex, regex_set"), "{e}");
+    let e = compile_error(
+        "tags = [\"redact\"]\n[[detector.match]]\nregex = 'zzzz'\nvalidator = \"card\"\nnot_in_list = \"x\"\n",
+    );
+    assert!(
+        e.contains("no name list"),
+        "the full compile checks a redact block's list: {e}"
+    );
     let e =
         compile_error("tags = [\"redact\"]\n[[detector.match]]\nregex = 'zzzz'\nmask_as = \" \"\n");
     assert!(e.contains("non-empty"), "{e}");
@@ -110,7 +117,7 @@ fn mask_as_needs_the_redact_tag_and_plain_regex_blocks() {
         "tags = [\"redact\"]\n[[detector.match]]\nregex_set = ['zzzz', 'qqqq']\nmask_as = \"thing\"\n",
     );
     assert!(Bundle::compile(&ok).is_ok());
-    let r = Redactor::compile(&ok.detectors).expect("compiles");
+    let r = Redactor::compile(&ok.detectors, &[]).expect("compiles");
     // Overlapping and adjacent matches: one mask each, never a value left.
     assert_eq!(
         r.redact("a zzzz qqqq b").map(|(t, _)| t).as_deref(),
@@ -161,4 +168,73 @@ fn a_one_line_key_and_a_named_aws_secret_are_masked_whole() {
     assert!(out.ends_with(" region=eu"), "{out}");
     let token = "aws_session_token: FwoGZXIvYXdzEXAMPLEexampleEXAMPLEtoken";
     assert!(!masked(token).contains("FwoGZXIv"), "{}", masked(token));
+}
+
+/// Doc 23 §18: a redact block's per-match checks decide what is masked.
+#[test]
+fn masking_applies_the_validator_not_after_and_near() {
+    let src = detector(
+        "tags = [\"redact\"]\naccept_always_run = true\n\
+         [[detector.match]]\nregex = '\\b\\d{13,16}\\b'\nvalidator = \"card\"\nnot_after = \".\"\nmask_as = \"card number\"\n\
+         [[detector.match]]\nregex = '\\b\\d{3}-\\d{2}-\\d{4}\\b'\nvalidator = \"ssn\"\nnear = '(?i)ssn'\nmask_as = \"ssn\"\n",
+    );
+    assert!(Bundle::compile(&src).is_ok());
+    let r = Redactor::compile(&src.detectors, &[]).expect("compiles");
+    let m = |t: &str| r.redact(t).map(|(t, _)| t);
+    assert_eq!(
+        m("pay 4242424242424242 now").as_deref(),
+        Some("pay «masked: card number» now")
+    );
+    assert_eq!(m("order 4242424242424241"), None, "fails Luhn");
+    assert_eq!(
+        m("p = 0.4242424242424242"),
+        None,
+        "the digits of a fraction"
+    );
+    assert_eq!(m("SSN 078-05-1120").as_deref(), Some("SSN «masked: ssn»"));
+    assert_eq!(m("ticket 078-05-1120"), None, "no label word near it");
+}
+
+/// Doc 23 §5.5: a `mask_opt_in` detector detects always and masks only
+/// when the profile's `[masking]` turns its group on.
+#[test]
+fn opt_in_masking_follows_the_profile() {
+    let body = "tags = [\"redact\"]\nmask_opt_in = \"pii\"\naccept_always_run = true\n[[detector.match]]\nregex = '\\b\\d{16}\\b'\nvalidator = \"card\"\nmask_as = \"card number\"\n";
+    let src = detector(body);
+    assert!(Bundle::compile(&src).is_ok());
+    let off = Redactor::compile(&src.detectors, &[]).expect("compiles");
+    assert_eq!(off.redact("pay 4242424242424242"), None, "off by default");
+    let on = Redactor::compile(&src.detectors, &["pii".to_owned()]).expect("compiles");
+    assert_eq!(
+        on.redact("pay 4242424242424242").map(|(t, _)| t).as_deref(),
+        Some("pay «masked: card number»")
+    );
+
+    let e = compile_error("mask_opt_in = \"pii\"\n[[detector.match]]\nregex = 'zzzz'\n");
+    assert!(e.contains("mask_opt_in needs tags"), "{e}");
+    let e = compile_error(
+        "tags = [\"redact\"]\nmask_opt_in = \"names\"\n[[detector.match]]\nregex = 'zzzz'\n",
+    );
+    assert!(e.contains("is not one of"), "{e}");
+
+    // The profile key, read the light way and by the full compile.
+    let profile = "[profile]\nmode = \"ci\"\n[masking]\npii = true\n";
+    assert_eq!(clampd_engine::bundle::masking(profile), ["pii"]);
+    assert!(clampd_engine::bundle::masking("[profile]\nmode = \"ci\"\n").is_empty());
+    let mut s = detector(body);
+    s.profile = Some(clampd_engine::pack::Source {
+        name: "profile.toml".into(),
+        toml: profile.into(),
+    });
+    let b = Bundle::compile(&s).expect("compiles");
+    assert_eq!(b.profile().masking, ["pii"]);
+    s.profile = Some(clampd_engine::pack::Source {
+        name: "profile.toml".into(),
+        toml: "[profile]\nmode = \"ci\"\n[masking]\nnames = true\n".into(),
+    });
+    let e = Bundle::compile(&s)
+        .err()
+        .map(|e| format!("{e:?}"))
+        .unwrap_or_default();
+    assert!(e.contains("unknown field"), "{e}");
 }

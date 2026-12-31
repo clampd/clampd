@@ -19,7 +19,7 @@ fn redactor() -> &'static Redactor {
                 toml: (*t).to_owned(),
             })
             .collect();
-        Redactor::compile(&sources).expect("the baseline compiles")
+        Redactor::compile(&sources, &[]).expect("the baseline compiles")
     })
 }
 

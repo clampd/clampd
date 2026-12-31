@@ -60,12 +60,14 @@ fn clampd_dir_is_discovered_and_hidden_files_are_skipped() {
             "clampd/baseline",
             "clampd/cloud",
             "clampd/injection",
+            "clampd/pii",
             "clampd/typosquat",
             "acme/a",
             "acme/b"
         ]
     );
-    assert!(p.packs[4].files.iter().all(|(f, _)| f == "pack.toml"));
+    let a = p.packs.iter().find(|x| x.id == "acme/a").expect("acme/a");
+    assert!(a.files.iter().all(|(f, _)| f == "pack.toml"));
     // Flags replace discovery.
     let only = load(
         dir.path(),
@@ -104,6 +106,7 @@ fn no_clampd_dir_means_the_baseline_and_a_laptop_profile() {
             "clampd/baseline",
             "clampd/cloud",
             "clampd/injection",
+            "clampd/pii",
             "clampd/typosquat"
         ]
     );
@@ -140,6 +143,7 @@ fn a_profile_names_the_built_in_packs_it_adds() {
             "clampd/baseline",
             "clampd/cloud",
             "clampd/injection",
+            "clampd/pii",
             "clampd/typosquat",
             "clampd/ci-pr-agent"
         ]

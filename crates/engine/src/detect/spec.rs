@@ -35,6 +35,9 @@ pub(super) struct DetectorSpec {
     pub accept_always_run: bool,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// A `redact` detector that masks only when the profile turns this
+    /// group on (`[masking] pii = true`, doc 23 §5.5). It detects always.
+    pub mask_opt_in: Option<String>,
     #[serde(default, rename = "match")]
     pub matches: Vec<toml::Table>,
     pub corrective: Option<CorrectiveSpec>,
@@ -107,5 +110,15 @@ pub(super) struct Conditions {
     pub num_lt: Option<i64>,
     pub entropy_gt: Option<f64>,
     pub validator: Option<String>,
+    /// Characters that may not come right before a regex match (`"."`:
+    /// not the digits of a decimal fraction, doc 23 §18).
+    pub not_after: Option<String>,
+    /// A regex that must match within `near_window` bytes (default 80) of
+    /// each regex match: a label word such as `ssn` (doc 23 §18).
+    pub near: Option<String>,
+    pub near_window: Option<usize>,
+    /// A `[[name_list]]` id: each regex match, in its validator's list form
+    /// (`card:4242…`), is not listed (doc 23 §18).
+    pub not_in_list: Option<String>,
     pub is: Option<bool>,
 }

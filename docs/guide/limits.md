@@ -35,7 +35,7 @@ In Claude Code and GitHub Copilot, Clampd masks secret values in what a tool ret
 
 Limits:
 
-- Only formats Clampd knows are masked: private keys, AWS keys, GitHub, GitLab and Slack tokens, AI provider keys, and `api_key = …` style assignments. A password in plain prose, or a secret in a format it does not know, passes.
+- Only formats Clampd knows are masked: private keys, AWS keys, GitHub, GitLab and Slack tokens, AI provider keys, and `api_key = …` style assignments. A password in plain prose, or a secret in a format it does not know, passes. Card numbers, IBANs and national ids are masked only if you turn it on (the PII pack, below).
 - The output has already been produced: masking hides it from the model, not from the tool, the terminal or the transcript of the command itself.
 - Grok Build is not masked yet. Grok Build can only rewrite MCP tools' output, so a secret printed by a shell command there cannot be masked.
 - If masking cannot run (for example a broken policy file), the output passes unmasked and the failure is recorded; a broken pack of yours falls back to Clampd's own patterns first. In observe mode nothing is masked, and the evidence says what would have been.
@@ -68,7 +68,7 @@ In `default`, `acceptEdits` and `plan` modes a hold is Claude Code's own "Do you
 
 ## Built-in packs
 
-Besides the baseline, Clampd ships packs that a profile can switch on. The cloud pack (`clampd/cloud`: destroying, exposing and admin-granting `aws`, `gcloud`, `az`, `kubectl`, `helm` and `terraform` commands, and privileged Kubernetes manifests) the typosquat pack (`clampd/typosquat`) and the injection pack (`clampd/injection`), both below, are on by default; their rules are in [rules.md](rules.md). The CI pack is added in a CI run. A pack that is off by default is switched on in `~/.config/clampd/profile.toml` (or a trusted repository's `.clampd/profile.toml`):
+Besides the baseline, Clampd ships packs that a profile can switch on. The cloud pack (`clampd/cloud`: destroying, exposing and admin-granting `aws`, `gcloud`, `az`, `kubectl`, `helm` and `terraform` commands, and privileged Kubernetes manifests) the typosquat pack (`clampd/typosquat`), the injection pack (`clampd/injection`) and the PII pack (`clampd/pii`), all below, are on by default; their rules are in [rules.md](rules.md). The CI pack is added in a CI run. A pack that is off by default is switched on in `~/.config/clampd/profile.toml` (or a trusted repository's `.clampd/profile.toml`):
 
 ```toml
 [profile]
@@ -96,6 +96,24 @@ The injection pack (`clampd/injection`, on by default) reads what a tool returns
 - **Other shell commands are not sources:** `python fetch.py` or a script that downloads a page is not checked. The output of `cat`, `grep` and other local reads is recorded only.
 - **The flag lasts until the session ends.** `clampd resume` does not clear it; a new session starts without it. An exception does not cover a withheld span.
 - In observe mode nothing is withheld or held, and the evidence says what would have been.
+
+### The PII pack
+
+The PII pack (`clampd/pii`, on by default) finds payment card numbers, IBANs, Indian GST numbers, and national ids (Estonian isikukood, Indian Aadhaar and PAN, UK National Insurance numbers, US Social Security numbers) in what a call sends. Each number must pass its check: the card's Luhn digit and an issuer's prefix and length, the IBAN's checksum and its country's length, the check digit of each id that has one. Sending one out of the machine (a web request, an upload, an email, a push, an issue or PR comment) is held for your approval on your laptop and refused in CI, as a secret is, unless the host is approved. Writing or reading one is not checked. A query that reads columns such as `ssn` or `iban`, followed by an upload, is held or refused like a database dump followed by an upload.
+
+- **Test data is skipped:** 119 documented test numbers (Stripe's `4242 4242 4242 4242`, the example IBANs, the ids in public documentation), digits after a decimal point, and numbers that look made up (five zeros, one digit six times, a six-digit counting run). Six documented examples are left off the list so the pack's own tests show a catch. Your pack can add test numbers: a `lists/*.toml` with `[[name_list]] extends = "clampd.pii_test_numbers"` and one `card:4000056655665556` (no spaces or dashes) per line.
+- **A national id needs a word that names it** within 80 characters (`ssn`, `aadhaar`, `isikukood`, `national insurance`, `pan card`): without one, UUID tails and port lists pass Aadhaar's check. A bare id is not caught.
+- **Payment and validator test suites look real:** of 588 test files found by searching GitHub for test cards and IBANs, 89 have a number that passes its checks and is on no test list. Sending one is held; add an exception for the sandbox host. Of 1,584 ordinary test and fixture files, 1,504 READMEs, issues and scripts, and 911 recorded agent calls, none had one.
+- **Files a command sends are read:** `curl -F f=@notes.txt`, `-d @body.json`, `-T`, `wget --post-file`, `gh … --body-file`, `gh api --input` and `gh gist create`, up to 8 files of 64 KB each. The PII rules and the secret rules search them. A file a script uploads is not seen.
+- **Not covered:** phone numbers, email addresses, names and postal addresses (no structure to check); a realistic fake in your own payment code (an exception per host).
+- **Masking is opt-in.** To also mask these numbers in what a tool returns, as secrets are:
+
+  ```toml
+  [masking]
+  pii = true
+  ```
+
+  Masking reads no test list, so a test number is masked too.
 
 ## Tools Clampd has no map for
 

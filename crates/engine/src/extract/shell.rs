@@ -1482,6 +1482,105 @@ fn operands<'a>(args: &'a [String], takes_value: &[&str]) -> Vec<&'a String> {
     out
 }
 
+/// `shell.upload_file` (doc 23 §18): the files `prog` sends the content of.
+/// `-` (standard input) is left out: its text is in the command.
+fn upload_files(prog: &str, args: &[String]) -> Vec<String> {
+    // (flag, how its value names a file)
+    #[derive(Clone, Copy)]
+    enum Form {
+        /// `@file`
+        At,
+        /// `name@file` or `@file`
+        NamedAt,
+        /// `name=@file` or `name=<file`
+        Field,
+        /// the value is the file
+        Plain,
+    }
+    let gh_body = prog == "gh"
+        && matches!(
+            args.iter()
+                .find(|a| !a.starts_with('-'))
+                .map(String::as_str),
+            Some("issue" | "pr")
+        );
+    let forms: &[(&str, Form)] = match prog {
+        "curl" => &[
+            ("-d", Form::At),
+            ("--data", Form::At),
+            ("--data-ascii", Form::At),
+            ("--data-binary", Form::At),
+            ("--json", Form::At),
+            ("--data-urlencode", Form::NamedAt),
+            ("-F", Form::Field),
+            ("--form", Form::Field),
+            ("-T", Form::Plain),
+            ("--upload-file", Form::Plain),
+        ],
+        "wget" => &[("--post-file", Form::Plain), ("--body-file", Form::Plain)],
+        "gh" if gh_body => &[("--body-file", Form::Plain), ("-F", Form::Plain)],
+        "gh" => &[
+            ("--body-file", Form::Plain),
+            ("--input", Form::Plain),
+            ("-F", Form::Field),
+            ("--field", Form::Field),
+        ],
+        _ => return Vec::new(),
+    };
+    let file = |form: Form, v: &str| -> Option<String> {
+        let f = match form {
+            Form::At => v.strip_prefix('@'),
+            Form::NamedAt => v.split_once('@').map(|(_, f)| f),
+            Form::Field => v
+                .split_once('=')
+                .and_then(|(_, r)| r.strip_prefix('@').or_else(|| r.strip_prefix('<'))),
+            Form::Plain => Some(v),
+        }?;
+        // `type=` and `filename=` options after a `;` are curl's, not the
+        // file's name.
+        let f = match form {
+            Form::Field => f.split(';').next().unwrap_or(f),
+            _ => f,
+        };
+        (!f.is_empty() && f != "-").then(|| f.to_owned())
+    };
+    let mut out = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--" {
+            break;
+        }
+        for (flag, form) in forms {
+            let value = if a == flag {
+                it.next().map(String::as_str)
+            } else if flag.starts_with("--") {
+                a.strip_prefix(flag).and_then(|r| r.strip_prefix('='))
+            } else {
+                // `-d@f`, `-Fx=@f`: a short flag joined to its value.
+                a.strip_prefix(flag).filter(|r| !r.is_empty())
+            };
+            if let Some(f) = value.and_then(|v| file(*form, v)) {
+                out.push(f);
+                break;
+            }
+        }
+    }
+    // `gh gist create [flags] FILE...`
+    if prog == "gh"
+        && let [cmd, sub, rest @ ..] =
+            operands(args, &["-d", "--desc", "-f", "--filename"]).as_slice()
+        && cmd.as_str() == "gist"
+        && sub.as_str() == "create"
+    {
+        out.extend(
+            rest.iter()
+                .filter(|f| f.as_str() != "-")
+                .map(|f| (*f).clone()),
+        );
+    }
+    out
+}
+
 /// `cp`, `mv`, `install`, `ln`: the destination, the destination joined
 /// with each source's name (`cp x/settings.json ~/.claude/` writes
 /// `~/.claude/settings.json`), and for `mv` the sources too, which it
@@ -2180,6 +2279,10 @@ impl Shell<'_, '_> {
                 self.venvs.push(dir);
             }
             self.write_targets(&prog, eff);
+            for f in upload_files(&prog, eff.get(1..).unwrap_or_default()) {
+                self.out.push_str(Fact::ShellUploadFile, &f, self.source);
+                self.moved_forms(Fact::ShellUploadFile, &f);
+            }
             if let Some(code) = inline_code(&prog, args) {
                 self.out.push_str(Fact::ShellCode, code, self.source);
                 self.code_deletes(code);

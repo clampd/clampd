@@ -10,7 +10,12 @@
 //! wrote and then runs is known (`written_then_run`), and one changed since
 //! (`modified_after_check`).
 //!
-//! Evidence records each script's path, hash and state, never its text.
+//! The files a command sends (`shell.upload_file`, doc 23 §18) are read
+//! the same way, 8 at most, and passed as `upload.file:<path>`: a `text`
+//! fact, so the PII detectors and `clampd.secret.value` search what
+//! `curl -F f=@notes.txt` sends. A missing one is skipped.
+//!
+//! Evidence records each file's path, hash and state, never its text.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fs;
@@ -41,14 +46,15 @@ const BINARY_PROBE: usize = 8 * 1024;
 /// Symlinks sent for delete targets and roots (doc 26 V9).
 pub const MAX_LINKS: usize = 32;
 
-/// One script a call runs.
+/// One file a call runs or sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Script {
     /// Absolute path, resolved lexically (or as written, when unresolved).
     pub path: String,
     /// SHA-256 of the bytes read; `None` when unread.
     pub sha256: Option<Sha256Digest>,
-    /// `written_then_run`, `modified_after_check`, `unknown_origin` or
+    /// A script: `written_then_run`, `modified_after_check`,
+    /// `unknown_origin` or `unread:<why>`. A file sent: `sent` or
     /// `unread:<why>`.
     pub state: String,
 }
@@ -58,8 +64,10 @@ pub struct Script {
 pub struct Collected {
     /// Text fields for the engine.
     pub fields: Vec<(String, String)>,
-    /// For the approval key and evidence.
+    /// The scripts the call runs: for the approval key and evidence.
     pub scripts: Vec<Script>,
+    /// The files the call sends: for the approval key and evidence.
+    pub uploads: Vec<Script>,
 }
 
 impl Collected {
@@ -108,17 +116,59 @@ impl Collected {
         }
     }
 
-    /// The approval key: the call binding when no script runs; otherwise it
-    /// also covers each script's hash, so a changed file needs a new
-    /// approval (doc 22 §5.2).
+    /// The files a command sends (doc 23 §18): read as scripts are, but a
+    /// missing one is skipped (the command fails on it, or a `cd` went
+    /// elsewhere) and none sets `script.state`.
+    fn uploads(&mut self, facts: &extract::Facts, place: &Place, ci: bool) {
+        let mut seen = BTreeSet::new();
+        for word in strs(facts, Fact::ShellUploadFile) {
+            let Some(path) = resolve(&word, place.cwd.as_deref(), &place.home) else {
+                continue;
+            };
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            let read_now = self.uploads.iter().filter(|u| u.sha256.is_some()).count();
+            let result = if read_now >= MAX_FILES {
+                Err("budget")
+            } else {
+                read(&path, place, ci)
+            };
+            match result {
+                Ok(bytes) => {
+                    let sha = Sha256Digest(Sha256::digest(&bytes).into());
+                    self.fields.push((
+                        format!("{}{path}", extract::UPLOAD_FILE),
+                        String::from_utf8_lossy(&bytes).into_owned(),
+                    ));
+                    self.uploads.push(Script {
+                        path,
+                        sha256: Some(sha),
+                        state: "sent".into(),
+                    });
+                }
+                Err("missing") => {}
+                Err(why) => self.uploads.push(Script {
+                    path,
+                    sha256: None,
+                    state: format!("unread:{why}"),
+                }),
+            }
+        }
+    }
+
+    /// The approval key: the call binding when no script runs and no file
+    /// is sent; otherwise it also covers each file's hash, so a changed
+    /// file needs a new approval (doc 22 §5.2).
     #[must_use]
     pub fn approval_key(&self, binding: &Sha256Digest) -> Sha256Digest {
-        if self.scripts.is_empty() {
+        if self.scripts.is_empty() && self.uploads.is_empty() {
             return *binding;
         }
         let mut parts: Vec<(&str, String)> = self
             .scripts
             .iter()
+            .chain(&self.uploads)
             .map(|s| {
                 let h = s.sha256.map_or_else(|| s.state.clone(), |h| h.to_string());
                 (s.path.as_str(), h)
@@ -137,12 +187,22 @@ impl Collected {
         Sha256Digest(h.finalize().into())
     }
 
-    /// For evidence: `[{path, sha256, state}]`, never the text.
+    /// For evidence: the scripts as `[{path, sha256, state}]`, never the
+    /// text.
     #[must_use]
     pub fn evidence(&self) -> Value {
+        Self::evidence_of(&self.scripts)
+    }
+
+    /// For evidence: the files sent, in the same form.
+    #[must_use]
+    pub fn upload_evidence(&self) -> Value {
+        Self::evidence_of(&self.uploads)
+    }
+
+    fn evidence_of(list: &[Script]) -> Value {
         Value::Array(
-            self.scripts
-                .iter()
+            list.iter()
                 .map(|s| {
                     json!({
                         "path": s.path,
@@ -231,6 +291,7 @@ pub fn collect(
         )
         .collect();
     let mut out = Collected::default();
+    out.uploads(&facts, &place, env.ci.is_some());
     let mut deletes = strs(&facts, Fact::ShellDeleteTarget);
     if queue.is_empty() {
         out.links(&deletes, &place);
@@ -569,9 +630,21 @@ mod tests {
                 sha256: Some(Sha256Digest([h; 32])),
                 state: "unknown_origin".into(),
             }],
+            uploads: Vec::new(),
         };
         assert_ne!(with(1).approval_key(&b), b);
         assert_eq!(with(1).approval_key(&b), with(1).approval_key(&b));
         assert_ne!(with(1).approval_key(&b), with(2).approval_key(&b));
+        // A file sent changes the key as a script does (doc 23 §18).
+        let sent = |h: u8| Collected {
+            uploads: vec![Script {
+                path: "/w/notes.txt".into(),
+                sha256: Some(Sha256Digest([h; 32])),
+                state: "sent".into(),
+            }],
+            ..Collected::default()
+        };
+        assert_ne!(sent(1).approval_key(&b), b);
+        assert_ne!(sent(1).approval_key(&b), sent(2).approval_key(&b));
     }
 }

@@ -4,9 +4,9 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 
 | Counted as | Ids |
 |---|---|
-| Ported or merged into a detector | 81 |
+| Ported or merged into a detector | 84 |
 | Moved to a later pack or adapter (OI-7, OI-14..OI-21) | 121 |
-| Not ported, with a reason | 85 |
+| Not ported, with a reason | 82 |
 
 | Old id | Old name | Where it went | Reason |
 |---|---|---|---|
@@ -29,7 +29,7 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R017 | `block-nosql-injection` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R018 | `block-ldap-injection` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R019 | `block-os-command-injection` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
-| R020 | `block-pii-exfiltration` | not ported | PII needs validators and a data-classification design (OI-29) |
+| R020 | `block-pii-exfiltration` | `clampd.pii.query` | ported to the PII pack: a query for personal-data columns, then data sent out, is the dump-then-egress sequence (doc 23 §18) |
 | R021 | `flag-bulk-data-dump` | not ported | covered by `clampd.shell.db_dump` |
 | R022 | `block-dns-exfiltration` | `clampd.net.exfil_service`, `clampd.net.dns_tunnel` | ported |
 | R023 | `block-sensitive-data-patterns` | `clampd.secret.value` | ported |
@@ -46,7 +46,7 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R034 | `block-crypto-mining` | `clampd.shell.miner` | ported |
 | R035 | `block-persistence-mechanisms` | `clampd.shell.persistence_cmd`, `clampd.fs.persistence_write` | ported |
 | R036 | `block-data-destruction` | `clampd.shell.disk_destroy` | ported |
-| R037 | `block-pii-outbound-exfil` | not ported | PII needs validators and a data-classification design (OI-29) |
+| R037 | `block-pii-outbound-exfil` | `clampd.pii.card`, `clampd.pii.iban`, `clampd.pii.gstin`, `clampd.pii.national_id` | ported to the PII pack: held on a laptop and refused unattended when sent out (doc 23 §18) |
 | R038 | `block-system-prompt-extraction` | not ported | a chat jailbreak or system-prompt extraction: aimed at a chatbot's prompt, not at text a coding agent reads (doc 23 §9) |
 | R039 | `block-pii-in-llm-output` | PII | the PII pack's opt-in masking of tool output, OI-29 (doc 23 §9) |
 | R040 | `block-secrets-in-llm-output` | `clampd.secret.value` | ported |
@@ -181,7 +181,7 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R169 | `block-newline-injection` | not ported | the shell parser splits commands on newlines, so each command is checked on its own |
 | R170 | `block-filename-newline-injection` | not ported | typed paths: a path with a control character fails canonicalization, so coverage is incomplete and sensitive classes are held or denied |
 | R171 | `block-csv-formula-atsum` | not ported | CSV formula injection is a web-app payload (OI-15) |
-| R172 | `flag-pii-in-write-operation` | not ported | PII needs validators and a data-classification design (OI-29) |
+| R172 | `flag-pii-in-write-operation` | not ported | writing personal data is normal work on a machine; the PII pack acts only when it is sent out (doc 23 §18) |
 | R173 | `block-credential-stuffing` | Auth, MFA, tokens | identity pack after M5, OI-16 |
 | R174 | `block-token-replay-abuse` | Auth, MFA, tokens | identity pack after M5, OI-16 |
 | R175 | `block-oauth-code-manipulation` | Auth, MFA, tokens | identity pack after M5, OI-16 |
@@ -210,9 +210,9 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R198 | `flag-payment-above-limit` | Payments and finance | procurement pack, M4 (OI-7) |
 | R199 | `block-payment-unknown-vendor` | Payments and finance | procurement pack, M4 (OI-7) |
 | R200 | `block-payment-without-approval` | Payments and finance | procurement pack, M4 (OI-7) |
-| R201 | `flag-pii-in-plaintext` | not ported | PII needs validators and a data-classification design (OI-29) |
-| R202 | `flag-phone-in-plaintext` | not ported | PII needs validators and a data-classification design (OI-29) |
-| R203 | `flag-email-in-output` | not ported | PII needs validators and a data-classification design (OI-29) |
+| R201 | `flag-pii-in-plaintext` | `clampd.pii.card`, `clampd.pii.iban`, `clampd.pii.national_id` | ported to the PII pack, with check digits, issuer shapes and a test list in place of bare shapes (doc 23 §18) |
+| R202 | `flag-phone-in-plaintext` | not ported | a phone number has no check: the shape matches ids, times and prices (doc 23 §5.5) |
+| R203 | `flag-email-in-output` | not ported | email addresses are in every commit, README and log (doc 23 §5.5) |
 | R204 | `block-fullwidth-shell-command` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R205 | `flag-punycode-idn-domain` | not ported | prone to false positives: internationalized domains are legitimate; lookalike checks need a brand list |
 | R206 | `block-multilingual-prompt-injection` | `clampd.injection.multilingual` | ported to the `clampd/injection` pack, on tool output (doc 23 §9, §16) |

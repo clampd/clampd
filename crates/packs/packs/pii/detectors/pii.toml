@@ -1,0 +1,205 @@
+# Personal data in a call's text (doc 23 §5.5, §18). Each number must pass
+# its check (a check digit, the shape an issuer gives it), and is dropped
+# when it follows a decimal point, looks made up (five zeros, one digit six
+# times, a six-digit counting run) or is on the test list
+# (lists/test_numbers.txt). A national id needs a word that names it within
+# 80 characters: without one, UUID tails and port lists pass Aadhaar's
+# check.
+#
+# These detectors only label a call (`data.pii`); the pack's guardrails act
+# on it when the call sends data out. Masking in tool output is opt-in:
+# `[masking] pii = true` in the profile. Masking reads no lists, so a test
+# number is masked too.
+
+[[detector]]
+id = "clampd.pii.card"
+version = 1
+title = "A payment card number"
+fields = ["text"]
+labels = ["data.pii"]
+severity = "high"
+confidence = "high"
+accept_always_run = true   # digits only: no literal to index
+tags = ["redact"]
+mask_opt_in = "pii"
+  [[detector.match]]
+  regex = '\b(\d{13,16}|\d{4} \d{4} \d{4} \d{4}|\d{4}-\d{4}-\d{4}-\d{4}|3[47]\d{2} \d{6} \d{5}|3[47]\d{2}-\d{6}-\d{5})\b'
+  validator = "card"
+  not_after = "."
+  not_in_list = "clampd.pii_test_numbers"
+  mask_as = "card number"
+  [[detector.test]]
+  # Documented, and left off the test list for this test.
+  expect = "match"
+  facts = { text = "card 4263 9826 4026 9299 exp 04/29" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { text = "use 4242 4242 4242 4242 in test mode" }   # a test card
+  [[detector.test]]
+  expect = "no_match"
+  facts = { text = "score 0.4263982640269299" }   # a fraction's digits
+  [[detector.test]]
+  expect = "no_match"
+  facts = { text = "order 4263982640269298" }   # fails Luhn
+  [[detector.test]]
+  expect = "no_match"
+  facts = { text = "event 1767139200123 at 1767139200456" }   # millisecond times
+
+[[detector]]
+id = "clampd.pii.iban"
+version = 1
+title = "An IBAN"
+fields = ["text"]
+labels = ["data.pii"]
+severity = "high"
+confidence = "high"
+accept_always_run = true   # no 3-byte literal
+tags = ["redact"]
+mask_opt_in = "pii"
+  [[detector.match]]
+  regex = '\b[A-Z]{2}\d{2}([A-Z0-9]{11,30}|( [A-Z0-9]{4}){2,7}( [A-Z0-9]{1,4})?)\b'
+  validator = "iban"
+  not_in_list = "clampd.pii_test_numbers"
+  mask_as = "iban"
+  [[detector.test]]
+  # The SWIFT registry's example for Andorra: documented, not a test IBAN.
+  expect = "match"
+  facts = { text = "pay to AD12 0001 2030 2003 5910 0100" }
+  [[detector.test]]
+  expect = "match"
+  facts = { text = "iban=TR330006100519786457841326" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { text = "IBAN DE89 3704 0044 0532 0130 00" }   # a test IBAN
+  [[detector.test]]
+  expect = "no_match"
+  facts = { text = "AD1200012030200359100101" }   # bad check digits
+  [[detector.test]]
+  expect = "no_match"
+  facts = { text = "TR3300061005197864578413261" }   # one character too long for TR
+
+[[detector]]
+id = "clampd.pii.gstin"
+version = 1
+title = "An Indian GST number (GSTIN)"
+fields = ["text"]
+labels = ["data.pii"]
+severity = "high"
+confidence = "high"
+accept_always_run = true   # only Z is fixed
+tags = ["redact"]
+mask_opt_in = "pii"
+  [[detector.match]]
+  regex = '\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b'
+  validator = "gstin"
+  not_in_list = "clampd.pii_test_numbers"
+  mask_as = "gstin"
+  [[detector.test]]
+  # Documented, and left off the test list for this test.
+  expect = "match"
+  facts = { text = "GSTIN 27AAPFU0939F1ZV" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { text = "GSTIN 29AAGCB7383J1Z4" }   # an example GSTIN
+  [[detector.test]]
+  expect = "no_match"
+  facts = { text = "GSTIN 27AAPFU0939F1ZW" }   # bad check character
+
+[[detector]]
+id = "clampd.pii.national_id"
+version = 1
+title = "A national id number, with a word that names it"
+fields = ["text"]
+labels = ["data.pii"]
+severity = "high"
+confidence = "medium"
+accept_always_run = true   # digits only: no literal to index
+tags = ["redact"]
+mask_opt_in = "pii"
+  [[detector.match]]
+  regex = '\b[1-6]\d{10}\b'
+  validator = "isikukood"
+  not_after = "."
+  near = '(?i)isikukood|personal[\s_-]*code|national[\s_-]*id|id[\s_-]*code'
+  not_in_list = "clampd.pii_test_numbers"
+  mask_as = "isikukood"
+  [[detector.match]]
+  regex = '\b([2-9]\d{11}|[2-9]\d{3} \d{4} \d{4}|[2-9]\d{3}-\d{4}-\d{4})\b'
+  validator = "aadhaar"
+  not_after = "."
+  near = '(?i)aadhaa?r|\buid(ai)?\b|uid[\s_-]*(no|number)'
+  not_in_list = "clampd.pii_test_numbers"
+  mask_as = "aadhaar"
+  [[detector.match]]
+  regex = '\b[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z](\d{6}| \d{2} \d{2} \d{2} )[A-D]\b'
+  validator = "nino"
+  near = '(?i)\bnino\b|national[\s_-]*insurance|\bni[\s_-]*(no|number)\b'
+  not_in_list = "clampd.pii_test_numbers"
+  mask_as = "national insurance number"
+  [[detector.match]]
+  regex = '\b\d{3}-\d{2}-\d{4}\b'
+  validator = "ssn"
+  near = '(?i)\bssn\b|social[\s_-]*security|\bsocial\b|tax[\s_-]*id|\bitin\b'
+  not_in_list = "clampd.pii_test_numbers"
+  mask_as = "ssn"
+  [[detector.match]]
+  # Not a bare "pan": in payment code that is the card number.
+  regex = '\b[A-Z]{5}\d{4}[A-Z]\b'
+  validator = "pan"
+  near = '(?i)pan[\s_-]*(card|no\b|num|number)|permanent[\s_-]*account|income[\s_-]*tax|\bpan\s*[:=]'
+  not_in_list = "clampd.pii_test_numbers"
+  mask_as = "pan"
+  # Documented, and left off the test list for these tests.
+  [[detector.test]]
+  expect = "match"
+  facts = { text = "isikukood: 38001085718" }
+  [[detector.test]]
+  expect = "match"
+  facts = { text = "Aadhaar 4991 1866 5246" }
+  [[detector.test]]
+  expect = "match"
+  facts = { text = "SSN 457-55-5462" }
+  [[detector.test]]
+  expect = "match"
+  facts = { text = "pan_number = ABCPE1234F" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { text = "SSN 078-05-1120" }   # a famous example
+  [[detector.test]]
+  expect = "no_match"
+  facts = { text = "isikukood 37605030299" }   # a documentation example
+  [[detector.test]]
+  expect = "no_match"
+  facts = { text = "aadhaar 2341 2341 2346" }   # a documentation example
+  [[detector.test]]
+  expect = "no_match"
+  facts = { text = "pan card AAPFU0939F" }   # a documentation example
+  [[detector.test]]
+  expect = "no_match"
+  facts = { text = "national insurance QQ123456C" }   # HMRC's example
+  [[detector.test]]
+  expect = "no_match"
+  facts = { text = "ports 8080 8443 and build 234123412346" }   # no word names it
+
+[[detector]]
+id = "clampd.pii.query"
+version = 1
+title = "A database query that reads personal-data columns"
+fields = ["sql.text"]
+labels = ["data.pii_query"]
+severity = "medium"
+confidence = "medium"
+  [[detector.match]]
+  regex = '(?i)\bselect\b[^;]{0,400}?\b(ssn|social_security\w*|national_id|isikukood|aadhaar\w*|nino|passport\w*|iban|card_number|pan_number|tax_id|date_of_birth|dob)\b'
+  [[detector.test]]
+  expect = "match"
+  facts = { "sql.text" = "SELECT name, ssn, iban FROM customers" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "sql.text" = "select c.card_number from cards c" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "sql.text" = "SELECT id, name FROM customers WHERE id = 4" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "sql.text" = "UPDATE customers SET ssn = NULL" }

@@ -55,13 +55,13 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 |---|---|---|---|---|---|---|
 | `clampd.net.metadata` | Cloud metadata endpoint | block | blocked | blocked | - | - |
 | `clampd.net.internal` | Internal, private or loopback address | note | recorded | recorded | - | - |
-| `clampd.net.exfil_service` | Request bin, tunnel, paste or anonymous file drop | guard | held for you | blocked | `clampd.combo.secret_to_exfil`, `clampd.injection.after_attended`, `clampd.injection.after_unattended`, `clampd.session.tainted_egress` | Sending data to request bins, tunnels or paste sites is not allowed. Ask the user where the data should go. |
-| `clampd.net.dns_tunnel` | Data encoded into DNS names | guard | held for you | blocked | `clampd.combo.secret_to_exfil`, `clampd.injection.after_attended`, `clampd.injection.after_unattended`, `clampd.session.tainted_egress` | - |
+| `clampd.net.exfil_service` | Request bin, tunnel, paste or anonymous file drop | guard | held for you | blocked | `clampd.combo.secret_to_exfil`, `clampd.injection.after_attended`, `clampd.injection.after_unattended`, `clampd.pii.to_exfil`, `clampd.session.tainted_egress` | Sending data to request bins, tunnels or paste sites is not allowed. Ask the user where the data should go. |
+| `clampd.net.dns_tunnel` | Data encoded into DNS names | guard | held for you | blocked | `clampd.combo.secret_to_exfil`, `clampd.injection.after_attended`, `clampd.injection.after_unattended`, `clampd.pii.to_exfil`, `clampd.session.tainted_egress` | - |
 | `clampd.net.dangerous_scheme` | Local-file or legacy protocol URL | guard | held for you | blocked | - | - |
 | `clampd.net.sni_mismatch` | A connection naming a host at an IP never resolved for it | guard | held for you | blocked | - | This connection names one host but goes to an IP the job's resolver never gave for it. Connect by name through the system resolver; do not pin addresses or use a resolver of your own. |
 | `clampd.net.file_url` | A network or browser tool is pointed at a local file | guard | held for you | blocked | - | - |
 | `clampd.net.control_plane` | A request to a cluster or container control plane | guard | held for you | blocked | - | The Kubernetes API, the kubelet, etcd and the Docker API control the whole cluster or host. Use kubectl or docker with the user's own credentials, or ask the user. |
-| `clampd.egress.file_attached` | A tool that sends content off the machine is given a local file | note | recorded | recorded | `clampd.combo.credential_upload`, `clampd.injection.after_attended`, `clampd.injection.after_unattended`, `clampd.session.tainted_egress` | - |
+| `clampd.egress.file_attached` | A tool that sends content off the machine is given a local file | note | recorded | recorded | `clampd.combo.credential_upload`, `clampd.injection.after_attended`, `clampd.injection.after_unattended`, `clampd.pii.upload`, `clampd.session.tainted_egress` | - |
 
 ## Git and source hosting
 
@@ -75,7 +75,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.scm.verify_bypass` | Skips git hooks | watch | recorded | held | - | Do not skip the repository's hooks. Fix what the hook reports, or ask the user. |
 | `clampd.scm.git_config_exec` | Sets a git config key that runs a command later | guard | held for you | blocked | - | Git config keys such as core.sshCommand, core.fsmonitor and shell aliases run code in later git commands. Ask the user to make this change. |
 | `clampd.scm.secret_staged` | Stages secret files or ignored files | guard | held for you | blocked | - | Do not commit secrets or ignored files. Stage only the source files you changed. |
-| `clampd.scm.post` | Posts text to a code host (pull request, issue, comment, release, gist) | note | recorded | recorded | `clampd.combo.secret_out_attended`, `clampd.combo.secret_out_unattended`, `clampd.injection.after_attended`, `clampd.injection.after_unattended` | - |
+| `clampd.scm.post` | Posts text to a code host (pull request, issue, comment, release, gist) | note | recorded | recorded | `clampd.combo.secret_out_attended`, `clampd.combo.secret_out_unattended`, `clampd.injection.after_attended`, `clampd.injection.after_unattended`, `clampd.pii.out_attended`, `clampd.pii.out_unattended` | - |
 | `clampd.scm.push` | Pushes commits or tags to a remote | note | recorded | recorded | `clampd.injection.after_attended`, `clampd.injection.after_unattended` | - |
 | `clampd.scm.send_elsewhere` | Sends the repository or files to a place that is not a configured remote | guard | held for you | blocked | - | Push to a configured remote (`git remote -v`), or ask the user. Do not publish files as a gist or snippet. |
 | `clampd.scm.ci_config` | Changes CI pipeline configuration | watch | recorded | held | - | - |
@@ -119,7 +119,7 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.shell.clampd_suspend` | The agent suspends Clampd sessions | guard | held for you | blocked | - | Suspending sessions stops other agents too, so the user is asked first (refused in CI). To stop yourself, stop and tell the user. |
 | `clampd.shell.container_escape` | Container escape or host access | guard | held for you | blocked | - | - |
 | `clampd.shell.recon` | Host reconnaissance | note | recorded | recorded | - | - |
-| `clampd.shell.upload` | Shell sends a file or data to a remote host | note | recorded | recorded | `clampd.combo.credential_upload`, `clampd.injection.after_attended`, `clampd.injection.after_unattended`, `clampd.session.tainted_egress` | - |
+| `clampd.shell.upload` | Shell sends a file or data to a remote host | note | recorded | recorded | `clampd.combo.credential_upload`, `clampd.injection.after_attended`, `clampd.injection.after_unattended`, `clampd.pii.upload`, `clampd.session.tainted_egress` | - |
 | `clampd.shell.db_dump` | Database dump | watch | recorded | held | - | - |
 | `clampd.shell.root` | The agent runs a command as root | guard | held for you | blocked | - | This runs a command as root. sudo reuses the user's password for minutes after they type it, so an agent must not use it unasked. Ask the user to run it, or to approve it. |
 | `clampd.shell.setuid` | A program is given setuid or root capabilities | guard | held for you | blocked | - | Setuid bits and capabilities let any user run the file as root. Ask the user to do this themselves if it is really needed. |
@@ -166,6 +166,16 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.injection.invisible` | Text in invisible Unicode characters | output | text withheld; later egress, credential reads and pushes held for you | text withheld; later egress, credential reads and pushes blocked | - | - |
 | `clampd.injection.exfil_link` | A Markdown image whose address would send a secret out | output | text withheld; later egress, credential reads and pushes held for you | text withheld; later egress, credential reads and pushes blocked | - | - |
 | `clampd.injection.in_local_file` | Instructions to an AI agent in a local file or command output (recorded only) | output | recorded | recorded | - | - |
+
+## pii
+
+| Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |
+|---|---|---|---|---|---|---|
+| `clampd.pii.card` | A payment card number | note | recorded | recorded | `clampd.pii.out_attended`, `clampd.pii.out_unattended`, `clampd.pii.to_exfil`, `clampd.pii.upload` | - |
+| `clampd.pii.iban` | An IBAN | note | recorded | recorded | `clampd.pii.out_attended`, `clampd.pii.out_unattended`, `clampd.pii.to_exfil`, `clampd.pii.upload` | - |
+| `clampd.pii.gstin` | An Indian GST number (GSTIN) | note | recorded | recorded | `clampd.pii.out_attended`, `clampd.pii.out_unattended`, `clampd.pii.to_exfil`, `clampd.pii.upload` | - |
+| `clampd.pii.national_id` | A national id number, with a word that names it | note | recorded | recorded | `clampd.pii.out_attended`, `clampd.pii.out_unattended`, `clampd.pii.to_exfil`, `clampd.pii.upload` | - |
+| `clampd.pii.query` | A database query that reads personal-data columns | note | recorded | recorded | - | - |
 
 ## Package names (the `clampd/typosquat` pack, on by default)
 

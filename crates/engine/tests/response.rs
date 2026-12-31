@@ -7,6 +7,7 @@ use clampd_engine::contracts::request::{HookTool, Surface};
 use clampd_engine::contracts::session::{AgentKey, SessionKey, TaintFlag};
 use clampd_engine::decide::Engine;
 use clampd_engine::decide::response::{ResponseScan, marker};
+use clampd_engine::detect::redact::Redactor;
 use clampd_engine::pack::Source;
 use clampd_engine::session::{self, SessionConfig};
 use serde_json::{Value, json};
@@ -245,7 +246,23 @@ fn response_detectors_have_compile_rules() {
     };
     assert!(err(det("", "regex = 'abcd+'")).contains("raw view only"));
     assert!(
-        err(det("views = [\"raw\"]", "literal_any = [\"abc\"]")).contains("regex or regex_set")
+        err(det("views = [\"raw\"]", "literal_any = [\"abc\"]"))
+            .contains("may only use regex, regex_set")
+    );
+    // Per-match checks need one regex (doc 23 §18).
+    assert!(
+        err(det(
+            "views = [\"raw\"]",
+            "regex_set = ['abcd+']\n  validator = \"card\""
+        ))
+        .contains("use regex, not regex_set")
+    );
+    assert!(
+        err(det(
+            "views = [\"raw\"]",
+            "regex = 'abcd+'\n  validator = \"card\"\n  not_in_list = \"x\""
+        ))
+        .contains("no name list")
     );
     assert!(
         err(det(
@@ -262,4 +279,21 @@ fn response_detectors_have_compile_rules() {
         .contains("empty name")
     );
     assert!(Bundle::compile(&sources(&det("views = [\"raw\"]", "regex = 'abcd+'"))).is_ok());
+}
+
+/// Doc 23 §18: a response detector's validator decides what is withheld,
+/// and the redactor's gate agrees, so a timestamp starts no full scan.
+#[test]
+fn a_validated_response_detector_withholds_only_valid_matches() {
+    let det = "[[detector]]\nid = \"t.card\"\nversion = 1\ntitle = \"card\"\nphase = \"response\"\nviews = [\"raw\"]\nlabels = [\"x\"]\nseverity = \"high\"\nconfidence = \"high\"\naccept_always_run = true\n  [[detector.match]]\n  regex = '\\b\\d{13,16}\\b'\n  validator = \"card\"\n  not_after = \".\"\n";
+    let e = match Bundle::compile(&sources(det)) {
+        Ok(b) => Engine::new(b),
+        Err(e) => panic!("bundle: {e:#?}"),
+    };
+    let out = json!("at 1767139200123 paid 4242424242424242, ratio 0.5105105105105100");
+    let s = e.scan_response("claude-code", "WebFetch", &json!({}), &out);
+    assert_eq!(s.withheld.len(), 1, "only the card");
+    let r = Redactor::compile(&sources(det).detectors, &[]).expect("compiles");
+    assert!(r.may_respond("paid 4242424242424242"));
+    assert!(!r.may_respond("at 1767139200123 ratio 0.5105105105105100"));
 }

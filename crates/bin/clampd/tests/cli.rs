@@ -102,6 +102,7 @@ fn a_project_pack_is_discovered_and_its_failures_fail_the_run() {
             "clampd/baseline",
             "clampd/cloud",
             "clampd/injection",
+            "clampd/pii",
             "clampd/typosquat",
             "acme/test"
         ]
@@ -155,6 +156,7 @@ fn lint_checks_the_users_local_packs() {
             "clampd/baseline",
             "clampd/cloud",
             "clampd/injection",
+            "clampd/pii",
             "clampd/typosquat",
             "acme/test"
         ]
