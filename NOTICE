@@ -7,3 +7,14 @@ The clampd binary includes the Mozilla root certificate list, from the
 webpki-roots crate (https://github.com/rustls/webpki-roots), under the
 Community Data License Agreement – Permissive, Version 2.0
 (https://cdla.dev/permissive-2-0/).
+
+The typosquat pack (crates/packs/packs/typosquat/lists) includes:
+- popular.toml: package names ranked by dependents count, from deps.dev
+  (Open Source Insights, Google, https://deps.dev), under the Creative
+  Commons Attribution 4.0 International licence
+  (https://creativecommons.org/licenses/by/4.0/). Names were normalised
+  and ranked; no other change.
+- malicious.toml: package names and versions from OSV `MAL-` advisories
+  (https://osv.dev, the OpenSSF Malicious Packages data,
+  https://github.com/ossf/malicious-packages), under the Apache License,
+  Version 2.0.

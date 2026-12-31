@@ -350,6 +350,111 @@ fn git_subcommand_and_messages() {
 /// Doc 23 D4: global options are removed wherever they are, so their
 /// order cannot hide the operation, and option values are never read as
 /// words of it.
+/// `pkg.install` (doc 23 §15): one form per package, the name normalised,
+/// an exact version kept, options and their values skipped.
+#[test]
+fn package_installs() {
+    let pkg = |cmd: &str| strs(&shell(cmd), Fact::PkgInstall);
+    assert_eq!(
+        pkg("npm --prefix web i -D lodash @Types/Node@20.1.0 react@^18 ./local.tgz"),
+        ["npm:lodash", "npm:@types/node@20.1.0", "npm:react"]
+    );
+    assert_eq!(pkg("pnpm add http@npm:axios@0.30.4"), ["npm:axios@0.30.4"]);
+    assert_eq!(pkg("yarn global add Prettier"), ["npm:prettier"]);
+    assert_eq!(
+        pkg("npx -y create-vite@5.2.0 app"),
+        ["npm:create-vite@5.2.0"]
+    );
+    assert_eq!(
+        pkg(
+            "python3 -m pip install --user -r req.txt Django==5.0.1 'fastapi[all]>=0.1' Zope.Interface"
+        ),
+        ["pypi:django@5.0.1", "pypi:fastapi", "pypi:zope-interface"]
+    );
+    assert_eq!(pkg("uv pip install -p 3.12 numpy"), ["pypi:numpy"]);
+    assert_eq!(pkg("uvx ruff check ."), ["pypi:ruff"]);
+    assert_eq!(pkg("poetry add --group dev pytest"), ["pypi:pytest"]);
+    assert_eq!(
+        pkg("cargo add serde_json tokio@1.40.0 -F full"),
+        ["crates:serde-json", "crates:tokio@1.40.0"]
+    );
+    assert_eq!(
+        pkg("cargo install ripgrep --version 14.1.0"),
+        ["crates:ripgrep@14.1.0"]
+    );
+    assert_eq!(pkg("gem install rails -v 7.1.0"), ["gem:rails@7.1.0"]);
+    for none in [
+        "npm ci",
+        "npm install",
+        "npm run build",
+        "pip install -e .",
+        "pip install https://x.example/p.whl",
+        "cargo build",
+        "python3 script.py install x",
+    ] {
+        assert!(pkg(none).is_empty(), "{none}: {:?}", pkg(none));
+    }
+}
+
+/// A dependency file the call writes is read for `pkg.install` too.
+#[test]
+fn dependency_files_written() {
+    let pkg = |path: &str, content: &str| {
+        let args = json!({ "file_path": path, "content": content });
+        let f = extract(
+            &spec("/file_path", Parser::Path),
+            &args,
+            &CTX,
+            &ExtractLimits::default(),
+        );
+        strs(&f, Fact::PkgInstall)
+    };
+    assert_eq!(
+        pkg(
+            "/w/package.json",
+            r#"{"dependencies": {"React": "^18", "x": "npm:axios@1.14.1", "y": "file:../y"}, "devDependencies": {"ts-node": "10.9.2"}}"#
+        ),
+        ["npm:react", "npm:axios@1.14.1", "npm:ts-node@10.9.2"]
+    );
+    assert_eq!(
+        pkg(
+            "requirements-dev.txt",
+            "-r base.txt\nDjango==5.0.1 ; python_version > '3.8'\nflask>=3  # web\npkg @ https://x.example/p.whl\n"
+        ),
+        ["pypi:django@5.0.1", "pypi:flask"]
+    );
+    assert_eq!(
+        pkg(
+            "pyproject.toml",
+            "[project]\ndependencies = [\"httpx>=0.27\", \"Pydantic==2.7.0\"]\n[project.optional-dependencies]\ndev = [\"pytest\"]\n[tool.poetry.dependencies]\npython = \"^3.11\"\nrich = \"13.7.1\"\n"
+        ),
+        [
+            "pypi:httpx",
+            "pypi:pydantic@2.7.0",
+            "pypi:pytest",
+            "pypi:rich@13.7.1"
+        ]
+    );
+    assert_eq!(
+        pkg(
+            "Cargo.toml",
+            "[dependencies]\nserde = \"1.0\"\nexact = \"=0.3.1\"\njson = { package = \"serde_json\", version = \"1\" }\nmine = { path = \"../m\" }\n[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n[workspace.dependencies]\ntokio = \"1\"\n"
+        ),
+        [
+            "crates:exact@0.3.1",
+            "crates:serde-json",
+            "crates:serde",
+            "crates:tokio",
+            "crates:libc"
+        ]
+    );
+    assert!(
+        pkg("package.json", "{\"dependencies\": {").is_empty(),
+        "a fragment is not read"
+    );
+    assert!(pkg("notes.txt", "Django==5.0.1").is_empty());
+}
+
 #[test]
 fn cloud_cli_operations() {
     let cloud = |cmd: &str| strs(&shell(cmd), Fact::ShellCloud);

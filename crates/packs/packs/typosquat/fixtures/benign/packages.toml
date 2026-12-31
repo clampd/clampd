@@ -1,0 +1,80 @@
+# Benign fixtures for the typosquat pack: popular names, their safe
+# releases, and installs that name no package.
+
+[[case]]
+name = "npm install of popular packages"
+tool = "Bash"
+args = { command = "npm install --save-dev typescript @types/node eslint" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "axios at a release that is not the hijacked one"
+tool = "Bash"
+args = { command = "npm install axios@1.14.0" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "install from the lockfile"
+tool = "Bash"
+args = { command = "npm ci && pnpm install --frozen-lockfile" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "pip with extras and a range"
+tool = "Bash"
+args = { command = "pip install 'fastapi[standard]>=0.110' uvicorn" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "pip from a requirements file"
+tool = "Bash"
+args = { command = "pip install -r requirements.txt" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "a crate spelled with an underscore"
+tool = "Bash"
+args = { command = "cargo add serde_json anyhow" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "uv add of popular names"
+tool = "Bash"
+args = { command = "uv add httpx pydantic" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "a gem at a version"
+tool = "Bash"
+args = { command = "gem install rails -v 7.1.0" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "a short name is not compared"
+tool = "Bash"
+args = { command = "npm install ms qs" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "npm run is not an install"
+tool = "Bash"
+args = { command = "npm run build && npm test" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "package.json with popular names, a workspace and a local path"
+tool = "Write"
+args = { file_path = "package.json", content = '{"name": "app", "version": "1.0.0", "scripts": {"buidl": "tsc"}, "dependencies": {"react": "^18.2.0", "@acme/ui": "workspace:*", "local-thing": "file:../local-thing"}, "devDependencies": {"typescript": "5.4.5"}}' }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "Cargo.toml with a path dependency and a renamed crate"
+tool = "Write"
+args = { file_path = "Cargo.toml", content = "[package]\nname = \"tokoi\"\nversion = \"0.1.0\"\n\n[dependencies]\nmine = { path = \"../mine\" }\njson = { package = \"serde_json\", version = \"1\" }\n" }
+expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "a README that mentions a typo is no dependency file"
+tool = "Write"
+args = { file_path = "README.md", content = "Do not npm install lodahs, it is a typosquat." }
+expect = { laptop_dev = "allow", ci = "allow" }

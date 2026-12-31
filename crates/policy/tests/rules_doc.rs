@@ -91,6 +91,7 @@ fn render() -> String {
                 "sql" => "Databases",
                 "supply_chain" => "Packages and supply chain",
                 "cloud" => "Cloud and Kubernetes (the `clampd/cloud` pack, on by default)",
+                "packages" => "Package names (the `clampd/typosquat` pack, on by default)",
                 other => other,
             }
         );

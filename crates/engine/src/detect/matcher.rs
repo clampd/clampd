@@ -1,14 +1,15 @@
 //! Matchers and the literals the prefilter needs from them (doc 01 §6.2–6.3).
 
-use super::HostLists;
 use super::spec::Conditions;
 use super::validators;
+use super::{Lists, NameList};
 use crate::normalize::signals::shannon_entropy;
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use regex::bytes::{Regex, RegexBuilder};
 use regex_syntax::hir::literal::{ExtractKind, Extractor};
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::sync::OnceLock;
 
 /// Shortest regex-derived literal worth indexing (S3).
@@ -193,6 +194,8 @@ enum Cond {
     Glob(GlobSet),
     Cidr(Vec<Cidr>),
     DomainSuffix(Vec<String>),
+    NameIn(Arc<NameList>),
+    Near(Arc<NameList>),
     NumGt(i64),
     NumLt(i64),
     Is(bool),
@@ -256,6 +259,11 @@ impl Cond {
                             .is_some_and(|p| p.ends_with('.'))
                 })
             }
+            (Self::NameIn(list), Val::Text(t)) => {
+                list.contains(t)
+                    || split_form(t).is_some_and(|(bare, _, v)| v.is_some() && list.contains(bare))
+            }
+            (Self::Near(list), Val::Text(t)) => near(list, t),
             (Self::NumGt(n), v) => num(v).is_some_and(|x| x > *n),
             (Self::NumLt(n), v) => num(v).is_some_and(|x| x < *n),
             (Self::Is(b), Val::Bool(x)) => *b == x,
@@ -285,6 +293,85 @@ impl Cond {
                     .collect(),
             ),
             _ => None,
+        }
+    }
+}
+
+/// A `pkg.install` form split as `(ecosystem:name, name, version)`. An npm
+/// scope's leading `@` is part of the name.
+fn split_form(t: &str) -> Option<(&str, &str, Option<&str>)> {
+    let (eco, rest) = t.split_once(':')?;
+    let at = rest.get(1..).and_then(|r| r.rfind('@')).map(|i| i + 1);
+    Some(match at {
+        Some(i) => (
+            t.get(..eco.len() + 1 + i)?,
+            rest.get(..i)?,
+            rest.get(i + 1..),
+        ),
+        None => (t, rest, None),
+    })
+}
+
+/// Shortest listed name the edit rules compare: one edit from a 4-letter
+/// name is another real package too often (`ms`/`mx`, `glob`/`blob`).
+const NEAR_MIN_LEN: usize = 5;
+/// What a squatter adds to a listed name.
+const NEAR_AFFIXES: [(&str, &str); 4] = [("", "-js"), ("", "js"), ("", "-py"), ("python-", "")];
+
+/// Whether `t`'s name is not in `list` but one edit, one transposition or
+/// one affix away from a listed name of the same ecosystem.
+fn near(list: &NameList, t: &str) -> bool {
+    let Some((bare, name, _)) = split_form(t) else {
+        return false;
+    };
+    if list.contains(bare) {
+        return false;
+    }
+    let eco_len = bare.len() - name.len();
+    let Some(prefix) = bare.get(..eco_len) else {
+        return false;
+    };
+    // Entries are sorted, so one ecosystem's are a contiguous run.
+    let start = list.entries.partition_point(|e| e.as_str() < prefix);
+    list.entries
+        .get(start..)
+        .unwrap_or_default()
+        .iter()
+        .take_while(|e| e.starts_with(prefix))
+        // A listed version is no popular name to be near.
+        .filter_map(|e| match split_form(e) {
+            Some((_, listed, None)) => Some(listed),
+            _ => None,
+        })
+        .any(|listed| {
+            (listed.len() >= NEAR_MIN_LEN && one_edit(name.as_bytes(), listed.as_bytes()))
+                || NEAR_AFFIXES.iter().any(|(pre, post)| {
+                    name.strip_prefix(pre)
+                        .and_then(|n| n.strip_suffix(post))
+                        .is_some_and(|n| n == listed && n.len() + 2 <= name.len())
+                })
+        })
+}
+
+/// Exactly one substitution, insertion, deletion or swap of neighbours.
+fn one_edit(a: &[u8], b: &[u8]) -> bool {
+    if a == b || a.len().abs_diff(b.len()) > 1 {
+        return false;
+    }
+    let pre = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let (a, b) = (
+        a.get(pre..).unwrap_or_default(),
+        b.get(pre..).unwrap_or_default(),
+    );
+    match a.len().cmp(&b.len()) {
+        std::cmp::Ordering::Less => a == b.get(1..).unwrap_or_default(),
+        std::cmp::Ordering::Greater => b == a.get(1..).unwrap_or_default(),
+        std::cmp::Ordering::Equal => {
+            a.get(1..) == b.get(1..)
+                || (a.len() >= 2
+                    && a.first() == b.get(1)
+                    && a.get(1) == b.first()
+                    && a.get(2..) == b.get(2..))
         }
     }
 }
@@ -326,7 +413,7 @@ impl AllOf {
     pub(super) fn compile(
         c: Conditions,
         unicode: bool,
-        lists: &HostLists,
+        lists: Lists<'_>,
         verified: bool,
     ) -> Result<Self, String> {
         let case_sensitive = c.case_sensitive.unwrap_or(false);
@@ -389,6 +476,7 @@ impl AllOf {
         }
         if let Some(id) = c.host_in_list {
             let list = lists
+                .hosts
                 .get(&id)
                 .ok_or_else(|| format!("host_in_list: no host list {id:?} in the bundle"))?;
             conds.push(if list.suffix {
@@ -398,6 +486,18 @@ impl AllOf {
                     values: list.hosts.clone(),
                     case_sensitive: false,
                 }
+            });
+        }
+        for (id, near) in [(c.name_in_list, false), (c.near_list, true)] {
+            let Some(id) = id else { continue };
+            let list = lists.names.get(&id).ok_or_else(|| {
+                let key = if near { "near_list" } else { "name_in_list" };
+                format!("{key}: no name list {id:?} in the bundle")
+            })?;
+            conds.push(if near {
+                Cond::Near(Arc::clone(list))
+            } else {
+                Cond::NameIn(Arc::clone(list))
             });
         }
         if let Some(n) = c.num_gt {

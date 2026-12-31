@@ -336,6 +336,28 @@ pub struct HostList {
 /// Host lists by id.
 pub type HostLists = BTreeMap<String, HostList>;
 
+/// A named package list (`[[name_list]]`, doc 23 §15), merged across packs:
+/// entries `<ecosystem>:<name>` or `<ecosystem>:<name>@<version>`, names
+/// normalised as the registry compares them, sorted, unique.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NameList {
+    /// The entries, sorted.
+    pub entries: Vec<String>,
+}
+
+impl NameList {
+    /// Whether the list holds exactly this entry.
+    #[must_use]
+    pub fn contains(&self, entry: &str) -> bool {
+        self.entries
+            .binary_search_by(|e| e.as_str().cmp(entry))
+            .is_ok()
+    }
+}
+
+/// Package lists by id, shared: a list can hold many thousand entries.
+pub type NameLists = BTreeMap<String, std::sync::Arc<NameList>>;
+
 /// Compile options.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CompileOptions {
@@ -343,6 +365,8 @@ pub struct CompileOptions {
     pub strictness: Strictness,
     /// Host lists `host_in_list` may name.
     pub host_lists: HostLists,
+    /// Package lists `name_in_list` and `near_list` may name.
+    pub name_lists: NameLists,
     /// The sources' digest already passed a full compile with this engine
     /// (doc 10 §5.3, OI-46, OI-89): skip inline tests, and build regexes on
     /// first use instead of validating them all up front. The default does
@@ -361,7 +385,11 @@ pub fn compile_with(
     sources: &[Source],
     options: CompileOptions,
 ) -> Result<Compiled, Vec<CompileError>> {
-    let result = compile_inner(sources, &options.host_lists, options.verified)?;
+    let lists = Lists {
+        hosts: &options.host_lists,
+        names: &options.name_lists,
+    };
+    let result = compile_inner(sources, lists, options.verified)?;
     let warnings = crate::pack::enforce(options.strictness, result.warnings)?;
     Ok(Compiled {
         set: result.set,
@@ -369,9 +397,16 @@ pub fn compile_with(
     })
 }
 
+/// The bundle's lists detectors may name.
+#[derive(Clone, Copy)]
+pub(super) struct Lists<'a> {
+    pub hosts: &'a HostLists,
+    pub names: &'a NameLists,
+}
+
 fn compile_inner(
     sources: &[Source],
-    lists: &HostLists,
+    lists: Lists<'_>,
     verified: bool,
 ) -> Result<Compiled, Vec<CompileError>> {
     let mut errors = Vec::new();
@@ -444,7 +479,7 @@ fn compile_inner(
 fn compile_detector(
     source: &str,
     d: DetectorSpec,
-    lists: &HostLists,
+    lists: Lists<'_>,
     verified: bool,
     warnings: &mut Vec<CompileWarning>,
 ) -> Result<(Detector, Vec<TestSpec>), String> {

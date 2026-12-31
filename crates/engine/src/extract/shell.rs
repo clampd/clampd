@@ -2161,6 +2161,9 @@ impl Shell<'_, '_> {
             for form in cloud_forms(&prog, args) {
                 self.out.push_str(Fact::ShellCloud, &form, self.source);
             }
+            for form in super::packages::install_forms(&prog, args) {
+                self.out.push_str(Fact::PkgInstall, &form, self.source);
+            }
             let interpreter = INTERPRETERS.contains(&prog.as_str());
             let stdin_program = interpreter && reads_program_from_stdin(&prog, args);
             // In `shell.pipeline` an interpreter that gets its program from an

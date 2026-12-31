@@ -96,7 +96,15 @@ fn a_project_pack_is_discovered_and_its_failures_fail_the_run() {
         .iter()
         .filter_map(|p| p["id"].as_str())
         .collect();
-    assert_eq!(ids, ["clampd/baseline", "clampd/cloud", "acme/test"]);
+    assert_eq!(
+        ids,
+        [
+            "clampd/baseline",
+            "clampd/cloud",
+            "clampd/typosquat",
+            "acme/test"
+        ]
+    );
     // The benign case is held on a laptop and denied in CI: exit 1.
     let o = clampd(dir.path(), &["policy", "test"]);
     assert_eq!(code(&o), 1, "{}", stdout(&o));
@@ -140,7 +148,15 @@ fn lint_checks_the_users_local_packs() {
         .iter()
         .filter_map(|p| p["id"].as_str())
         .collect();
-    assert_eq!(ids, ["clampd/baseline", "clampd/cloud", "acme/test"]);
+    assert_eq!(
+        ids,
+        [
+            "clampd/baseline",
+            "clampd/cloud",
+            "clampd/typosquat",
+            "acme/test"
+        ]
+    );
 }
 
 #[test]

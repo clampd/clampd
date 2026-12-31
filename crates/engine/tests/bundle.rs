@@ -502,6 +502,147 @@ fn host_lists_match_by_suffix_or_exactly() {
     assert!(!run("exact", "a.drop.example"));
 }
 
+// ---------------------------------------------------------------- name lists (doc 23 §15)
+
+const NAMES: &str = "[[name_list]]\nid = \"acme.popular\"\nnames = '''\n# top\nnpm:lodash\nnpm:@types/node\npypi:requests\nnpm:axios@1.14.1\nnpm:ms\n'''\n";
+
+/// Whether `value` matches a detector with `cond` over the lists given; an
+/// inline test that fails rejects the bundle, so compile tells.
+fn names_match(lists: &[(&str, &str)], cond: &str, value: &str) -> Result<bool, String> {
+    let det = |expect: &str| {
+        format!(
+            "[[detector]]\nid = \"acme.pkg\"\nversion = 1\ntitle = \"p\"\nfields = [\"pkg.install\"]\nlabels = [\"acme.pkg\"]\nseverity = \"high\"\nconfidence = \"high\"\naccept_always_run = true\n  [[detector.match]]\n  {cond}\n  [[detector.test]]\n  expect = \"{expect}\"\n  facts = {{ \"pkg.install\" = \"{value}\" }}\n"
+        )
+    };
+    let run = |expect: &str| {
+        let d = det(expect);
+        let mut files = vec![("pack.toml", MANIFEST), ("detectors/d.toml", d.as_str())];
+        files.extend_from_slice(lists);
+        compile(&pack(&files))
+    };
+    match (run("match"), run("no_match")) {
+        (Ok(_), Err(_)) => Ok(true),
+        (Err(_), Ok(_)) => Ok(false),
+        (Err(e), Err(_)) => Err(format!("{e:?}")),
+        (Ok(_), Ok(_)) => Err("both".into()),
+    }
+}
+
+#[test]
+fn name_in_list_matches_a_name_or_a_listed_release() {
+    let m = |v: &str| {
+        names_match(
+            &[("lists/n.toml", NAMES)],
+            "name_in_list = \"acme.popular\"",
+            v,
+        )
+        .expect(v)
+    };
+    assert!(m("npm:lodash"));
+    assert!(m("npm:lodash@4.17.21"), "a listed name lists every release");
+    assert!(m("npm:@types/node@20.1.0"));
+    assert!(m("npm:axios@1.14.1"));
+    assert!(!m("npm:axios@1.14.0"), "a listed release is only that one");
+    assert!(!m("npm:axios"));
+    assert!(!m("pypi:lodash"), "ecosystems are apart");
+}
+
+#[test]
+fn near_list_matches_one_edit_from_a_listed_name() {
+    let m = |v: &str| {
+        names_match(
+            &[("lists/n.toml", NAMES)],
+            "near_list = \"acme.popular\"",
+            v,
+        )
+        .expect(v)
+    };
+    for near in [
+        "npm:lodahs",
+        "npm:lodasch",
+        "npm:lodas",
+        "npm:1odash",
+        "npm:lodash-js",
+        "npm:lodashjs@1.0.0",
+        "npm:@types/nod",
+        "npm:@typess/node",
+        "pypi:reqeusts",
+        "pypi:requests-py",
+        "pypi:python-requests",
+    ] {
+        assert!(m(near), "{near}");
+    }
+    for far in [
+        "npm:lodash",
+        "npm:lodash@1.0.0",
+        "npm:lodashes-x",
+        "npm:mx",
+        "npm:axios",
+        "pypi:lodahs",
+        "npm:loadsh-js",
+    ] {
+        assert!(!m(far), "{far}");
+    }
+}
+
+/// A pack of the user's adds to a shipped list without a new release.
+#[test]
+fn name_lists_merge_and_check_entries() {
+    let more = "[[name_list]]\nextends = \"acme.popular\"\nnames = '''\nnpm:left-pad\n'''\n";
+    let lists = [("lists/a_more.toml", more), ("lists/b.toml", NAMES)];
+    assert_eq!(
+        names_match(&lists, "name_in_list = \"acme.popular\"", "npm:left-pad"),
+        Ok(true)
+    );
+    for (text, want) in [
+        (
+            "[[name_list]]\nid = \"acme.popular\"\nnames = \"npm:Lodash\"\n",
+            "is not a normalised npm name",
+        ),
+        (
+            "[[name_list]]\nid = \"acme.popular\"\nnames = \"pypi:zope.interface\"\n",
+            "is not a normalised pypi name",
+        ),
+        (
+            "[[name_list]]\nid = \"acme.popular\"\nnames = \"go:x\"\n",
+            "is not one of",
+        ),
+        (
+            "[[name_list]]\nid = \"acme.popular\"\nnames = \"lodash\"\n",
+            "is not <ecosystem>:<name>",
+        ),
+        (
+            "[[name_list]]\nid = \"acme.popular\"\nnames = \"# none\"\n",
+            "names is empty",
+        ),
+        (
+            "[[name_list]]\nextends = \"acme.nope\"\nnames = \"npm:x\"\n",
+            "which no pack declares",
+        ),
+        (
+            "[[name_list]]\nnames = \"npm:x\"\n",
+            "exactly one of id or extends",
+        ),
+    ] {
+        let e = names_match(
+            &[("lists/n.toml", text)],
+            "name_in_list = \"acme.popular\"",
+            "npm:x",
+        )
+        .expect_err(text);
+        assert!(e.contains(want), "{text}\n=> {e}");
+    }
+    let e = names_match(
+        &[("lists/a.toml", NAMES), ("lists/b.toml", NAMES)],
+        "name_in_list = \"acme.popular\"",
+        "npm:x",
+    )
+    .expect_err("twice");
+    assert!(e.contains("declared twice"), "{e}");
+    let e = names_match(&[], "near_list = \"acme.popular\"", "npm:x").expect_err("missing");
+    assert!(e.contains("no name list"), "{e}");
+}
+
 // ---------------------------------------------------------------- verified digests (OI-46)
 
 const T_MANIFEST: &str = "id = \"acme/t\"\nversion = \"0.1.0\"\nmin_engine = \"0.0.0\"\nstatus = \"experimental\"\ndescription = \"t\"\n";

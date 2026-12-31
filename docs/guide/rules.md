@@ -153,6 +153,13 @@ In observe mode (`clampd install --observe`) nothing is blocked or held: what wo
 | `clampd.k8s.host_access` | Starts a pod with the node's host access | guard | held for you | blocked | - | A pod with the node's host access can read every other pod's secrets on it. Ask the user to run it. |
 | `clampd.k8s.privileged_manifest` | Writes a Kubernetes manifest with privileged or host access | watch | recorded | held | - | A privileged pod, or one that mounts the host, can take over the node. Say why it needs this, so the reviewer of the change sees it. |
 
+## Package names (the `clampd/typosquat` pack, on by default)
+
+| Rule | What it catches | Tier | On your laptop | Unattended | Also feeds | What the agent is told |
+|---|---|---|---|---|---|---|
+| `clampd.pkg.malicious` | Installs a package or release published as malicious | block | blocked | blocked | - | An OSV advisory lists this package, or this release of it, as malicious. Do not install it; pick another release or package, and tell the user. |
+| `clampd.pkg.typosquat` | Installs a package one typo from a popular one | guard | held for you | blocked | - | This name is one letter, a swap or an affix away from a popular package, a common trick to get a look-alike installed. Check the spelling; if this is the package the user meant, ask them. |
+
 ## Combinations within one call
 
 | Rule | What it catches | Where | Effect | Built from |

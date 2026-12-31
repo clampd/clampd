@@ -6,6 +6,7 @@
 //! never treated as clean.
 
 mod own;
+pub(crate) mod packages;
 mod patch;
 mod path;
 mod shell;
@@ -36,6 +37,14 @@ pub enum Fact {
     /// `aws:iam:attach-role-policy …`, `kubectl -n prod delete ns prod` is
     /// `kubectl:delete:namespace prod`, `terraform destroy` is `iac:destroy`.
     ShellCloud,
+    /// Each package an install command names (`npm install`, `pip install`,
+    /// `cargo add`, `gem install`, `npx`, `uvx`, …), or a dependency file
+    /// the call writes lists (`package.json`, `requirements*.txt`,
+    /// `pyproject.toml`, `Cargo.toml`), as
+    /// `<ecosystem>:<name>`, or `<ecosystem>:<name>@<version>` when it names
+    /// one exact version; names normalised as the registry compares them
+    /// (doc 23 §15).
+    PkgInstall,
     /// Each program basename, including wrappers.
     ShellProgram,
     /// Every word.
@@ -162,6 +171,7 @@ impl Fact {
         Self::ShellCommand,
         Self::ShellGit,
         Self::ShellCloud,
+        Self::PkgInstall,
         Self::ShellProgram,
         Self::ShellArgv,
         Self::ShellPipeline,
@@ -207,6 +217,7 @@ impl Fact {
             Self::ShellCommand => "shell.command[*]",
             Self::ShellGit => "shell.git[*]",
             Self::ShellCloud => "shell.cloud[*]",
+            Self::PkgInstall => "pkg.install[*]",
             Self::ShellProgram => "shell.program[*]",
             Self::ShellArgv => "shell.argv[*]",
             Self::ShellPipeline => "shell.pipeline[*]",
@@ -413,6 +424,7 @@ impl Parser {
                 F::ShellCommand,
                 F::ShellGit,
                 F::ShellCloud,
+                F::PkgInstall,
                 F::ShellProgram,
                 F::ShellArgv,
                 F::ShellPipeline,
@@ -643,6 +655,8 @@ pub fn extract(
     }
     // A patch that parses has its text leaf replaced by the lines it adds.
     let mut patches: Vec<String> = Vec::new();
+    // A dependency file the call writes: its text is read for packages.
+    let mut manifests: Vec<(packages::Manifest, String)> = Vec::new();
     for binding in &spec.bindings {
         for (source, value) in resolve(args, &binding.pointer) {
             let Some(text) = value.as_str() else {
@@ -651,7 +665,10 @@ pub fn extract(
             };
             match binding.parser {
                 Parser::Shell => shell_command(text, &source, &mut out),
-                Parser::Path => path::record(text, &source, &mut out),
+                Parser::Path => {
+                    path::record(text, &source, &mut out);
+                    manifests.extend(packages::Manifest::of(text).map(|m| (m, source.clone())));
+                }
                 Parser::Tree => {
                     path::record(text, &source, &mut out);
                     if !text.contains(['*', '?']) {
@@ -673,7 +690,7 @@ pub fn extract(
     if let Some((inside, source)) = out.workspace.take() {
         out.push(Fact::FsInWorkspace, FactValue::Bool(inside), &source);
     }
-    text_leaves(args, &patches, &mut out);
+    text_leaves(args, &patches, &manifests, &mut out);
     out.facts
 }
 
@@ -845,7 +862,14 @@ fn resolve<'v>(root: &'v Value, pointer: &str) -> Vec<(String, &'v Value)> {
 }
 
 /// Every string leaf, depth-first in document order.
-fn text_leaves(args: &Value, patches: &[String], out: &mut Out<'_>) {
+/// Every string leaf as `text`. Where the call writes a dependency file,
+/// every other string leaf is also read as that file (`pkg.install`).
+fn text_leaves(
+    args: &Value,
+    patches: &[String],
+    manifests: &[(packages::Manifest, String)],
+    out: &mut Out<'_>,
+) {
     let mut stack: Vec<(String, &Value, usize)> = vec![(String::new(), args, 0)];
     let mut leaves = 0;
     while let Some((path, value, depth)) = stack.pop() {
@@ -862,6 +886,13 @@ fn text_leaves(args: &Value, patches: &[String], out: &mut Out<'_>) {
                 }
                 leaves += 1;
                 out.push_str(Fact::Text, s, &path);
+                for (m, at) in manifests {
+                    if *at != path {
+                        for form in m.forms(s) {
+                            out.push_str(Fact::PkgInstall, &form, &path);
+                        }
+                    }
+                }
             }
             Value::Array(items) => {
                 for (i, v) in items.iter().enumerate().rev() {

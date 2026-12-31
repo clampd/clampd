@@ -268,7 +268,7 @@ impl Bundle {
             .iter()
             .map(|s| (s.name.as_str(), s.toml.as_str()))
             .collect();
-        let host_lists = lists::host_lists(&list_texts)
+        let (host_lists, name_lists) = lists::named_lists(&list_texts)
             .map_err(|es| {
                 errors.extend(
                     es.into_iter()
@@ -281,6 +281,7 @@ impl Bundle {
             detect::CompileOptions {
                 strictness,
                 host_lists,
+                name_lists,
                 verified,
             },
         )

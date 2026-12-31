@@ -1,0 +1,12 @@
+id = "clampd/typosquat"
+version = "0.1.0"
+min_engine = "0.3.16"  # pkg.install, name_list; 0.3.17 at release
+status = "stable"
+default = true
+description = "Installs of known malicious packages and of names one typo from a popular package, on npm, PyPI, crates.io and RubyGems (doc 23 §5.4, §15). On by default."
+
+# A malicious release is refused everywhere. A near name is held on a
+# laptop, where the user can say it is the one they meant, and refused in CI.
+[tiers]
+block = ["supply_chain.malicious"]
+guard = ["supply_chain.typosquat"]

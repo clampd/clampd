@@ -68,7 +68,7 @@ In `default`, `acceptEdits` and `plan` modes a hold is Claude Code's own "Do you
 
 ## Built-in packs
 
-Besides the baseline, Clampd ships packs that a profile can switch on. The cloud pack (`clampd/cloud`: destroying, exposing and admin-granting `aws`, `gcloud`, `az`, `kubectl`, `helm` and `terraform` commands, and privileged Kubernetes manifests) is on by default; its rules are in [rules.md](rules.md). The CI pack is added in a CI run. A pack that is off by default is switched on in `~/.config/clampd/profile.toml` (or a trusted repository's `.clampd/profile.toml`):
+Besides the baseline, Clampd ships packs that a profile can switch on. The cloud pack (`clampd/cloud`: destroying, exposing and admin-granting `aws`, `gcloud`, `az`, `kubectl`, `helm` and `terraform` commands, and privileged Kubernetes manifests) and the typosquat pack (`clampd/typosquat`, below) are on by default; their rules are in [rules.md](rules.md). The CI pack is added in a CI run. A pack that is off by default is switched on in `~/.config/clampd/profile.toml` (or a trusted repository's `.clampd/profile.toml`):
 
 ```toml
 [profile]
@@ -77,6 +77,14 @@ packs = ["clampd/ci-pr-agent"]
 ```
 
 A pack can only add rules, never turn one off, and a name that is no built-in pack makes the policy fail to compile, which `clampd status` and `clampd policy lint` report. `clampd status` lists the loaded packs. The cloud pack reads the command line as the CLI does, with the CLI's own options (`--profile`, `-n`, `--context`, `-chdir`) removed, so their order does not hide an operation; a cloud command inside a shell function or an alias (`aws_cli cloudformation delete-stack`) is not seen.
+
+### The typosquat pack
+
+The typosquat pack (`clampd/typosquat`, on by default) reads the packages an install command names (`npm`, `pnpm`, `yarn` and `bun` add or install, `npx`, `bunx`, `pip`, `uv`, `uvx`, `pipx`, `poetry add`, `cargo add` and `install`, `gem install`). It refuses a package or release that an [OSV](https://osv.dev) malicious-package advisory lists, and holds a name one letter, one swap or one `-js`, `-py` or `python-` away from one of the 5,000 most depended-on packages of npm, PyPI or crates.io.
+
+- **The malicious list is a snapshot** of the advisories of the 12 months before the release; a newer advisory reaches you with the next release. Your own pack can add names to it without a release: a `lists/*.toml` with `[[name_list]] extends = "clampd.malicious_packages"` and one `npm:name` or `npm:name@1.2.3` per line.
+- **A real package can look like a typo:** about one in 40 moderately used packages is one edit from a popular one (`remotion` and `emotion`). On your laptop you approve it; in CI it is refused unless an exception covers it.
+- **What it does not see:** packages named only in `package.json`, `requirements.txt`, `pyproject.toml` or a lockfile, and then installed with a bare `npm install`; `go get` and `go install`; RubyGems typos (no popular list with a licence we can use; malicious gems are refused); a malicious release whose advisory gives a range, not versions.
 
 ## Tools Clampd has no map for
 

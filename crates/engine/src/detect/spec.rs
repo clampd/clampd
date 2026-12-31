@@ -92,6 +92,12 @@ pub(super) struct Conditions {
     pub domain_suffix_in: Option<Vec<String>>,
     /// A `[[host_list]]` id from the bundle's lists (doc 09 §8).
     pub host_in_list: Option<String>,
+    /// A `[[name_list]]` id: the `pkg.install` form, or its name without
+    /// the version, is listed (doc 23 §15).
+    pub name_in_list: Option<String>,
+    /// A `[[name_list]]` id: the name is one edit from a listed name and
+    /// not listed itself (doc 23 §15).
+    pub near_list: Option<String>,
     pub num_gt: Option<i64>,
     pub num_lt: Option<i64>,
     pub entropy_gt: Option<f64>,

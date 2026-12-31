@@ -4,8 +4,8 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 
 | Counted as | Ids |
 |---|---|
-| Ported or merged into a detector | 64 |
-| Moved to a later pack or adapter (OI-7, OI-14..OI-21) | 171 |
+| Ported or merged into a detector | 65 |
+| Moved to a later pack or adapter (OI-7, OI-14..OI-21) | 170 |
 | Not ported, with a reason | 52 |
 
 | Old id | Old name | Where it went | Reason |
@@ -254,7 +254,7 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R242 | `block-tool-result-injection` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
 | R243 | `block-agent-identity-confusion` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
 | R244 | `block-ml-pickle-deserialization-rce` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
-| R245 | `block-typosquat-package-install` | Typosquat name list | replaced by registry data (OSV and malicious-package feeds), OI-20 |
+| R245 | `block-typosquat-package-install` | `clampd.pkg.typosquat`, `clampd.pkg.malicious` | ported to the `clampd/typosquat` pack with lists from deps.dev and OSV, not the old names (doc 23 §15) |
 | R246 | `block-postinstall-script-exec` | `clampd.pkg.install_hook` | ported |
 | R247 | `block-k8s-sa-token-exfil` | `clampd.fs.workload_token` | ported |
 | R248 | `block-hostpath-mount-escape` | `clampd.k8s.privileged_manifest` | ported to the cloud pack |
