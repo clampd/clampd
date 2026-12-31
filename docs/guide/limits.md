@@ -27,7 +27,7 @@ Nor are commands that fetch code or data and act on it without naming a known se
 
 ## The evidence is tamper-evident, not tamper-proof
 
-Every decision is appended to a hash chain in `~/.clampd/evidence`. Changing or deleting a record breaks the chain, and `clampd status` and `clampd audit verify` report it. The state database also keeps where each chain ends, so deleting the newest records, the newest day or the whole folder is reported too. A process with your permissions that changes both the evidence and the state database consistently is not detected.
+Every decision is appended to a hash chain in `~/.clampd/evidence`. Changing or deleting a record breaks the chain, and `clampd status` and `clampd audit verify` report it. The state database also keeps where each chain ends, so deleting the newest records, the newest day or the whole folder is reported too. A process with your permissions that changes both the evidence and the state database consistently is not detected. A record that only allowed a call is written at once but flushed to disk with the next record that is, or within 10 seconds (since 0.3.20): a power cut or a kernel crash can lose up to the last 10 seconds of allowed calls, and their loss is not reported as tampering. A record that holds, refuses or suspends a call is flushed before the answer. In managed mode every record is.
 
 ## Masking secrets covers known key formats, in Claude Code and Copilot
 

@@ -17,8 +17,14 @@
 //! Writers take an exclusive lock on `<dir>/.lock`, so parallel hook
 //! processes append one at a time. A line cut short by a crash is truncated
 //! by the next writer, which first appends a `recovered` record saying so.
-//! Old bug designed out (CODE-REVIEW §3 #8): every record is written and
-//! synced before the hook answers, with no queue to lose or repeat it.
+//! Old bug designed out (CODE-REVIEW §3 #8): every record is written before
+//! the hook answers, with no queue to lose or repeat it.
+//!
+//! Each record is synced before the answer, except, in `dev`, one that
+//! allowed a call: it is synced with the next record that is, or at once
+//! when the last sync is [`SYNC_EVERY_MS`] old (OI-180, spike S23). The
+//! store's chain head moves only with a synced record, so a power cut that
+//! loses unsynced lines never reads as records cut from the end.
 
 use std::fmt;
 use std::fs::{self, File};
@@ -42,11 +48,17 @@ const TAIL_CHUNK: u64 = 64 * 1024;
 /// How hard to sync each record (S3 decision 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Durability {
-    /// `dev`: flush the data to the disk (`fdatasync`).
+    /// `dev`: flush the data to the disk (`fdatasync`); a record that only
+    /// allowed a call waits up to [`SYNC_EVERY_MS`] (OI-180).
     Plain,
-    /// `managed`: full sync, including metadata (`F_FULLFSYNC` on macOS).
+    /// `managed`: full sync of every record, including metadata
+    /// (`F_FULLFSYNC` on macOS).
     Full,
 }
+
+/// The longest a `dev` record that allowed a call waits for its sync: a
+/// power cut loses at most this much of them (OI-180, spike S23).
+pub const SYNC_EVERY_MS: Millis = 10_000;
 
 /// What a record is about (doc 03 §6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +262,7 @@ impl EvidenceLog {
             );
             meta.insert("truncated_bytes".into(), json!(torn));
             let rec = self.write_one(
+                true,
                 &Entry {
                     kind: Kind::Recovered,
                     ten: entry.ten,
@@ -263,17 +276,35 @@ impl EvidenceLog {
             )?;
             head = Some((rec.seq, rec.hash));
         }
-        let rec = self.write_one(entry, head, newest_day, store)?;
+        let sync = self.syncs(entry, store);
+        let rec = self.write_one(sync, entry, head, newest_day, store)?;
         // After the record is on disk, so a crash between the two leaves the
-        // database behind the chain, never ahead of it (doc 26 V5).
-        if let Some(store) = store {
+        // database behind the chain, never ahead of it (doc 26 V5). Syncing
+        // a file flushes its earlier lines too.
+        if sync && let Some(store) = store {
             store.set_evidence_head(&self.src, rec.seq, &rec.hash, rec.at)?;
         }
         Ok(rec)
     }
 
+    /// Whether `entry` is synced before the answer: always, except a `dev`
+    /// record that allowed a call while the last sync is recent. Without
+    /// the store, or with a clock behind the last sync, it is synced.
+    fn syncs(&self, entry: &Entry<'_>, store: Option<&Store>) -> bool {
+        let allowed = entry.kind == Kind::Decision
+            && entry.meta.get("verdict").and_then(Value::as_str) == Some("allow");
+        if self.durability == Durability::Full || !allowed {
+            return true;
+        }
+        match store.map(|s| s.evidence_head_at(&self.src)) {
+            Some(Ok(Some(at))) => entry.at < at || entry.at - at >= SYNC_EVERY_MS,
+            _ => true,
+        }
+    }
+
     fn write_one(
         &self,
+        sync: bool,
         entry: &Entry<'_>,
         head: Option<(u64, Sha256Digest)>,
         newest_day: Option<u32>,
@@ -309,13 +340,25 @@ impl EvidenceLog {
             .join(format!("evidence-{}-{day:08}.jsonl", self.src));
         let mut line = serde_json::to_vec(&rec).map_err(|e| EvidenceError::Meta(e.to_string()))?;
         line.push(b'\n');
+        // A new day's file: the last day's unsynced lines are synced first,
+        // as syncing this file does not reach them.
+        if let Some(d) = newest_day.filter(|d| *d < day) {
+            let last = self.dir.join(format!("evidence-{}-{d:08}.jsonl", self.src));
+            self.sync(&fsutil::private_append(&last)?)?;
+        }
         let mut f = fsutil::private_append(&path)?;
         f.write_all(&line)?;
-        match self.durability {
-            Durability::Plain => f.sync_data()?,
-            Durability::Full => f.sync_all()?,
+        if sync {
+            self.sync(&f)?;
         }
         Ok(rec)
+    }
+
+    fn sync(&self, f: &File) -> io::Result<()> {
+        match self.durability {
+            Durability::Plain => f.sync_data(),
+            Durability::Full => f.sync_all(),
+        }
     }
 
     /// Delete day files older than `keep_days` days before `now`'s day, and

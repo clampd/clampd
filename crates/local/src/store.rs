@@ -824,6 +824,22 @@ impl Store {
         Ok(())
     }
 
+    /// When the head of source `src`'s chain was recorded: the time of its
+    /// last synced record (OI-180).
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub fn evidence_head_at(&self, src: &str) -> Result<Option<Millis>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT at FROM evidence_heads WHERE src = ?1",
+                params![src],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// The last record of every evidence chain, as [`Self::set_evidence_head`]
     /// recorded it: `(src, seq, hash)`.
     ///

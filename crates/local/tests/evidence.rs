@@ -417,3 +417,60 @@ fn source_ids_are_checked() {
         );
     }
 }
+
+/// OI-180: in `dev` a record that allowed a call waits for the next synced
+/// record, or for the last sync to be 10 s old; the store's head moves only
+/// with a synced record, so a power cut that loses the unsynced lines is
+/// not read as records cut from the end. `managed` syncs every record.
+#[test]
+fn allowed_records_wait_for_a_sync_and_the_head_follows_synced_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir);
+    let ev = dir.path().join("ev");
+    let log = EvidenceLog::new(&ev, "dev-a", Durability::Plain).unwrap();
+    let allow = |at: i64| Entry {
+        kind: Kind::Decision,
+        ten: TEN,
+        at,
+        meta: meta("allow"),
+        body: b"",
+    };
+    let head = |s: &clampd_local::Store| {
+        let h = s.evidence_heads().unwrap();
+        (h[0].1, s.evidence_head_at("dev-a").unwrap())
+    };
+    log.append(&entry(NOW, b""), Some(&store)).unwrap();
+    log.append(&allow(NOW + 1_000), Some(&store)).unwrap();
+    log.append(&allow(NOW + 2_000), Some(&store)).unwrap();
+    assert_eq!(head(&store), (1, Some(NOW)), "the allows wait");
+    assert!(one(&ev, Some(&store)).intact());
+
+    // A power cut lost the two unsynced lines: still intact.
+    let f = files(&ev).remove(0);
+    let saved = fs::read(&f).unwrap();
+    fs::write(&f, lines(&f)[0].clone() + "\n").unwrap();
+    assert!(one(&ev, Some(&store)).intact());
+    fs::write(&f, &saved).unwrap();
+
+    // Ten seconds after the last sync an allow is synced, and a stop always.
+    log.append(&allow(NOW + 10_000), Some(&store)).unwrap();
+    assert_eq!(head(&store), (4, Some(NOW + 10_000)));
+    log.append(&allow(NOW + 11_000), Some(&store)).unwrap();
+    log.append(&entry(NOW + 12_000, b""), Some(&store)).unwrap();
+    assert_eq!(head(&store), (6, Some(NOW + 12_000)));
+    // Without the store, every record is synced.
+    log.append(&allow(NOW + 13_000), None).unwrap();
+    assert!(one(&ev, Some(&store)).intact());
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir);
+    let ev = dir.path().join("ev");
+    let log = EvidenceLog::new(&ev, "dev-a", Durability::Full).unwrap();
+    log.append(&entry(NOW, b""), Some(&store)).unwrap();
+    log.append(&allow(NOW + 1_000), Some(&store)).unwrap();
+    assert_eq!(
+        head(&store),
+        (2, Some(NOW + 1_000)),
+        "managed syncs every record"
+    );
+}
