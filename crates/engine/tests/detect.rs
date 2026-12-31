@@ -616,7 +616,21 @@ fn pii_validators_check_digits_shape_and_made_up_numbers() {
         hit("national insurance AB123456C").is_empty(),
         "made up: a counting run"
     );
-    assert!(hit("national insurance GB103759A").is_empty(), "GB prefix");
+    // Every prefix HMRC never allocates (NIM39110).
+    let mut never: Vec<String> = ["BG", "GB", "KN", "NK", "NT", "TN", "ZZ", "AO"]
+        .iter()
+        .map(|p| (*p).to_owned())
+        .collect();
+    for l in ['D', 'F', 'I', 'Q', 'U', 'V'] {
+        never.push(format!("{l}A"));
+        never.push(format!("A{l}"));
+    }
+    for p in never {
+        assert!(
+            hit(&format!("national insurance {p}103759A")).is_empty(),
+            "{p} prefix"
+        );
+    }
     // IBAN: the registry length now.
     let iban = build(
         r#"
