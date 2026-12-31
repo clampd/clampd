@@ -1,6 +1,6 @@
 id = "clampd/typosquat"
 version = "0.1.0"
-min_engine = "0.3.16"  # pkg.install, name_list; 0.3.17 at release
+min_engine = "0.3.17"  # pkg.install, name_list
 status = "stable"
 default = true
 description = "Installs of known malicious packages and of names one typo from a popular package, on npm, PyPI, crates.io and RubyGems (doc 23 §5.4, §15). On by default."
