@@ -48,7 +48,7 @@ pub(super) fn build_regex(src: &str, unicode: bool) -> Result<Regex, regex::Erro
 }
 
 impl LazyRegex {
-    fn new(src: &str, unicode: bool, verified: bool) -> Result<Self, String> {
+    pub(super) fn new(src: &str, unicode: bool, verified: bool) -> Result<Self, String> {
         let cell = OnceLock::new();
         if !verified {
             let re = build_regex(src, unicode).map_err(|e| format!("regex {src:?}: {e}"))?;
@@ -68,14 +68,14 @@ impl LazyRegex {
             .as_ref()
     }
 
-    fn is_match(&self, text: &str) -> bool {
+    pub(super) fn is_match(&self, text: &str) -> bool {
         self.get().is_some_and(|r| r.is_match(text.as_bytes()))
     }
 
     /// Required literals (lowercased) of every match, or `None` if there is
     /// no usable set. Unicode-mode regexes have none: ASCII case-insensitive
     /// search would not be a superset for Unicode case folding.
-    fn literals(&self) -> Option<Vec<Vec<u8>>> {
+    pub(super) fn literals(&self) -> Option<Vec<Vec<u8>>> {
         if self.unicode {
             return None;
         }
@@ -555,6 +555,25 @@ impl AllOf {
                 .take(MAX_SCOPED_MATCHES)
                 .any(|m| std::str::from_utf8(m.as_bytes()).is_ok_and(|s| self.scoped.check(s))),
             None => self.scoped.check(t),
+        }
+    }
+
+    /// The byte ranges of this block's regex matches in `t`, empty matches
+    /// left out: what a response detector withholds (doc 23 §16).
+    pub(super) fn spans(&self, t: &str, out: &mut Vec<(usize, usize)>) {
+        for c in &self.conds {
+            let regexes = match c {
+                Cond::Regex(r) => std::slice::from_ref(r),
+                Cond::RegexSet(rs) => rs.as_slice(),
+                _ => continue,
+            };
+            for re in regexes.iter().filter_map(LazyRegex::get) {
+                out.extend(
+                    re.find_iter(t.as_bytes())
+                        .filter(|m| m.end() > m.start())
+                        .map(|m| (m.start(), m.end())),
+                );
+            }
         }
     }
 

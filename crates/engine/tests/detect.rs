@@ -62,6 +62,7 @@ fn input(a: &ActionClass) -> DetectInput<'_> {
         action: a,
         phase: Phase::Request,
         limits: Limits::default(),
+        programs: &[],
     }
 }
 
@@ -221,6 +222,7 @@ fn scope_and_phase() {
         action: &a,
         phase: Phase::Response,
         limits: Limits::default(),
+        programs: &[],
     };
     assert!(
         c.set.detect(&resp, &facts).findings.is_empty(),

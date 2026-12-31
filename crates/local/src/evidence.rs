@@ -67,7 +67,9 @@ pub enum Kind {
     /// approval as an exception, or raised a tier.
     PolicyChanged,
     /// Secrets were masked in a tool's output, or a prompt with a secret
-    /// was blocked (doc 12 §6). Kinds of secret only, never values.
+    /// was blocked (doc 12 §6), or text that looked like instructions to
+    /// an AI agent was withheld from or found in a tool's output (doc 23
+    /// §16). Kinds and rules only, never the text.
     Redacted,
     /// The network proxy closed or reset a connection (doc 16): where it
     /// went, bytes each way, or why it was reset. Never its content.

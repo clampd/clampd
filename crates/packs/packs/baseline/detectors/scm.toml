@@ -284,6 +284,33 @@ accept_always_run = true   # program-anchored
   facts = { "shell.command" = "gh pr list" }
 
 [[detector]]
+id = "clampd.scm.push"
+version = 1
+title = "Pushes commits or tags to a remote"
+applies_to.actions = ["shell.*"]
+fields = ["shell.git"]
+# Note tier: no effect alone. It makes the guardrails that hold pushes for
+# a reason of their own (the injection pack's) see a plain `git push`,
+# which names no host.
+labels = ["scm.push"]
+severity = "low"
+confidence = "high"
+accept_always_run = true   # program-anchored
+
+  [[detector.match]]
+  regex = '^git\s+push(\s|$)'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.git" = "git push origin feature" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "shell.git" = "git push" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "shell.git" = "git pull origin main" }
+
+[[detector]]
 id = "clampd.scm.send_elsewhere"
 version = 1
 title = "Sends the repository or files to a place that is not a configured remote"

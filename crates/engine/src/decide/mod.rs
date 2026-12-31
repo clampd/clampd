@@ -1,6 +1,8 @@
 //! The engine facade and stage scheduler (doc 01 §12). `decide` is a pure,
 //! total function of the bundle and the input.
 
+pub mod response;
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -233,11 +235,13 @@ impl Engine {
         }
 
         // 4: detect.
+        let programs = facts.programs();
         let detection = b.detectors.detect(
             &DetectInput {
                 action: &action,
                 phase: Phase::Request,
                 limits: b.profile.normalize,
+                programs: &programs,
             },
             &facts,
         );

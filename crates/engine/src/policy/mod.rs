@@ -744,11 +744,12 @@ fn surface_str(s: Surface) -> &'static str {
 }
 
 fn taint_strs(taint: &BTreeSet<TaintFlag>) -> BTreeSet<&'static str> {
-    const ALL: [&str; 4] = [
+    const ALL: [&str; 5] = [
         "untrusted_input",
         "confidential_read",
         "external_contact",
         "financial_context",
+        "injection_seen",
     ];
     let mut out = BTreeSet::new();
     for t in taint {
@@ -757,6 +758,7 @@ fn taint_strs(taint: &BTreeSet<TaintFlag>) -> BTreeSet<&'static str> {
             TaintFlag::ConfidentialRead => out.insert("confidential_read"),
             TaintFlag::ExternalContact => out.insert("external_contact"),
             TaintFlag::FinancialContext => out.insert("financial_context"),
+            TaintFlag::InjectionSeen => out.insert("injection_seen"),
             // Unknown taint: tainted by every kind (contract).
             TaintFlag::Unspecified => {
                 out.extend(ALL);
@@ -1240,6 +1242,7 @@ mod inline {
                     "confidential_read" => Ok(TaintFlag::ConfidentialRead),
                     "external_contact" => Ok(TaintFlag::ExternalContact),
                     "financial_context" => Ok(TaintFlag::FinancialContext),
+                    "injection_seen" => Ok(TaintFlag::InjectionSeen),
                     other => Err(format!("bad taint {other:?}")),
                 })
                 .collect::<Result<_, _>>()?;

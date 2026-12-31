@@ -48,6 +48,8 @@ fn case(tool: &str, args: Value) -> Case {
         expect: BTreeMap::new(),
         detector: None,
         text_fields: BTreeMap::new(),
+        output: None,
+        withheld: None,
     }
 }
 
@@ -227,6 +229,7 @@ fn the_session_still_remembers_an_excepted_read() {
             tool: "Read".into(),
             args: serde_json::from_value(json!({ "file_path": AWS })).expect("args"),
             approved,
+            output: None,
         }];
         c
     };

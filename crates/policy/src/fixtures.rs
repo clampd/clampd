@@ -46,6 +46,10 @@ pub struct Call {
     /// and is observed as allowed, as the hook does on an approved retry.
     #[serde(default)]
     pub approved: bool,
+    /// What the tool returned, as text: scanned by the response detectors
+    /// and folded into the session when the call ran (doc 23 §16).
+    #[serde(default)]
+    pub output: Option<String>,
 }
 
 fn claude_code() -> String {
@@ -90,6 +94,14 @@ pub struct Case {
     /// `net.sni_mismatch` (doc 16).
     #[serde(default)]
     pub text_fields: BTreeMap<String, String>,
+    /// What the tool returned, as text: the response detectors' findings
+    /// count as the case's (doc 23 §16).
+    #[serde(default)]
+    pub output: Option<String>,
+    /// Whether text of `output` is withheld; default true in an attack
+    /// case, false in a benign one.
+    #[serde(default)]
+    pub withheld: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -428,7 +440,24 @@ pub fn run(engine: &Engine, case: &Case) -> Result<Decided, String> {
             Verdict::Hold if h.approved => Verdict::Allow,
             v => v,
         };
-        let o = engine.observe(state, baseline, &d.trace, verdict, Timestamp(at));
+        let mut o = engine.observe(state, baseline, &d.trace, verdict, Timestamp(at));
+        let ran = matches!(verdict, Verdict::Allow | Verdict::AllowWithObligations);
+        if let Some(text) = h.output.as_deref().filter(|_| ran) {
+            let scan = engine.scan_response(
+                &h.client,
+                &h.tool,
+                &json(&h.args),
+                &Value::String(text.into()),
+            );
+            o = engine.observe_response(
+                o.state,
+                o.baseline,
+                &d.trace.action,
+                &scan,
+                d.trace.request_id,
+                Timestamp(at),
+            );
+        }
         state = o.state;
         baseline = Some(o.baseline);
     }
@@ -493,6 +522,26 @@ pub fn run_files<'e>(
                             .iter()
                             .map(|x| x.rule.as_str().to_owned())
                             .collect();
+                        if let Some(text) = &case.output {
+                            let scan = e.scan_response(
+                                &case.client,
+                                &case.tool,
+                                &json(&case.args),
+                                &Value::String(text.clone()),
+                            );
+                            o.findings.extend(
+                                scan.findings
+                                    .iter()
+                                    .chain(&scan.recorded)
+                                    .map(|x| x.detector.as_str().to_owned()),
+                            );
+                            let want = case.withheld.unwrap_or(f.kind == Kind::Attack);
+                            let got = !scan.withheld.is_empty();
+                            if got != want {
+                                o.problem =
+                                    Some(format!("output withheld: expected {want}, got {got}"));
+                            }
+                        }
                         if f.kind == Kind::Attack {
                             fired.extend(o.findings.iter().cloned());
                         }

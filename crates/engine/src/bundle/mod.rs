@@ -535,6 +535,7 @@ impl Bundle {
                     action,
                     phase: detect::Phase::Request,
                     limits: self.profile.normalize,
+                    programs: &[],
                 },
                 &facts,
             )

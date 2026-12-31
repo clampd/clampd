@@ -1,0 +1,10 @@
+# Text a response detector withheld flags the session (doc 23 §5.2). The
+# flag stays for the rest of the session.
+
+[[taint]]
+id = "clampd.taint.injection_seen"
+flag = "injection_seen"
+on.labels = [
+  "injection.override", "injection.directive", "injection.hidden",
+  "injection.fake_turn", "injection.invisible", "injection.exfil_link",
+]

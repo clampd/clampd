@@ -59,6 +59,11 @@ pub(super) enum PhaseSpec {
 pub(super) struct AppliesTo {
     #[serde(default)]
     pub actions: Vec<String>,
+    /// On a `shell` action, only calls that run one of these programs
+    /// (`curl`, `gh`): what a response detector reads from the shell
+    /// (doc 23 §16). Other actions are not narrowed.
+    #[serde(default)]
+    pub programs: Vec<String>,
 }
 
 #[derive(Deserialize)]

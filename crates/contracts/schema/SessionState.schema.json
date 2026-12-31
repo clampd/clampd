@@ -143,6 +143,11 @@
           "type": "string"
         },
         {
+          "const": "injection_seen",
+          "description": "A tool's output held text that tried to steer the agent (a prompt\ninjection, doc 23 §5.2). Set from what the agent read, not from what\nit called.",
+          "type": "string"
+        },
+        {
           "const": "unspecified",
           "description": "Unknown: treat as all taints.",
           "type": "string"

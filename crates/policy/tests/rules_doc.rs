@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
+use clampd_engine::decide::response::RECORD_ONLY_TAG;
 use clampd_policy::load::{Policy, Selection};
 
 fn root() -> PathBuf {
@@ -25,6 +26,17 @@ const TIERS: [(&str, &str, &str, &str); 4] = [
     ),
     ("clampd.tier.watch_unattended", "watch", "recorded", "held"),
     ("", "note", "recorded", "recorded"),
+];
+
+/// Response detectors: what they do to the output they read.
+const OUTPUT: [(&str, &str, &str, &str); 2] = [
+    (
+        "",
+        "output",
+        "text withheld; later egress, credential reads and pushes held for you",
+        "text withheld; later egress, credential reads and pushes blocked",
+    ),
+    ("", "output", "recorded", "recorded"),
 ];
 
 fn render() -> String {
@@ -92,6 +104,7 @@ fn render() -> String {
                 "supply_chain" => "Packages and supply chain",
                 "cloud" => "Cloud and Kubernetes (the `clampd/cloud` pack, on by default)",
                 "packages" => "Package names (the `clampd/typosquat` pack, on by default)",
+                "response" => "Tool output (the `clampd/injection` pack, on by default)",
                 other => other,
             }
         );
@@ -112,10 +125,21 @@ fn render() -> String {
                         .collect()
                 })
                 .unwrap_or_default();
-            let tier = TIERS
-                .iter()
-                .find(|(g, ..)| !g.is_empty() && !reads(g).is_disjoint(&labels))
-                .unwrap_or(&TIERS[3]);
+            // A response detector reads what a tool returned: the call
+            // already ran, so its match is withheld, and the session's
+            // guardrails act on the calls after it (doc 23 §16).
+            let record_only = det
+                .get("tags")
+                .and_then(toml::Value::as_array)
+                .is_some_and(|t| t.iter().any(|x| x.as_str() == Some(RECORD_ONLY_TAG)));
+            let tier = match (s("phase"), record_only) {
+                ("response", true) => &OUTPUT[1],
+                ("response", false) => &OUTPUT[0],
+                _ => TIERS
+                    .iter()
+                    .find(|(g, ..)| !g.is_empty() && !reads(g).is_disjoint(&labels))
+                    .unwrap_or(&TIERS[3]),
+            };
             let feeds: Vec<String> = d
                 .guardrails
                 .iter()

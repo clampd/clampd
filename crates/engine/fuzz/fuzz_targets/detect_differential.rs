@@ -75,6 +75,7 @@ fuzz_target!(|text: &str| {
         action: &action,
         phase: Phase::Request,
         limits,
+        programs: &[],
     };
     let facts = extract(
         &ExtractSpec::default(),

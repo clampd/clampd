@@ -359,6 +359,16 @@ pub struct Facts {
 }
 
 impl Facts {
+    /// The programs the call runs (`shell.program`), for detectors with
+    /// `applies_to.programs`.
+    #[must_use]
+    pub fn programs(&self) -> Vec<String> {
+        self.values(Fact::ShellProgram)
+            .filter_map(FactValue::as_str)
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// All values of one fact.
     pub fn values(&self, fact: Fact) -> impl Iterator<Item = &FactValue> {
         self.entries
@@ -691,6 +701,32 @@ pub fn extract(
         out.push(Fact::FsInWorkspace, FactValue::Bool(inside), &source);
     }
     text_leaves(args, &patches, &manifests, &mut out);
+    out.facts
+}
+
+/// Every string of a tool's output as a `text[*]` fact, by JSON pointer:
+/// what response detectors read (doc 23 §16).
+#[must_use]
+pub fn output_text(output: &Value, limits: &ExtractLimits) -> Facts {
+    let ctx = Context {
+        cwd: None,
+        home: None,
+        workspace: None,
+        extra_roots: &[],
+        links: &[],
+        control: &[],
+    };
+    let mut out = Out {
+        facts: Facts::default(),
+        limits,
+        ctx: &ctx,
+        workspace: None,
+        own: None,
+        inherited: &[],
+        here: Vec::new(),
+        script: false,
+    };
+    text_leaves(output, &[], &[], &mut out);
     out.facts
 }
 

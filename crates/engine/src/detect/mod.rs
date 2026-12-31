@@ -71,6 +71,9 @@ pub struct DetectInput<'a> {
     pub phase: Phase,
     /// Normalizer limits per value.
     pub limits: Limits,
+    /// The programs a shell call runs (`shell.program`), for detectors
+    /// with `applies_to.programs`.
+    pub programs: &'a [String],
 }
 
 /// Most locations recorded in one finding; further ones set `hits_truncated`.
@@ -181,6 +184,8 @@ struct Detector {
     exemptable: bool,
     phase: Phase,
     actions: Vec<ActionGlob>,
+    /// `applies_to.programs`, lowercased.
+    programs: Vec<String>,
     fields: Fields,
     views: [bool; 3],
     blocks: Vec<Block>,
@@ -188,12 +193,15 @@ struct Detector {
 
 impl Detector {
     fn applies(&self, input: &DetectInput<'_>) -> bool {
+        let action = input.action.as_str();
         self.phase == input.phase
-            && (self.actions.is_empty()
-                || self
-                    .actions
+            && (self.actions.is_empty() || self.actions.iter().any(|g| g.matches(action)))
+            && (self.programs.is_empty()
+                || !(action == "shell" || action.starts_with("shell."))
+                || input
+                    .programs
                     .iter()
-                    .any(|g| g.matches(input.action.as_str())))
+                    .any(|p| self.programs.iter().any(|q| q.eq_ignore_ascii_case(p))))
     }
 
     fn targets(&self, fact: Fact, value: &FactValue) -> bool {
@@ -222,8 +230,9 @@ fn view_index(v: View) -> usize {
     }
 }
 
-/// Literal prefilter: one Aho-Corasick pass per variant finds candidate detectors.
-struct Prefilter {
+/// Literal prefilter: one Aho-Corasick pass per variant finds candidate
+/// detectors (or, for the redactor's first check, candidate regexes).
+pub(super) struct Prefilter {
     ac: Option<AhoCorasick>,
     /// Detectors owning each literal.
     owners: Vec<Vec<usize>>,
@@ -232,7 +241,7 @@ struct Prefilter {
 }
 
 impl Prefilter {
-    fn candidates(&self, text: &str) -> Vec<bool> {
+    pub(super) fn candidates(&self, text: &str) -> Vec<bool> {
         let mut out = self.always.clone();
         if let Some(ac) = &self.ac {
             for m in ac.find_overlapping_iter(text.as_bytes()) {
@@ -252,10 +261,13 @@ impl Prefilter {
     }
 }
 
-/// Compiled detectors with their prefilter.
+/// Compiled detectors with their prefilters, one per phase, each built on
+/// first use: a tool call never extracts the literals of response
+/// detectors, nor tool output those of request detectors.
 pub struct DetectorSet {
     detectors: Vec<Detector>,
-    prefilter: Prefilter,
+    request: OnceLock<Prefilter>,
+    response: OnceLock<Prefilter>,
 }
 
 /// What a detector reads and produces, for `clampd policy lint`.
@@ -536,10 +548,10 @@ fn compile_inner(
         return Err(errors);
     }
 
-    let prefilter = build_prefilter(&detectors);
     let set = DetectorSet {
         detectors,
-        prefilter,
+        request: OnceLock::new(),
+        response: OnceLock::new(),
     };
     for (idx, source, test) in tests.into_iter().filter(|_| !verified) {
         if let Err(message) = set.run_inline_test(idx, &test) {
@@ -639,6 +651,18 @@ fn compile_detector(
         return Err("no [[detector.match]] blocks".into());
     }
     let redact = d.tags.iter().any(|t| t == redact::REDACT_TAG);
+    let response = matches!(d.phase, PhaseSpec::Response);
+    // What a response detector matched is withheld from the agent, so each
+    // match needs a position in the text as the agent reads it (doc 23 §16).
+    if response && redact {
+        return Err("a response detector withholds text and cannot also be tagged redact".into());
+    }
+    if response && views != [true, false, false] {
+        return Err("a response detector reads the raw view only: views = [\"raw\"]".into());
+    }
+    if d.applies_to.programs.iter().any(|p| p.trim().is_empty()) {
+        return Err("applies_to.programs has an empty name".into());
+    }
     let mut blocks = Vec::new();
     for mut table in d.matches {
         // `mask_as` names what a redact detector's match is (doc 12 §6).
@@ -653,6 +677,16 @@ fn compile_detector(
         // Masking needs each match's position: only plain regexes.
         if redact && table.keys().any(|k| k != "regex" && k != "regex_set") {
             return Err("a redact detector's match blocks may only use regex or regex_set".into());
+        }
+        if response
+            && table
+                .keys()
+                .any(|k| k != "regex" && k != "regex_set" && k != "unless")
+        {
+            return Err(
+                "a response detector's match blocks may only use regex or regex_set, and unless"
+                    .into(),
+            );
         }
         let unless = match table.remove("unless") {
             Some(u) => {
@@ -712,6 +746,12 @@ fn compile_detector(
         exemptable: d.exemptable,
         phase,
         actions,
+        programs: d
+            .applies_to
+            .programs
+            .iter()
+            .map(|p| p.to_ascii_lowercase())
+            .collect(),
         fields,
         views,
         blocks,
@@ -719,52 +759,74 @@ fn compile_detector(
     Ok((det, d.test))
 }
 
-fn build_prefilter(detectors: &[Detector]) -> Prefilter {
-    let mut literals: Vec<Vec<u8>> = Vec::new();
-    let mut owners: Vec<Vec<usize>> = Vec::new();
-    let mut always = vec![false; detectors.len()];
-    for (i, d) in detectors.iter().enumerate() {
-        for block in &d.blocks {
-            match block.all.literals() {
-                Some(lits) => {
-                    for lit in lits {
-                        match literals.iter().position(|l| *l == lit) {
-                            Some(p) => {
-                                if let Some(o) = owners.get_mut(p)
-                                    && !o.contains(&i)
-                                {
-                                    o.push(i);
+/// The prefilter over the detectors of one phase; a detector of the other
+/// phase has no literals and never runs from it.
+fn build_prefilter(detectors: &[Detector], phase: Phase) -> Prefilter {
+    Prefilter::new(
+        &detectors
+            .iter()
+            .map(|d| {
+                if d.phase == phase {
+                    d.blocks.iter().map(|b| b.all.literals()).collect()
+                } else {
+                    vec![Some(Vec::new())]
+                }
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+impl Prefilter {
+    /// A prefilter over owners (detectors, or single regexes): each owner's
+    /// blocks give their required literals, `None` for a block that must
+    /// always run.
+    pub(super) fn new(owners_blocks: &[Vec<Option<Vec<Vec<u8>>>>]) -> Self {
+        let mut literals: Vec<Vec<u8>> = Vec::new();
+        let mut owners: Vec<Vec<usize>> = Vec::new();
+        let mut always = vec![false; owners_blocks.len()];
+        for (i, blocks) in owners_blocks.iter().enumerate() {
+            for block in blocks {
+                match block {
+                    Some(lits) => {
+                        for lit in lits {
+                            match literals.iter().position(|l| l == lit) {
+                                Some(p) => {
+                                    if let Some(o) = owners.get_mut(p)
+                                        && !o.contains(&i)
+                                    {
+                                        o.push(i);
+                                    }
                                 }
-                            }
-                            None => {
-                                literals.push(lit);
-                                owners.push(vec![i]);
+                                None => {
+                                    literals.push(lit.clone());
+                                    owners.push(vec![i]);
+                                }
                             }
                         }
                     }
-                }
-                None => {
-                    if let Some(slot) = always.get_mut(i) {
-                        *slot = true;
+                    None => {
+                        if let Some(slot) = always.get_mut(i) {
+                            *slot = true;
+                        }
                     }
                 }
             }
         }
+        let ac = if literals.is_empty() {
+            None
+        } else {
+            AhoCorasickBuilder::new()
+                .ascii_case_insensitive(true)
+                .match_kind(MatchKind::Standard)
+                .build(&literals)
+                .ok()
+        };
+        // If the automaton cannot be built, every owner runs: slower, never unsafe.
+        if ac.is_none() && !literals.is_empty() {
+            always.iter_mut().for_each(|a| *a = true);
+        }
+        Self { ac, owners, always }
     }
-    let ac = if literals.is_empty() {
-        None
-    } else {
-        AhoCorasickBuilder::new()
-            .ascii_case_insensitive(true)
-            .match_kind(MatchKind::Standard)
-            .build(&literals)
-            .ok()
-    };
-    // If the automaton cannot be built, every detector runs: slower, never unsafe.
-    if ac.is_none() && !literals.is_empty() {
-        always.iter_mut().for_each(|a| *a = true);
-    }
-    Prefilter { ac, owners, always }
 }
 
 impl std::fmt::Debug for DetectorSet {
@@ -803,13 +865,27 @@ impl DetectorSet {
             .map_or(&[], |d| d.tags.as_slice())
     }
 
-    /// Prefilter shape: (indexed literals, detectors that always run).
+    /// Prefilter shape over both phases: (indexed literals, detectors that
+    /// always run).
     #[must_use]
     pub fn prefilter_stats(&self) -> (usize, usize) {
-        (
-            self.prefilter.owners.len(),
-            self.prefilter.always.iter().filter(|a| **a).count(),
-        )
+        [Phase::Request, Phase::Response]
+            .into_iter()
+            .map(|p| self.prefilter(p))
+            .fold((0, 0), |(l, a), p| {
+                (
+                    l + p.owners.len(),
+                    a + p.always.iter().filter(|a| **a).count(),
+                )
+            })
+    }
+
+    fn prefilter(&self, phase: Phase) -> &Prefilter {
+        let slot = match phase {
+            Phase::Request => &self.request,
+            Phase::Response => &self.response,
+        };
+        slot.get_or_init(|| build_prefilter(&self.detectors, phase))
     }
 
     /// Number of detectors.
@@ -822,6 +898,32 @@ impl DetectorSet {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.detectors.is_empty()
+    }
+
+    /// Where a detector matched in one text: the byte ranges of its match
+    /// blocks' regexes, for each block that holds on the text and is not
+    /// cancelled by its `unless` (doc 23 §16). A response detector's blocks
+    /// are regexes only, so each of its matches has a range.
+    #[must_use]
+    pub fn spans(&self, detector: &RuleId, text: &str) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        let v = Val::Text(text);
+        for d in self.detectors.iter().filter(|d| &d.id == detector) {
+            for b in &d.blocks {
+                if b.all.eval(v) && !b.unless.as_ref().is_some_and(|u| u.eval(v)) {
+                    b.all.spans(text, &mut out);
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether a detector has a tag.
+    #[must_use]
+    pub fn has_tag(&self, detector: &RuleId, tag: &str) -> bool {
+        self.detectors
+            .iter()
+            .any(|d| &d.id == detector && d.tags.iter().any(|t| t == tag))
     }
 
     /// Run detectors, using the prefilter.
@@ -875,6 +977,7 @@ impl DetectorSet {
                             out.skipped.push(*reason);
                         }
                     }
+                    let prefilter = prefilter.then(|| self.prefilter(input.phase));
                     self.scan_variants(&normalized, &targeted, entry, prefilter, &mut acc);
                 }
                 FactValue::Bool(b) => {
@@ -898,7 +1001,7 @@ impl DetectorSet {
         normalized: &Normalized<'_>,
         targeted: &[(usize, &Detector)],
         entry: &'f FactEntry,
-        prefilter: bool,
+        prefilter: Option<&Prefilter>,
         acc: &mut Acc<'f>,
     ) {
         for variant in &normalized.variants {
@@ -909,7 +1012,7 @@ impl DetectorSet {
             if wanted.is_empty() {
                 continue;
             }
-            let candidates = prefilter.then(|| self.prefilter.candidates(&variant.text));
+            let candidates = prefilter.map(|p| p.candidates(&variant.text));
             for (i, d) in wanted {
                 if candidates
                     .as_ref()
@@ -961,10 +1064,12 @@ impl DetectorSet {
                 });
             }
         }
+        let programs = facts.programs();
         let input = DetectInput {
             action: &action,
             phase: det.phase,
             limits: Limits::default(),
+            programs: &programs,
         };
         for (path, prefilter) in [("prefilter", true), ("reference", false)] {
             let got = !self

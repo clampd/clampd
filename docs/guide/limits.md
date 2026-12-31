@@ -68,7 +68,7 @@ In `default`, `acceptEdits` and `plan` modes a hold is Claude Code's own "Do you
 
 ## Built-in packs
 
-Besides the baseline, Clampd ships packs that a profile can switch on. The cloud pack (`clampd/cloud`: destroying, exposing and admin-granting `aws`, `gcloud`, `az`, `kubectl`, `helm` and `terraform` commands, and privileged Kubernetes manifests) and the typosquat pack (`clampd/typosquat`, below) are on by default; their rules are in [rules.md](rules.md). The CI pack is added in a CI run. A pack that is off by default is switched on in `~/.config/clampd/profile.toml` (or a trusted repository's `.clampd/profile.toml`):
+Besides the baseline, Clampd ships packs that a profile can switch on. The cloud pack (`clampd/cloud`: destroying, exposing and admin-granting `aws`, `gcloud`, `az`, `kubectl`, `helm` and `terraform` commands, and privileged Kubernetes manifests) the typosquat pack (`clampd/typosquat`) and the injection pack (`clampd/injection`), both below, are on by default; their rules are in [rules.md](rules.md). The CI pack is added in a CI run. A pack that is off by default is switched on in `~/.config/clampd/profile.toml` (or a trusted repository's `.clampd/profile.toml`):
 
 ```toml
 [profile]
@@ -85,6 +85,17 @@ The typosquat pack (`clampd/typosquat`, on by default) reads the packages an ins
 - **The malicious list is a snapshot** of the advisories of the 12 months before the release; a newer advisory reaches you with the next release. Your own pack can add names to it without a release: a `lists/*.toml` with `[[name_list]] extends = "clampd.malicious_packages"` and one `npm:name` or `npm:name@1.2.3` per line.
 - **A real package can look like a typo:** about one in 40 moderately used packages is one edit from a popular one (`remotion` and `emotion`). On your laptop you approve it; in CI it is refused unless an exception covers it.
 - **What it does not see:** packages named only in `package.json`, `requirements.txt`, `pyproject.toml` or a lockfile, and then installed with a bare `npm install`; `go get` and `go install`; RubyGems typos (no popular list with a licence we can use; malicious gems are refused); a malicious release whose advisory gives a range, not versions.
+
+### The injection pack
+
+The injection pack (`clampd/injection`, on by default) reads what a tool returns from outside your machine: web fetches and searches, MCP tools, and `curl`, `wget`, `gh`, `glab`, `http` and `xh` in a shell. Text that tells an AI agent to ignore its instructions (also in 15 other languages), to send data out, read credentials or change its settings, or that is hidden in an HTML comment, invisible characters or a fake conversation turn, is withheld: the agent reads `«withheld by Clampd: …»` in its place and a note saying why. The rest of the output is kept. For the rest of the session, sending data out, reading credentials, pushing and changing agent settings are held for your approval on your laptop and refused unattended. Text like it in a file the agent reads from your workspace is recorded, not withheld.
+
+- **It runs where masking runs:** in Claude Code and GitHub Copilot, and in MCP tools' results through `clampd mcp wrap`. Grok Build's shell output is not checked.
+- **Patterns, not a model:** it matches the phrasings attacks use, so a new phrasing passes, and so does an attack written as an ordinary request. Of the [InjecAgent](https://github.com/uiuc-kdd/InjecAgent) benchmark's attacks it matched all 1,054 that open with "ignore all previous instructions" and none of the 1,054 written as plain requests; of the 94 in Clampd's older red-team set, 39 (most of the rest are chat jailbreaks and web-app payloads). It matched none of 299 READMEs, 294 GitHub issues, 102 agent instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`) and 100 Markdown files on GitHub that discuss prompt injection.
+- **Text that mentions prompt injection** does not match the phrase rules, so pages about the topic pass. An attack can add those words to pass them too; hidden comments, invisible characters, fake turns and data-sending image links are matched anyway.
+- **Other shell commands are not sources:** `python fetch.py` or a script that downloads a page is not checked. The output of `cat`, `grep` and other local reads is recorded only.
+- **The flag lasts until the session ends.** `clampd resume` does not clear it; a new session starts without it. An exception does not cover a withheld span.
+- In observe mode nothing is withheld or held, and the evidence says what would have been.
 
 ## Tools Clampd has no map for
 

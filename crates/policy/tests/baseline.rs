@@ -48,6 +48,8 @@ fn case(tool: &str, args: Value) -> Case {
         expect: BTreeMap::new(),
         detector: None,
         text_fields: BTreeMap::new(),
+        output: None,
+        withheld: None,
     }
 }
 

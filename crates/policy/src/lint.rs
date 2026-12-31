@@ -139,7 +139,10 @@ pub fn bundle_findings(bundle: &Bundle, sources: &BTreeMap<String, String>) -> V
     // L003: a detector whose labels nothing reads changes no decision,
     // unless it says so (`tags = ["record-only"]`).
     for d in &desc.detectors {
-        if !d.tags.iter().any(|t| t == "record-only")
+        if !d
+            .tags
+            .iter()
+            .any(|t| t == clampd_engine::decide::response::RECORD_ONLY_TAG)
             && !d.labels.iter().any(|l| read.contains(l.as_str()))
         {
             out.push(finding(

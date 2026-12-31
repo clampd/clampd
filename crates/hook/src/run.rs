@@ -173,6 +173,23 @@ impl Local {
         Self { store, log, device }
     }
 
+    /// The session and baseline keys of a client's session on this device.
+    pub(crate) fn keys(&self, client: Client, session: &str) -> (SessionKey, AgentKey) {
+        let agent = ids::agent(&self.device);
+        let key = SessionKey {
+            tenant: ids::tenant(),
+            agent,
+            session: ids::session(client.name(), session),
+            root: agent,
+        };
+        let agent_key = AgentKey {
+            tenant: key.tenant,
+            agent,
+            surface: surface(client),
+        };
+        (key, agent_key)
+    }
+
     pub(crate) fn append(&self, kind: Kind, at: i64, meta: Map<String, Value>, body: &[u8]) {
         if let Some(log) = &self.log {
             // Evidence never changes the answer (doc 10 §8); a failure here
@@ -506,7 +523,7 @@ fn call_key(call: &HookCall, binding: &Sha256Digest) -> Option<(String, i64)> {
 
 /// Trust of the repository layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Trust {
+pub(crate) enum Trust {
     None,
     Trusted,
     Untrusted,
@@ -526,7 +543,7 @@ impl Trust {
 /// then baseline + user without the repository's. A user policy that cannot
 /// be read or compiled is never dropped: `None`, and every call is denied,
 /// as `clampd status` says (doc 26 D5).
-fn engine_for(
+pub(crate) fn engine_for(
     call: &HookCall,
     env: &Env,
     managed: bool,
@@ -738,6 +755,82 @@ fn ci_session(
         request_id: ids::request(env.now, ids::random(env.now)),
     });
     state
+}
+
+/// Fold a scanned tool output into the call's session (doc 23 §5.2), so
+/// the calls after it are decided with what the output held; one retry on
+/// a lost race, as for a call. A failure is recorded and changes nothing
+/// already shown: the tool has run.
+pub(crate) fn observe_response(
+    engine: &Engine,
+    call: &HookCall,
+    scan: &clampd_engine::decide::response::ResponseScan,
+    env: &Env,
+    local: &mut Local,
+    fails: &mut Vec<Fail>,
+) {
+    let (key, agent_key) = local.keys(call.client, &call.session);
+    let action = engine.bundle().classify(call.client.name(), &call.tool);
+    let Some(store) = local.store.as_mut() else {
+        return;
+    };
+    for attempt in 0..2 {
+        let stored = match store.session(&key, env.now) {
+            Ok(s) => s,
+            Err(e) => {
+                fails.push(Fail::new(
+                    "state_unavailable",
+                    "response_unrecorded",
+                    e.to_string(),
+                ));
+                return;
+            }
+        };
+        let expected = stored.as_ref().map(|s| s.seq);
+        let state = match stored {
+            Some(s) => s.state,
+            None => {
+                let new = session::new_session(key, Timestamp(env.now), &SessionConfig::default());
+                if env.ci.is_some() {
+                    ci_session(new, engine, call, env)
+                } else {
+                    new
+                }
+            }
+        };
+        let baseline = store
+            .baseline(&agent_key)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| session::new_baseline(agent_key, Timestamp(env.now)));
+        let observed = engine.observe_response(
+            state,
+            baseline,
+            &action,
+            scan,
+            ids::request(env.now, ids::random(env.now)),
+            Timestamp(env.now),
+        );
+        match store.save_session(
+            SavedSession {
+                state: &observed.state,
+                baseline: &observed.baseline,
+                expected_seq: expected,
+            },
+            env.now,
+        ) {
+            Ok(()) => return,
+            Err(StoreError::Conflict) if attempt == 0 => {}
+            Err(e) => {
+                fails.push(Fail::new(
+                    "state_unavailable",
+                    "response_unrecorded",
+                    e.to_string(),
+                ));
+                return;
+            }
+        }
+    }
 }
 
 struct Built {
@@ -1222,18 +1315,8 @@ fn decide_call(
         return r;
     }
 
-    let agent = ids::agent(&local.device);
-    let key = SessionKey {
-        tenant: ids::tenant(),
-        agent,
-        session: ids::session(client.name(), &call.session),
-        root: agent,
-    };
-    let agent_key = AgentKey {
-        tenant: key.tenant,
-        agent,
-        surface: surface(client),
-    };
+    let (key, agent_key) = local.keys(client, &call.session);
+    let agent = key.agent;
 
     // Decide and save the session, as enforced; one retry on a lost race.
     let mut outcome = None;

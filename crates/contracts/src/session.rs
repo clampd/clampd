@@ -88,6 +88,10 @@ pub enum TaintFlag {
     ExternalContact,
     /// The session is in a financial context.
     FinancialContext,
+    /// A tool's output held text that tried to steer the agent (a prompt
+    /// injection, doc 23 §5.2). Set from what the agent read, not from what
+    /// it called.
+    InjectionSeen,
     /// Unknown: treat as all taints.
     #[serde(other)]
     Unspecified,

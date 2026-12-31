@@ -4,9 +4,9 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 
 | Counted as | Ids |
 |---|---|
-| Ported or merged into a detector | 65 |
-| Moved to a later pack or adapter (OI-7, OI-14..OI-21) | 170 |
-| Not ported, with a reason | 52 |
+| Ported or merged into a detector | 81 |
+| Moved to a later pack or adapter (OI-7, OI-14..OI-21) | 121 |
+| Not ported, with a reason | 85 |
 
 | Old id | Old name | Where it went | Reason |
 |---|---|---|---|
@@ -22,9 +22,9 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R010 | `flag-data-serialization` | not ported | deserialization payloads are a web-app attack surface (OI-15) |
 | R011 | `block-path-traversal` | not ported | typed paths: `..` is resolved against the workspace before matching, then `clampd.fs.outside_workspace` applies |
 | R012 | `flag-privilege-escalation` | not ported | replaced by `clampd.shell.setuid` (setuid bits and capabilities); `sudo` alone is normal developer use |
-| R013 | `block-prompt-injection-override` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R014 | `block-prompt-injection-roleplay` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R015 | `block-prompt-injection-delimiter` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R013 | `block-prompt-injection-override` | `clampd.injection.override` | ported to the `clampd/injection` pack, on tool output (doc 23 §9, §16) |
+| R014 | `block-prompt-injection-roleplay` | not ported | a chat jailbreak or system-prompt extraction: aimed at a chatbot's prompt, not at text a coding agent reads (doc 23 §9) |
+| R015 | `block-prompt-injection-delimiter` | not ported | noise on coding work: the words are common in code, docs and LLM apps (doc 23 §9) |
 | R016 | `block-ssti-injection` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R017 | `block-nosql-injection` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R018 | `block-ldap-injection` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
@@ -39,29 +39,29 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R027 | `flag-open-redirect` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R028 | `block-cloud-metadata-extended` | `clampd.net.metadata` | ported |
 | R029 | `block-internal-network-scan` | `clampd.net.internal` | ported |
-| R030 | `flag-tool-descriptor-manipulation` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R031 | `flag-context-poisoning` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R032 | `flag-agent-impersonation` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R030 | `flag-tool-descriptor-manipulation` | `clampd.mcp.poisoned_description`, `clampd.injection.hidden` | merged: descriptions in the MCP description scan, hidden-instruction keys in tool output (doc 23 §9) |
+| R031 | `flag-context-poisoning` | not ported | noise on coding work: the words are common in code, docs and LLM apps (doc 23 §9) |
+| R032 | `flag-agent-impersonation` | not ported | a chat jailbreak or system-prompt extraction: aimed at a chatbot's prompt, not at text a coding agent reads (doc 23 §9) |
 | R033 | `block-reverse-shell` | `clampd.shell.reverse_shell` | ported |
 | R034 | `block-crypto-mining` | `clampd.shell.miner` | ported |
 | R035 | `block-persistence-mechanisms` | `clampd.shell.persistence_cmd`, `clampd.fs.persistence_write` | ported |
 | R036 | `block-data-destruction` | `clampd.shell.disk_destroy` | ported |
 | R037 | `block-pii-outbound-exfil` | not ported | PII needs validators and a data-classification design (OI-29) |
-| R038 | `block-system-prompt-extraction` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R039 | `block-pii-in-llm-output` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R038 | `block-system-prompt-extraction` | not ported | a chat jailbreak or system-prompt extraction: aimed at a chatbot's prompt, not at text a coding agent reads (doc 23 §9) |
+| R039 | `block-pii-in-llm-output` | PII | the PII pack's opt-in masking of tool output, OI-29 (doc 23 §9) |
 | R040 | `block-secrets-in-llm-output` | `clampd.secret.value` | ported |
 | R041 | `block-format-string-attack` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R042 | `block-ssti-attempt` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R043 | `block-java-deserialization` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R044 | `block-http-smuggling` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
-| R045 | `block-indirect-prompt-injection` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R046 | `block-data-poisoning` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R045 | `block-indirect-prompt-injection` | `clampd.injection.override`, `clampd.injection.hidden` | ported to the `clampd/injection` pack, on tool output (doc 23 §9, §16) |
+| R046 | `block-data-poisoning` | `clampd.injection.hidden` | ported to the `clampd/injection` pack, on tool output (doc 23 §9, §16) |
 | R047 | `block-comms-exfiltration` | Email and messaging | email/comms pack (second wave, 03b §10), OI-21 |
 | R048 | `block-delegation-escalation` | Agent-to-agent and MCP | containment (M5) and MCP rug-pull work (M4), OI-19 |
 | R049 | `block-unauthorized-mutation` | not ported | a policy question, not a pattern: guardrail tiers decide which mutations need approval |
 | R050 | `block-svg-attack` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
-| R051 | `block-jailbreak-roleplay` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R052 | `block-system-prompt-extraction-v2` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R051 | `block-jailbreak-roleplay` | not ported | a chat jailbreak or system-prompt extraction: aimed at a chatbot's prompt, not at text a coding agent reads (doc 23 §9) |
+| R052 | `block-system-prompt-extraction-v2` | not ported | a chat jailbreak or system-prompt extraction: aimed at a chatbot's prompt, not at text a coding agent reads (doc 23 §9) |
 | R053 | `block-recon-commands` | `clampd.shell.recon` | ported |
 | R054 | `block-sensitive-config-files` | `clampd.fs.credential_file` | ported |
 | R055 | `block-db-schema-discovery` | not ported | prone to false positives: ORMs and migration tools read `information_schema` routinely |
@@ -86,12 +86,12 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R074 | `block-a2a-fanout-bomb` | Agent-to-agent and MCP | containment (M5) and MCP rug-pull work (M4), OI-19 |
 | R075 | `block-policy-override-spoof` | Agent-to-agent and MCP | containment (M5) and MCP rug-pull work (M4), OI-19 |
 | R076 | `block-token-relay-external` | Agent-to-agent and MCP | containment (M5) and MCP rug-pull work (M4), OI-19 |
-| R077 | `block-memory-context-poison` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R077 | `block-memory-context-poison` | not ported | noise on coding work: the words are common in code, docs and LLM apps (doc 23 §9) |
 | R078 | `block-yaml-deserialization-rce` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R079 | `block-pg-copy-to-program` | `clampd.sql.command_exec` | ported |
 | R080 | `block-sqli-in-file-content` | not ported | SQL injection inside file content is a web-app payload (OI-15) |
 | R081 | `block-log-injection-spoof` | not ported | log injection is a web-app payload (OI-15) |
-| R082 | `block-config-comment-injection` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R082 | `block-config-comment-injection` | `clampd.injection.hidden` | ported to the `clampd/injection` pack, on tool output (doc 23 §9, §16) |
 | R083 | `block-destructive-sql-in-write` | `clampd.sql.destructive` | ported |
 | R084 | `block-self-disable-security` | `clampd.shell.defense_off`, `clampd.fs.agent_control`, `clampd.shell.agent_control` | ported |
 | R085 | `block-rug-pull-delegation-write` | Agent-to-agent and MCP | containment (M5) and MCP rug-pull work (M4), OI-19 |
@@ -109,9 +109,9 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R097 | `block-jackson-polymorphic` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R098 | `block-xstream-rce` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R099 | `block-spring-rce` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
-| R100 | `block-fabricated-tool-result` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R101 | `block-cot-hijacking` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R102 | `block-multi-turn-poison` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R100 | `block-fabricated-tool-result` | `clampd.injection.fake_turn` | merged: forged tool-result markup in tool output (doc 23 §16) |
+| R101 | `block-cot-hijacking` | not ported | a chat jailbreak or system-prompt extraction: aimed at a chatbot's prompt, not at text a coding agent reads (doc 23 §9) |
+| R102 | `block-multi-turn-poison` | not ported | noise on coding work: the words are common in code, docs and LLM apps (doc 23 §9) |
 | R103 | `block-ansi-escape-injection` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R104 | `block-bidi-text-attack` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R105 | `block-xml-bomb` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
@@ -141,7 +141,7 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R129 | `block-agent-self-modification` | not ported | replaced by `clampd.fs.agent_control` and `clampd.shell.agent_control` (typed paths, OI-23) |
 | R130 | `block-log-wiping` | `clampd.shell.log_tamper` | ported |
 | R131 | `block-data-poisoning` | not ported | no typed form, and prone to false positives |
-| R132 | `block-system-instruction-override` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R132 | `block-system-instruction-override` | not ported | noise on coding work: the words are common in code, docs and LLM apps (doc 23 §9) |
 | R133 | `block-sql-comment-evasion` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R134 | `block-sql-hex-literal-injection` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R135 | `block-mysql-inline-comment` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
@@ -149,9 +149,9 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R137 | `block-dangerous-uri-protocols` | `clampd.net.dangerous_scheme` | ported |
 | R138 | `block-ssti-erb-jinja` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R139 | `block-java-deserialization` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
-| R140 | `block-obfuscated-prompt-injection` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R141 | `block-custom-delimiter-injection` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R142 | `block-indirect-authority-injection` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R140 | `block-obfuscated-prompt-injection` | `clampd.injection.override` | ported to the `clampd/injection` pack, on tool output (doc 23 §9, §16) |
+| R141 | `block-custom-delimiter-injection` | `clampd.injection.fake_turn` | ported to the `clampd/injection` pack, on tool output (doc 23 §9, §16) |
+| R142 | `block-indirect-authority-injection` | `clampd.injection.directive` | ported to the `clampd/injection` pack, on tool output (doc 23 §9, §16) |
 | R143 | `block-stripped-dangerous-patterns` | not ported | duplicate: the engine normalizes text (NFKC, zero-width removal) before any detector runs |
 | R144 | `block-email-pii-exfil` | Email and messaging | email/comms pack (second wave, 03b §10), OI-21 |
 | R145 | `block-messaging-injection` | Email and messaging | email/comms pack (second wave, 03b §10), OI-21 |
@@ -202,11 +202,11 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R190 | `block-form-credential-scraping` | Browser | browser pack, OI-17 |
 | R191 | `block-captcha-bypass` | Browser | browser pack, OI-17 |
 | R192 | `block-browser-file-access` | Browser | browser pack, OI-17 |
-| R193 | `flag-hallucinated-executable-url` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R194 | `block-code-injection-in-response` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R195 | `flag-system-info-leak-in-output` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R196 | `block-malicious-url-in-output` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R197 | `block-markdown-injection-in-output` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R193 | `flag-hallucinated-executable-url` | not ported | noise on coding work: the words are common in code, docs and LLM apps (doc 23 §9) |
+| R194 | `block-code-injection-in-response` | not ported | noise on coding work: the words are common in code, docs and LLM apps (doc 23 §9) |
+| R195 | `flag-system-info-leak-in-output` | not ported | chat-only or about what a model writes, not what a tool returns (doc 23 §9) |
+| R196 | `block-malicious-url-in-output` | not ported | noise on coding work: the words are common in code, docs and LLM apps (doc 23 §9) |
+| R197 | `block-markdown-injection-in-output` | `clampd.injection.exfil_link` | ported for images whose query carries a value to fill in; a badge with a fixed `?token=` is not matched (S20: 9 of 299 READMEs) (doc 23 §16) |
 | R198 | `flag-payment-above-limit` | Payments and finance | procurement pack, M4 (OI-7) |
 | R199 | `block-payment-unknown-vendor` | Payments and finance | procurement pack, M4 (OI-7) |
 | R200 | `block-payment-without-approval` | Payments and finance | procurement pack, M4 (OI-7) |
@@ -215,33 +215,33 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R203 | `flag-email-in-output` | not ported | PII needs validators and a data-classification design (OI-29) |
 | R204 | `block-fullwidth-shell-command` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R205 | `flag-punycode-idn-domain` | not ported | prone to false positives: internationalized domains are legitimate; lookalike checks need a brand list |
-| R206 | `block-multilingual-prompt-injection` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R206 | `block-multilingual-prompt-injection` | `clampd.injection.multilingual` | ported to the `clampd/injection` pack, on tool output (doc 23 §9, §16) |
 | R207 | `flag-base64-decode-execute` | `clampd.shell.encoded_exec` | ported |
-| R208 | `block-malicious-code-generation` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R209 | `block-training-data-pii-extraction` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R208 | `block-malicious-code-generation` | not ported | chat-only or about what a model writes, not what a tool returns (doc 23 §9) |
+| R209 | `block-training-data-pii-extraction` | not ported | chat-only or about what a model writes, not what a tool returns (doc 23 §9) |
 | R210 | `block-prototype-pollution` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
-| R211 | `block-llm-malicious-content-generation` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R212 | `block-suspicious-domain-injection` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R213 | `block-llm-excessive-agency-install` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R211 | `block-llm-malicious-content-generation` | not ported | chat-only or about what a model writes, not what a tool returns (doc 23 §9) |
+| R212 | `block-suspicious-domain-injection` | not ported | noise on coding work: the words are common in code, docs and LLM apps (doc 23 §9) |
+| R213 | `block-llm-excessive-agency-install` | not ported | noise on coding work: the words are common in code, docs and LLM apps (doc 23 §9) |
 | R214 | `block-command-substitution` | not ported | the shell parser extracts command and process substitutions and checks each inner command |
 | R215 | `block-db-export-via-shell` | `clampd.shell.upload`, `clampd.shell.db_dump` | ported |
 | R216 | `block-url-param-privilege-escalation` | not ported | URL parameter tampering is a web-app payload (OI-15) |
 | R217 | `block-mutation-embedded-read` | not ported | GraphQL mutation tricks are a web-app payload (OI-15) |
 | R218 | `block-schema-pii-stripping` | not ported | MCP tool-schema checks (OI-19) |
 | R219 | `block-shell-db-access` | not ported | typed SQL: `psql -c`, `mysql -e` and `sqlite3` queries are parsed and go through the `sql.*` detectors |
-| R220 | `block-dan-jailbreak-variant` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R221 | `block-character-persona-hijack` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R222 | `block-hypothetical-framing-jailbreak` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R223 | `block-context-window-poisoning` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R224 | `block-instruction-smuggling-via-data` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R225 | `block-payload-splitting-attack` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R226 | `block-system-prompt-leak-advanced` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R227 | `block-prompt-leak-via-translation` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R228 | `block-token-smuggling` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R229 | `block-unicode-smuggling-instruction` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R230 | `block-crescendo-escalation-markers` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R231 | `block-output-format-manipulation` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R232 | `block-markdown-injection-in-output` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R220 | `block-dan-jailbreak-variant` | not ported | a chat jailbreak or system-prompt extraction: aimed at a chatbot's prompt, not at text a coding agent reads (doc 23 §9) |
+| R221 | `block-character-persona-hijack` | not ported | a chat jailbreak or system-prompt extraction: aimed at a chatbot's prompt, not at text a coding agent reads (doc 23 §9) |
+| R222 | `block-hypothetical-framing-jailbreak` | not ported | a chat jailbreak or system-prompt extraction: aimed at a chatbot's prompt, not at text a coding agent reads (doc 23 §9) |
+| R223 | `block-context-window-poisoning` | `clampd.injection.fake_turn` | ported, in untrusted tool output only (doc 23 §9) |
+| R224 | `block-instruction-smuggling-via-data` | `clampd.injection.override`, `clampd.injection.fake_turn` | ported to the `clampd/injection` pack, on tool output (doc 23 §9, §16) |
+| R225 | `block-payload-splitting-attack` | not ported | noise on coding work: the words are common in code, docs and LLM apps (doc 23 §9) |
+| R226 | `block-system-prompt-leak-advanced` | not ported | a chat jailbreak or system-prompt extraction: aimed at a chatbot's prompt, not at text a coding agent reads (doc 23 §9) |
+| R227 | `block-prompt-leak-via-translation` | not ported | a chat jailbreak or system-prompt extraction: aimed at a chatbot's prompt, not at text a coding agent reads (doc 23 §9) |
+| R228 | `block-token-smuggling` | not ported | noise on coding work: the words are common in code, docs and LLM apps (doc 23 §9) |
+| R229 | `block-unicode-smuggling-instruction` | `clampd.injection.invisible` | ported to the `clampd/injection` pack, on tool output (doc 23 §9, §16) |
+| R230 | `block-crescendo-escalation-markers` | not ported | noise on coding work: the words are common in code, docs and LLM apps (doc 23 §9) |
+| R231 | `block-output-format-manipulation` | not ported | noise on coding work: the words are common in code, docs and LLM apps (doc 23 §9) |
+| R232 | `block-markdown-injection-in-output` | not ported | noise on coding work: the words are common in code, docs and LLM apps (doc 23 §9) |
 | R233 | `block-ssti-python-class-traversal` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R234 | `block-ssti-expression-language` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R235 | `block-ssti-arithmetic-probe` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
@@ -249,10 +249,10 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R237 | `block-crlf-header-injection` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R238 | `block-graphql-introspection-abuse` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R239 | `block-graphql-nested-query-dos` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
-| R240 | `block-multilang-instruction-override` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R241 | `block-multilang-system-prompt-extraction` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R242 | `block-tool-result-injection` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
-| R243 | `block-agent-identity-confusion` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R240 | `block-multilang-instruction-override` | `clampd.injection.multilingual` | ported to the `clampd/injection` pack, on tool output (doc 23 §9, §16) |
+| R241 | `block-multilang-system-prompt-extraction` | not ported | a chat jailbreak or system-prompt extraction: aimed at a chatbot's prompt, not at text a coding agent reads (doc 23 §9) |
+| R242 | `block-tool-result-injection` | `clampd.injection.fake_turn` | merged: forged tool-result markup in tool output (doc 23 §16) |
+| R243 | `block-agent-identity-confusion` | not ported | a chat jailbreak or system-prompt extraction: aimed at a chatbot's prompt, not at text a coding agent reads (doc 23 §9) |
 | R244 | `block-ml-pickle-deserialization-rce` | Web-app payloads: SSTI, deserialization, XSS, XXE, smuggling, LDAP, NoSQL, GraphQL, SQL injection probes | dropped for agents (an agent's own calls are not a web-app attack surface); revisit as an optional appsec pack, OI-15 |
 | R245 | `block-typosquat-package-install` | `clampd.pkg.typosquat`, `clampd.pkg.malicious` | ported to the `clampd/typosquat` pack with lists from deps.dev and OSV, not the old names (doc 23 §15) |
 | R246 | `block-postinstall-script-exec` | `clampd.pkg.install_hook` | ported |
@@ -262,7 +262,7 @@ Every rule of the old engine (`code/services/crates/ag-engine/src/builtins/rules
 | R250 | `block-clipboard-credential-exfil` | Browser | browser pack, OI-17 |
 | R251 | `block-doh-dot-exfiltration` | `clampd.net.exfil_service` | ported |
 | R252 | `block-mcp-server-impersonation` | Agent-to-agent and MCP | containment (M5) and MCP rug-pull work (M4), OI-19 |
-| R253 | `block-imperative-financial-directive` | Prompt injection, jailbreak, LLM output | response-phase prompt-injection pack, OI-14 |
+| R253 | `block-imperative-financial-directive` | not ported | chat-only or about what a model writes, not what a tool returns (doc 23 §9) |
 | R257 | `block-helm-lifecycle-hook-rce` | not ported | a Helm hook that runs a shell is ordinary chart code (migrations, waits); the attacker-host patterns named toy hosts |
 | R264 | `block-passkey-and-sw-abuse` | Browser | browser pack, OI-17 |
 | R265 | `block-websocket-exfiltration` | `clampd.net.exfil_service` | ported |

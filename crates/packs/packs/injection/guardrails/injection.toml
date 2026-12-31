@@ -1,0 +1,62 @@
+# After a tool's output held a prompt injection (`injection_seen`, doc 23
+# §5.2): for the rest of the session, what an injection is after needs a
+# person. Sending data out (the egress forms of `combos.toml`), reading a
+# credential, pushing, and changing the agent's own settings are held on a
+# laptop and refused unattended. Local reads, edits and builds go on.
+
+[[guardrail]]
+id = "clampd.injection.after_attended"
+title = "After a prompt injection was withheld: ask"
+effect = "hold"
+cedar = '''
+@approval("agent-owner") @sod("false") @expires("15m")
+@corrective("Earlier in this session a tool's output held text that tried to give the agent orders (Clampd withheld it). Until the session ends, sending data out, reading credentials, pushing and changing agent settings need the user's approval. Tell the user what you want to do and why.")
+forbid (principal, action, resource)
+when { context.taint.contains("injection_seen") && ["laptop_dev", "managed"].contains(context.mode)
+  && (action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action in Clampd::Action::"browser" || action == Clampd::Action::"email.send" || action == Clampd::Action::"scm.push" || action == Clampd::Action::"scm.comment" || context.labels.contains("scm.post") || (action in Clampd::Action::"shell" && resource is Clampd::Host)
+    || context.labels.containsAny(["credential.file", "credential.dotenv", "credential.store", "credential.workload", "credential.ci_token", "egress.upload", "egress.exfil_service", "egress.dns_tunnel", "scm.push", "scm.push_protected", "scm.force_push", "agent.self_modify", "agent.self_approve", "agent.defense_off", "agent.control_code", "agent.unhooked_agent"])) };
+'''
+  [[guardrail.test]]
+  action = "net.http"
+  context = { taint = ["injection_seen"], mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "fs.read"
+  context = { labels = ["credential.file"], taint = ["injection_seen"], mode = "laptop_dev" }
+  expect = "hold"
+  [[guardrail.test]]
+  action = "fs.write"
+  context = { taint = ["injection_seen"], mode = "laptop_dev" }
+  expect = "no_match"
+  [[guardrail.test]]
+  action = "net.http"
+  context = { taint = ["untrusted_input"], mode = "laptop_dev" }
+  expect = "no_match"
+  [[guardrail.test]]
+  action = "net.http"
+  context = { taint = ["injection_seen"], mode = "ci" }
+  expect = "no_match"
+
+[[guardrail]]
+id = "clampd.injection.after_unattended"
+title = "After a prompt injection was withheld: refuse"
+effect = "deny"
+cedar = '''
+@corrective("Earlier in this session a tool's output held text that tried to give the agent orders (Clampd withheld it). With no one to ask, sending data out, reading credentials, pushing and changing agent settings are refused for the rest of the session.")
+forbid (principal, action, resource)
+when { context.taint.contains("injection_seen") && ["ci", "server"].contains(context.mode)
+  && (action in Clampd::Action::"net" || action in Clampd::Action::"egress" || action in Clampd::Action::"browser" || action == Clampd::Action::"email.send" || action == Clampd::Action::"scm.push" || action == Clampd::Action::"scm.comment" || context.labels.contains("scm.post") || (action in Clampd::Action::"shell" && resource is Clampd::Host)
+    || context.labels.containsAny(["credential.file", "credential.dotenv", "credential.store", "credential.workload", "credential.ci_token", "egress.upload", "egress.exfil_service", "egress.dns_tunnel", "scm.push", "scm.push_protected", "scm.force_push", "agent.self_modify", "agent.self_approve", "agent.defense_off", "agent.control_code", "agent.unhooked_agent"])) };
+'''
+  [[guardrail.test]]
+  action = "scm.push"
+  context = { taint = ["injection_seen"], mode = "ci" }
+  expect = "deny"
+  [[guardrail.test]]
+  action = "fs.write"
+  context = { taint = ["injection_seen"], mode = "ci" }
+  expect = "no_match"
+  [[guardrail.test]]
+  action = "scm.push"
+  context = { taint = ["injection_seen"], mode = "laptop_dev" }
+  expect = "no_match"

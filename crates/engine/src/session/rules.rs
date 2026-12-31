@@ -319,9 +319,10 @@ fn taint_rule(
         "confidential_read" => TaintFlag::ConfidentialRead,
         "external_contact" => TaintFlag::ExternalContact,
         "financial_context" => TaintFlag::FinancialContext,
+        "injection_seen" => TaintFlag::InjectionSeen,
         other => {
             return Err(format!(
-                "flag {other:?} must be untrusted_input, confidential_read, external_contact or financial_context"
+                "flag {other:?} must be untrusted_input, confidential_read, external_contact, financial_context or injection_seen"
             ));
         }
     };
