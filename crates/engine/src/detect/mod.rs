@@ -833,13 +833,16 @@ impl Prefilter {
     pub(super) fn new(owners_blocks: &[Vec<Option<Vec<Vec<u8>>>>]) -> Self {
         let mut literals: Vec<Vec<u8>> = Vec::new();
         let mut owners: Vec<Vec<usize>> = Vec::new();
+        // Each literal's place in `literals`: a linear search was 0.5 ms of
+        // the first call with 2,016 literals (spike S22).
+        let mut index: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
         let mut always = vec![false; owners_blocks.len()];
         for (i, blocks) in owners_blocks.iter().enumerate() {
             for block in blocks {
                 match block {
                     Some(lits) => {
                         for lit in lits {
-                            match literals.iter().position(|l| l == lit) {
+                            match index.get(lit).copied() {
                                 Some(p) => {
                                     if let Some(o) = owners.get_mut(p)
                                         && !o.contains(&i)
@@ -848,6 +851,7 @@ impl Prefilter {
                                     }
                                 }
                                 None => {
+                                    index.insert(lit.clone(), literals.len());
                                     literals.push(lit.clone());
                                     owners.push(vec![i]);
                                 }

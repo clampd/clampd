@@ -582,6 +582,9 @@ impl Scoped {
 pub(super) struct AllOf {
     conds: Vec<Cond>,
     scoped: Scoped,
+    /// [`Self::literals`], found once: compile reads it for its warning and
+    /// the prefilter again on the first call (spike S22).
+    literals: OnceLock<Option<Vec<Vec<u8>>>>,
 }
 
 impl AllOf {
@@ -685,7 +688,11 @@ impl AllOf {
         if let Some(b) = c.is {
             conds.push(Cond::Is(b));
         }
-        Ok(Self { conds, scoped })
+        Ok(Self {
+            conds,
+            scoped,
+            literals: OnceLock::new(),
+        })
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -751,11 +758,15 @@ impl AllOf {
     /// The best required-literal set among the positive conditions: the one
     /// whose shortest literal is longest. `None` means always run.
     pub(super) fn literals(&self) -> Option<Vec<Vec<u8>>> {
-        self.conds
-            .iter()
-            .filter_map(Cond::literals)
-            .filter(|l| !l.is_empty())
-            .max_by_key(|l| l.iter().map(Vec::len).min().unwrap_or(0))
+        self.literals
+            .get_or_init(|| {
+                self.conds
+                    .iter()
+                    .filter_map(Cond::literals)
+                    .filter(|l| !l.is_empty())
+                    .max_by_key(|l| l.iter().map(Vec::len).min().unwrap_or(0))
+            })
+            .clone()
     }
 }
 

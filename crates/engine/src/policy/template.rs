@@ -270,8 +270,15 @@ pub(super) fn build(
         labels_read: read.into_iter().collect(),
         condition,
     };
-    let policy =
-        Policy::from_json(Some(PolicyId::new(&spec.id)), est).map_err(|e| format!("cedar: {e}"))?;
+    // With no params nothing in the body was substituted, so the parsed
+    // policy is the one to keep; the annotations the engine reads are in
+    // `Built`. Reading the JSON back was half the guardrail compile (spike
+    // S22).
+    let policy = if params.is_empty() {
+        policy.new_id(PolicyId::new(&spec.id))
+    } else {
+        Policy::from_json(Some(PolicyId::new(&spec.id)), est).map_err(|e| format!("cedar: {e}"))?
+    };
     Ok(Built {
         policy,
         effect,
@@ -621,4 +628,67 @@ pub fn replace_annotation(cedar: &str, key: &str, value: &str) -> Result<String,
     }
     let rebuilt = Policy::from_json(None, est).map_err(|e| format!("cedar: {e}"))?;
     Ok(rebuilt.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Spike S22: a guardrail without params keeps its parsed policy; it
+    /// must equal reading the edited JSON back, annotations aside.
+    #[test]
+    fn a_kept_policy_equals_the_json_round_trip() {
+        let files = [
+            include_str!("../../../packs/packs/baseline/guardrails/combos.toml"),
+            include_str!("../../../packs/packs/baseline/guardrails/session.toml"),
+            include_str!("../../../packs/packs/baseline/guardrails/tiers.toml"),
+            include_str!("../../../packs/packs/injection/guardrails/injection.toml"),
+            include_str!("../../../packs/packs/pii/guardrails/pii.toml"),
+        ];
+        let body = |p: &Policy| {
+            let mut v = p.to_json().ok();
+            if let Some(Value::Object(o)) = v.as_mut() {
+                o.remove("annotations");
+            }
+            v
+        };
+        let mut kept = 0;
+        for text in files {
+            let file: toml::Table = toml::from_str(text).unwrap_or_default();
+            let specs = file
+                .get("guardrail")
+                .and_then(toml::Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            assert!(!specs.is_empty());
+            for g in specs {
+                let spec: Result<GuardrailSpec, _> = g.try_into();
+                assert!(spec.is_ok(), "guardrail spec does not parse");
+                let Ok(spec) = spec else { continue };
+                let built = build(&spec, None);
+                assert!(built.is_ok(), "{}: does not build", spec.id);
+                let Ok(built) = built else { continue };
+                assert_eq!(built.policy.id().to_string(), spec.id);
+                if !spec.params.is_empty() {
+                    continue;
+                }
+                kept += 1;
+                let set = PolicySet::from_str(&spec.cedar).ok();
+                let est = set
+                    .as_ref()
+                    .and_then(|s| s.policies().next())
+                    .and_then(|p| p.to_json().ok());
+                let back =
+                    est.and_then(|e| Policy::from_json(Some(PolicyId::new(&spec.id)), e).ok());
+                assert!(back.is_some(), "{}", spec.id);
+                assert_eq!(
+                    body(&built.policy),
+                    back.as_ref().and_then(body),
+                    "{}",
+                    spec.id
+                );
+            }
+        }
+        assert!(kept > 20, "{kept}");
+    }
 }
