@@ -37,7 +37,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: agent
-          image: registry.example.com/agent-clampd:0.3.18
+          image: registry.example.com/agent-clampd:0.3.19
           env:
             - name: CLAUDE_CODE_OAUTH_TOKEN
               valueFrom:
