@@ -19,7 +19,7 @@
 
 use super::matcher::{LazyRegex, Scoped, build_regex};
 use super::spec::Conditions;
-use super::spec::{File, PhaseSpec};
+use super::spec::File;
 use super::{HostLists, Lists, NameLists, Prefilter};
 use crate::pack::{CompileError, Source};
 use regex::bytes::Regex;
@@ -102,7 +102,8 @@ impl Redactor {
             for d in &file.detector {
                 let redact = d.tags.iter().any(|t| t == REDACT_TAG)
                     && d.mask_opt_in.as_ref().is_none_or(|g| opted_in.contains(g));
-                let respond = matches!(d.phase, PhaseSpec::Response);
+                // Its compile errors are the detector compile's to report.
+                let respond = d.phase.sides().is_ok_and(|(_, response)| response);
                 if !redact && !respond {
                     continue;
                 }
@@ -204,10 +205,13 @@ impl Redactor {
                 candidate
                     && match scoped {
                         None => re.is_match(text),
-                        Some(s) => re.get().is_some_and(|r| {
-                            r.find_iter(text.as_bytes())
-                                .any(|m| s.check(text, m.start(), m.end()))
-                        }),
+                        Some(s) => {
+                            re.may_match(text)
+                                && re.get().is_some_and(|r| {
+                                    r.find_iter(text.as_bytes())
+                                        .any(|m| s.check(text, m.start(), m.end()))
+                                })
+                        }
                     }
             })
     }

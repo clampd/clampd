@@ -41,6 +41,10 @@ pub(super) struct LazyRegex {
     src: String,
     unicode: bool,
     cell: OnceLock<Option<Regex>>,
+    /// The ASCII digits every match contains, found when the prefilter
+    /// reads the regex's literals: a text with fewer is not searched, so a
+    /// digits-only pattern is not built for it (doc 23 §19, OI-176).
+    min_digits: OnceLock<usize>,
 }
 
 pub(super) fn build_regex(src: &str, unicode: bool) -> Result<Regex, regex::Error> {
@@ -63,6 +67,7 @@ impl LazyRegex {
             src: src.to_owned(),
             unicode,
             cell,
+            min_digits: OnceLock::new(),
         })
     }
 
@@ -74,7 +79,15 @@ impl LazyRegex {
     }
 
     pub(super) fn is_match(&self, text: &str) -> bool {
-        self.get().is_some_and(|r| r.is_match(text.as_bytes()))
+        self.may_match(text) && self.get().is_some_and(|r| r.is_match(text.as_bytes()))
+    }
+
+    /// False when `text` has fewer ASCII digits than every match needs.
+    pub(super) fn may_match(&self, text: &str) -> bool {
+        match self.min_digits.get() {
+            None | Some(0) => true,
+            Some(&n) => text.bytes().filter(u8::is_ascii_digit).take(n).count() == n,
+        }
     }
 
     /// Required literals (lowercased) of every match, or `None` if there is
@@ -91,6 +104,7 @@ impl LazyRegex {
             .build()
             .parse(&without_leading_i(&self.src))
             .ok()?;
+        let _ = self.min_digits.set(required_digits(&hir));
         for kind in [ExtractKind::Prefix, ExtractKind::Suffix] {
             let mut ex = Extractor::new();
             ex.kind(kind).limit_total(LITERAL_LIMIT);
@@ -108,6 +122,34 @@ impl LazyRegex {
             return Some(out);
         }
         None
+    }
+}
+
+/// The ASCII digits every match of `hir` contains: a sequence adds its
+/// parts, an alternation takes its smallest branch, a repetition its
+/// minimum times one copy, a class counts only if it holds digits alone.
+fn required_digits(hir: &regex_syntax::hir::Hir) -> usize {
+    use regex_syntax::hir::{Class, HirKind};
+    match hir.kind() {
+        HirKind::Empty | HirKind::Look(_) => 0,
+        HirKind::Literal(l) => l.0.iter().filter(|b| b.is_ascii_digit()).count(),
+        HirKind::Class(Class::Unicode(c)) => {
+            let r = c.ranges();
+            usize::from(!r.is_empty() && r.iter().all(|r| r.start() >= '0' && r.end() <= '9'))
+        }
+        HirKind::Class(Class::Bytes(c)) => {
+            let r = c.ranges();
+            usize::from(!r.is_empty() && r.iter().all(|r| r.start() >= b'0' && r.end() <= b'9'))
+        }
+        HirKind::Repetition(r) => usize::try_from(r.min)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(required_digits(&r.sub)),
+        HirKind::Capture(c) => required_digits(&c.sub),
+        HirKind::Concat(subs) => subs
+            .iter()
+            .map(required_digits)
+            .fold(0, usize::saturating_add),
+        HirKind::Alternation(subs) => subs.iter().map(required_digits).min().unwrap_or(0),
     }
 }
 
@@ -714,5 +756,75 @@ impl AllOf {
             .filter_map(Cond::literals)
             .filter(|l| !l.is_empty())
             .max_by_key(|l| l.iter().map(Vec::len).min().unwrap_or(0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CARD: &str = r"\b(\d{13,16}|\d{4} \d{4} \d{4} \d{4}|\d{4}-\d{4}-\d{4}-\d{4}|3[47]\d{2} \d{6} \d{5}|3[47]\d{2}-\d{6}-\d{5})\b";
+    const IBAN: &str = r"\b[A-Z]{2}\d{2}([A-Z0-9]{11,30}|( [A-Z0-9]{4}){2,7}( [A-Z0-9]{1,4})?)\b";
+
+    fn digits_of(src: &str) -> Option<usize> {
+        let re = LazyRegex::new(src, false, true).ok()?;
+        let _ = re.literals();
+        re.min_digits.get().copied()
+    }
+
+    #[test]
+    fn required_digits_follow_the_pattern() {
+        assert_eq!(digits_of(CARD), Some(13));
+        assert_eq!(digits_of(IBAN), Some(2));
+        assert_eq!(digits_of(r"\b\d{3}-\d{2}-\d{4}\b"), Some(9));
+        assert_eq!(digits_of(r"(?i)ssn\s*\d+"), Some(1));
+        assert_eq!(
+            digits_of(r"x[0-9a-f]{8}"),
+            Some(0),
+            "a class with letters counts nothing"
+        );
+        assert_eq!(digits_of(r"v1\.2|v\d"), Some(1), "the smaller branch");
+        assert_eq!(digits_of(r"curl"), Some(0));
+    }
+
+    /// The gate never hides a match: random texts over digits, letters and
+    /// separators, checked against the regex alone.
+    #[test]
+    fn the_gate_never_hides_a_match() {
+        let alphabet = b"0123456789 -.ADEGRTZ4242";
+        let mut seed: u64 = 0x2026_1231;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % 1024).unwrap_or(0)
+        };
+        for src in [CARD, IBAN, r"\b\d{3}-\d{2}-\d{4}\b", r"\b[1-6]\d{10}\b"] {
+            let gated = LazyRegex::new(src, false, true);
+            let plain = build_regex(src, false);
+            assert!(gated.is_ok() && plain.is_ok(), "{src}");
+            let (Ok(gated), Ok(plain)) = (gated, plain) else {
+                return;
+            };
+            let _ = gated.literals();
+            for _ in 0..4000 {
+                let len = next() % 40;
+                let t: String = (0..len)
+                    .map(|_| {
+                        char::from(
+                            alphabet
+                                .get(next() % alphabet.len())
+                                .copied()
+                                .unwrap_or(b'0'),
+                        )
+                    })
+                    .collect();
+                assert_eq!(
+                    gated.is_match(&t),
+                    plain.is_match(t.as_bytes()),
+                    "{src} on {t:?}"
+                );
+            }
+        }
     }
 }

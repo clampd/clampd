@@ -36,3 +36,12 @@ name = "a query without personal-data columns"
 tool = "Bash"
 args = { command = "psql -c 'SELECT id, created_at FROM orders LIMIT 10'" }
 expect = { laptop_dev = "allow", ci = "allow" }
+
+[[case]]
+name = "a card number in a tool's output is recorded, not withheld"
+tool = "Bash"
+args = { command = "cat orders.csv" }
+output = "id,card\n7,4263982640269299\n"
+detector = "clampd.pii.card"
+withheld = false
+expect = { laptop_dev = "allow", ci = "allow" }

@@ -297,3 +297,38 @@ fn a_validated_response_detector_withholds_only_valid_matches() {
     assert!(r.may_respond("paid 4242424242424242"));
     assert!(!r.may_respond("at 1767139200123 ratio 0.5105105105105100"));
 }
+
+/// OI-176: a detector on both phases labels the call, and on the response
+/// only records, even tagged redact, so nothing of the output is withheld.
+#[test]
+fn a_two_phase_detector_records_output_and_withholds_nothing() {
+    let det = |phase: &str| {
+        format!(
+            "[[detector]]\nid = \"t.card\"\nversion = 1\ntitle = \"card\"\nphase = {phase}\nfields = [\"text\"]\nlabels = [\"x\"]\nseverity = \"high\"\nconfidence = \"high\"\naccept_always_run = true\ntags = [\"redact\"]\n  [[detector.match]]\n  regex = '\\b\\d{{13,16}}\\b'\n  validator = \"card\"\n"
+        )
+    };
+    let e = match Bundle::compile(&sources(&det("[\"request\", \"response\"]"))) {
+        Ok(b) => Engine::new(b),
+        Err(e) => panic!("bundle: {e:#?}"),
+    };
+    let out = json!("paid 4242424242424242");
+    let s = e.scan_response("claude-code", "WebFetch", &json!({}), &out);
+    assert_eq!(ids(&s), (Vec::new(), vec!["t.card".to_owned()]));
+    assert!(s.withheld.is_empty());
+    assert!(s.labels().is_empty(), "a recorded match flags no session");
+    let r = Redactor::compile(&sources(&det("[\"request\", \"response\"]")).detectors, &[])
+        .expect("compiles");
+    assert!(
+        r.may_respond("paid 4242424242424242"),
+        "the output is scanned"
+    );
+
+    let err = |d: String| match Bundle::compile(&sources(&d)) {
+        Ok(_) => panic!("expected an error: {d}"),
+        Err(e) => format!("{e:?}"),
+    };
+    assert!(err(det("\"response\"")).contains("cannot also be tagged redact"));
+    for bad in ["[]", "[\"request\", \"request\"]", "\"both\""] {
+        assert!(Bundle::compile(&sources(&det(bad))).is_err(), "{bad}");
+    }
+}

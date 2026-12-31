@@ -4,7 +4,8 @@
 //! The tool has already run, so nothing here decides a verdict. A match
 //! withholds the matched text and its labels go to the session as a
 //! response event, where `[[taint]]` rules can flag it; the calls after
-//! it are decided with that flag. A detector tagged `record-only` is
+//! it are decided with that flag. A detector tagged `record-only`, or one
+//! that also runs on the request (`phase = ["request", "response"]`), is
 //! recorded and nothing more.
 
 use std::collections::BTreeSet;
@@ -139,7 +140,9 @@ impl Engine {
             }
         }
         for f in detection.findings {
-            if b.detectors.has_tag(&f.detector, RECORD_ONLY_TAG) {
+            if b.detectors.has_tag(&f.detector, RECORD_ONLY_TAG)
+                || b.detectors.on_request(&f.detector)
+            {
                 scan.recorded.push(f);
             } else {
                 scan.findings.push(f);

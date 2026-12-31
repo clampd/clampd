@@ -105,6 +105,7 @@ The PII pack (`clampd/pii`, on by default) finds payment card numbers, IBANs, In
 - **A national id needs a word that names it** within 80 characters (`ssn`, `aadhaar`, `isikukood`, `national insurance`, `pan card`): without one, UUID tails and port lists pass Aadhaar's check. A bare id is not caught.
 - **Payment and validator test suites look real:** of 588 test files found by searching GitHub for test cards and IBANs, 89 have a number that passes its checks and is on no test list. Sending one is held; add an exception for the sandbox host. Of 1,584 ordinary test and fixture files, 1,504 READMEs, issues and scripts, and 911 recorded agent calls, none had one.
 - **Files a command sends are read:** `curl -F f=@notes.txt`, `-d @body.json`, `-T`, `wget --post-file`, `gh … --body-file`, `gh api --input` and `gh gist create`, up to 8 files of 64 KB each. The PII rules and the secret rules search them. A file a script uploads is not seen.
+- **Tool output is recorded, not acted on:** when a tool returns one of these numbers (since 0.3.20), the evidence records which rule found it (`record_output`); nothing is held, refused or withheld, and the later calls are decided as before.
 - **Not covered:** phone numbers, email addresses, names and postal addresses (no structure to check); a realistic fake in your own payment code (an exception per host).
 - **Masking is opt-in.** To also mask these numbers in what a tool returns, as secrets are:
 

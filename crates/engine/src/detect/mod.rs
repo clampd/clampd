@@ -17,7 +17,7 @@ use crate::extract::{Fact, FactEntry, FactValue, Facts};
 use crate::normalize::{Heuristic, Limits, Normalized, View, normalize};
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
 use matcher::{AllOf, Val};
-use spec::{Conditions, DetectorSpec, PhaseSpec, TestSpec};
+use spec::{Conditions, DetectorSpec, TestSpec};
 use std::collections::BTreeMap;
 use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
@@ -182,7 +182,9 @@ struct Detector {
     severity: Severity,
     confidence: Confidence,
     exemptable: bool,
-    phase: Phase,
+    /// Runs on the request, on the response. On both, its response side
+    /// only records (doc 23 §19, OI-176).
+    phases: (bool, bool),
     actions: Vec<ActionGlob>,
     /// `applies_to.programs`, lowercased.
     programs: Vec<String>,
@@ -192,9 +194,16 @@ struct Detector {
 }
 
 impl Detector {
+    fn runs_in(&self, phase: Phase) -> bool {
+        match phase {
+            Phase::Request => self.phases.0,
+            Phase::Response => self.phases.1,
+        }
+    }
+
     fn applies(&self, input: &DetectInput<'_>) -> bool {
         let action = input.action.as_str();
-        self.phase == input.phase
+        self.runs_in(input.phase)
             && (self.actions.is_empty() || self.actions.iter().any(|g| g.matches(action)))
             && (self.programs.is_empty()
                 || !(action == "shell" || action.starts_with("shell."))
@@ -665,7 +674,10 @@ fn compile_detector(
         return Err("no [[detector.match]] blocks".into());
     }
     let redact = d.tags.iter().any(|t| t == redact::REDACT_TAG);
-    let response = matches!(d.phase, PhaseSpec::Response);
+    let (in_request, in_response) = d.phase.sides()?;
+    // A response-only detector may withhold what it matches; one that also
+    // runs on the request only records the output.
+    let response = in_response && !in_request;
     if let Some(g) = &d.mask_opt_in {
         if !redact {
             return Err("mask_opt_in needs tags = [\"redact\"]".into());
@@ -770,10 +782,6 @@ fn compile_detector(
             );
         }
     }
-    let phase = match d.phase {
-        PhaseSpec::Request => Phase::Request,
-        PhaseSpec::Response => Phase::Response,
-    };
     let det = Detector {
         id,
         tags: d.tags,
@@ -786,7 +794,7 @@ fn compile_detector(
         severity,
         confidence,
         exemptable: d.exemptable,
-        phase,
+        phases: (in_request, in_response),
         actions,
         programs: d
             .applies_to
@@ -808,7 +816,7 @@ fn build_prefilter(detectors: &[Detector], phase: Phase) -> Prefilter {
         &detectors
             .iter()
             .map(|d| {
-                if d.phase == phase {
+                if d.runs_in(phase) {
                     d.blocks.iter().map(|b| b.all.literals()).collect()
                 } else {
                     vec![Some(Vec::new())]
@@ -968,6 +976,15 @@ impl DetectorSet {
             .any(|d| &d.id == detector && d.tags.iter().any(|t| t == tag))
     }
 
+    /// Whether a detector also runs on the request: what it finds in a
+    /// tool's output is then recorded, never withheld (doc 23 §19, OI-176).
+    #[must_use]
+    pub fn on_request(&self, detector: &RuleId) -> bool {
+        self.detectors
+            .iter()
+            .any(|d| &d.id == detector && d.phases.0)
+    }
+
     /// Run detectors, using the prefilter.
     #[must_use]
     pub fn detect(&self, input: &DetectInput<'_>, facts: &Facts) -> Detection {
@@ -1107,22 +1124,28 @@ impl DetectorSet {
             }
         }
         let programs = facts.programs();
-        let input = DetectInput {
-            action: &action,
-            phase: det.phase,
-            limits: Limits::default(),
-            programs: &programs,
-        };
-        for (path, prefilter) in [("prefilter", true), ("reference", false)] {
-            let got = !self
-                .run(&input, &facts, prefilter, Some(idx))
-                .findings
-                .is_empty();
-            if got != expect {
-                return Err(format!(
-                    "inline test failed ({path} path): expected {}, facts {:?}",
-                    test.expect, test.facts
-                ));
+        // In each phase it runs in: the same match blocks read both.
+        for phase in [Phase::Request, Phase::Response]
+            .into_iter()
+            .filter(|p| det.runs_in(*p))
+        {
+            let input = DetectInput {
+                action: &action,
+                phase,
+                limits: Limits::default(),
+                programs: &programs,
+            };
+            for (path, prefilter) in [("prefilter", true), ("reference", false)] {
+                let got = !self
+                    .run(&input, &facts, prefilter, Some(idx))
+                    .findings
+                    .is_empty();
+                if got != expect {
+                    return Err(format!(
+                        "inline test failed ({path} path, {phase:?}): expected {}, facts {:?}",
+                        test.expect, test.facts
+                    ));
+                }
             }
         }
         Ok(())

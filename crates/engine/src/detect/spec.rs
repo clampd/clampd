@@ -17,7 +17,7 @@ pub(super) struct DetectorSpec {
     pub version: u32,
     pub title: String,
     #[serde(default)]
-    pub phase: PhaseSpec,
+    pub phase: Phases,
     #[serde(default)]
     pub applies_to: AppliesTo,
     #[serde(default)]
@@ -49,12 +49,43 @@ fn yes() -> bool {
     true
 }
 
-#[derive(Deserialize, Default, Clone, Copy)]
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum PhaseSpec {
     #[default]
     Request,
     Response,
+}
+
+/// `phase = "request"` (the default), `"response"`, or both as a list:
+/// `["request", "response"]` (doc 23 §19, OI-176).
+#[derive(Deserialize, Clone)]
+#[serde(untagged)]
+pub(super) enum Phases {
+    One(PhaseSpec),
+    List(Vec<PhaseSpec>),
+}
+
+impl Default for Phases {
+    fn default() -> Self {
+        Self::One(PhaseSpec::Request)
+    }
+}
+
+impl Phases {
+    /// Whether it runs on the request and on the response.
+    pub(super) fn sides(&self) -> Result<(bool, bool), String> {
+        let list = match self {
+            Self::One(p) => std::slice::from_ref(p),
+            Self::List(l) => l.as_slice(),
+        };
+        let request = list.iter().filter(|p| **p == PhaseSpec::Request).count();
+        let response = list.len() - request;
+        if list.is_empty() || request > 1 || response > 1 {
+            return Err("phase is \"request\", \"response\" or [\"request\", \"response\"]".into());
+        }
+        Ok((request == 1, response == 1))
+    }
 }
 
 #[derive(Deserialize, Default)]

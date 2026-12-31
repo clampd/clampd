@@ -7,7 +7,9 @@
 # check.
 #
 # These detectors only label a call (`data.pii`); the pack's guardrails act
-# on it when the call sends data out. Masking in tool output is opt-in:
+# on it when the call sends data out. They also read what a tool returns,
+# and there only record a match (doc 23 §19, OI-176): nothing is withheld,
+# and no rule reads it until it is measured. Masking in tool output is opt-in:
 # `[masking] pii = true` in the profile. Masking reads no lists, so a test
 # number is masked too.
 
@@ -16,6 +18,7 @@ id = "clampd.pii.card"
 version = 1
 title = "A payment card number"
 fields = ["text"]
+phase = ["request", "response"]
 labels = ["data.pii"]
 severity = "high"
 confidence = "high"
@@ -50,6 +53,7 @@ id = "clampd.pii.iban"
 version = 1
 title = "An IBAN"
 fields = ["text"]
+phase = ["request", "response"]
 labels = ["data.pii"]
 severity = "high"
 confidence = "high"
@@ -83,6 +87,7 @@ id = "clampd.pii.gstin"
 version = 1
 title = "An Indian GST number (GSTIN)"
 fields = ["text"]
+phase = ["request", "response"]
 labels = ["data.pii"]
 severity = "high"
 confidence = "high"
@@ -110,6 +115,7 @@ id = "clampd.pii.national_id"
 version = 1
 title = "A national id number, with a word that names it"
 fields = ["text"]
+phase = ["request", "response"]
 labels = ["data.pii"]
 severity = "high"
 confidence = "medium"
