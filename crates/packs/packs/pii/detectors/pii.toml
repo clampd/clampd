@@ -15,7 +15,7 @@
 
 [[detector]]
 id = "clampd.pii.card"
-version = 1
+version = 2
 title = "A payment card number"
 fields = ["text"]
 phase = ["request", "response"]
@@ -50,7 +50,7 @@ mask_opt_in = "pii"
 
 [[detector]]
 id = "clampd.pii.iban"
-version = 1
+version = 2
 title = "An IBAN"
 fields = ["text"]
 phase = ["request", "response"]
@@ -84,7 +84,7 @@ mask_opt_in = "pii"
 
 [[detector]]
 id = "clampd.pii.gstin"
-version = 1
+version = 2
 title = "An Indian GST number (GSTIN)"
 fields = ["text"]
 phase = ["request", "response"]
@@ -112,7 +112,7 @@ mask_opt_in = "pii"
 
 [[detector]]
 id = "clampd.pii.national_id"
-version = 1
+version = 2
 title = "A national id number, with a word that names it"
 fields = ["text"]
 phase = ["request", "response"]

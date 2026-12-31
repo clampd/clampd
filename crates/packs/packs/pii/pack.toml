@@ -1,6 +1,6 @@
 id = "clampd/pii"
-version = "0.1.0"
-min_engine = "0.3.19"  # PII validators, not_after, near, not_in_list, mask_opt_in, shell.upload_file
+version = "0.2.0"
+min_engine = "0.3.20"  # two-phase detectors; 0.3.19: PII validators, not_after, near, not_in_list, mask_opt_in, shell.upload_file
 status = "stable"
 default = true
 description = "Payment cards, IBANs and national ids (GSTIN, PAN, isikukood, Aadhaar, NINO, SSN) with their checks, sent out of the machine: held on a laptop and refused in CI, like a secret (doc 23 §5.5, §18). Writing and reading them is not checked. Masking them in tool output is opt-in: [masking] pii = true. On by default."
