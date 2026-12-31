@@ -32,9 +32,9 @@ Linux targets build with `cargo-zigbuild`: Zig compiles the C in the tree (the b
 
 ## Cutting a release
 
-1. Bump `version` in the workspace `Cargo.toml` and merge to `main`.
-2. Push a signed tag `v<version>`. The workflow fails if the tag and crate version differ.
-3. The workflow creates a **draft** release. A maintainer reviews it and publishes it by hand.
+1. Bump `version` in the workspace `Cargo.toml`, write `docs/release-notes/<version>.md`, and merge to `main`.
+2. Push a signed tag `v<version>`. The workflow fails if the tag and crate version differ, or if the release notes are missing.
+3. The workflow creates a **draft** release whose text is the release notes, then how to verify the files. A maintainer reviews it and publishes it by hand.
 
 ## Dry runs
 

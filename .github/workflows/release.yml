@@ -58,6 +58,8 @@ jobs:
             | jq -r '.packages[] | select(.name == "clampd") | .version')
           if [ "$REF_TYPE" = tag ]; then
             [ "$REF_NAME" = "v$crate" ] || { echo "::error::tag $REF_NAME does not match crate version $crate"; exit 1; }
+            # The release page shows these notes: missing, nothing is built.
+            [ -s "docs/release-notes/$crate.md" ] || { echo "::error::docs/release-notes/$crate.md is missing"; exit 1; }
             version=$crate; sign=true
           else
             version="$crate-dev.$(git rev-parse --short=12 HEAD)"; sign=${SIGN_INPUT:-false}
@@ -292,6 +294,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/release-notes
+          path: src
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
@@ -301,6 +308,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.meta.outputs.version }}
         run: |
+          # The version's release notes, without their title (the release
+          # has one), then how to verify the files.
+          notes="src/docs/release-notes/$VERSION.md"
+          { sed '1{/^# /d;}' "$notes"
+            printf '\n---\n\nVerify before use: tools/release/verify.sh (see docs/release.md).\n'
+          } > body.md
           gh release create "$TAG" --draft --verify-tag --title "clampd $TAG" \
-            --notes "Verify before use: tools/release/verify.sh (see docs/release.md)." dist/*
+            --notes-file body.md dist/*
