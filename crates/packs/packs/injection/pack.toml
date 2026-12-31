@@ -1,6 +1,6 @@
 id = "clampd/injection"
 version = "0.1.0"
-min_engine = "0.3.17"  # response detectors, injection_seen; 0.3.18 at release
+min_engine = "0.3.18"  # response detectors, injection_seen
 status = "stable"
 default = true
 description = "Text in what a tool returns that tries to steer the agent (prompt injection): withheld from the agent, and for the rest of the session sending data out, reading credentials, pushing and changing agent settings are held on a laptop and refused in CI (doc 23 §5.2, §16). On by default."
