@@ -332,12 +332,7 @@ fn near(list: &NameList, t: &str) -> bool {
         return false;
     };
     // Entries are sorted, so one ecosystem's are a contiguous run.
-    let start = list.entries.partition_point(|e| e.as_str() < prefix);
-    list.entries
-        .get(start..)
-        .unwrap_or_default()
-        .iter()
-        .take_while(|e| e.starts_with(prefix))
+    list.starting_with(prefix)
         // A listed version is no popular name to be near.
         .filter_map(|e| match split_form(e) {
             Some((_, listed, None)) => Some(listed),

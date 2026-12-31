@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 
 use crate::detect::{self, DetectorSet};
 use crate::pack::{CompileError, CompileWarning, Source, Strictness};
-use crate::policy::{self, EntityStore, Guardrails, PolicyOptions, StoreInput, Taxonomy};
+use crate::policy::{self, EntityStore, Guardrails, PolicyOptions, Taxonomy};
 use crate::session::{self, SessionRules};
 
 pub use exceptions::{Exception, Exceptions};
@@ -44,8 +44,12 @@ pub struct BundleSources {
     pub detectors: Vec<Source>,
     /// `[[guardrail]]` files.
     pub guardrails: Vec<Source>,
-    /// `[[vendor]]` / `[[host]]` / `[[repo]]` files.
+    /// `[[vendor]]` / `[[host]]` / `[[repo]]` / `[[host_list]]` /
+    /// `[[name_list]]` files.
     pub lists: Vec<Source>,
+    /// `lists/*.txt`: the entries a `[[name_list]]` names with `file`, one
+    /// per line, plain text so a call that reads no list parses none.
+    pub names: Vec<Source>,
     /// `[[taint]]` / `[[sequence]]` files.
     pub session: Vec<Source>,
     /// `[[exception]]` files (doc 10 §7.2): the user's and a trusted
@@ -87,10 +91,11 @@ impl BundleSources {
                 name: format!("{id}/{path}"),
                 toml: (*text).to_owned(),
             };
-            let in_dir = |d: &str| {
+            let in_dir_as = |d: &str, ext: &str| {
                 path.strip_prefix(d)
-                    .is_some_and(|r| r.ends_with(".toml") && !r.contains('/'))
+                    .is_some_and(|r| r.ends_with(ext) && !r.contains('/'))
             };
+            let in_dir = |d: &str| in_dir_as(d, ".toml");
             match *path {
                 "pack.toml" => self.manifests.push(source),
                 "taxonomy.toml" => self.taxonomy.push(source),
@@ -100,6 +105,7 @@ impl BundleSources {
                 _ if in_dir("detectors/") => self.detectors.push(source),
                 _ if in_dir("guardrails/") => self.guardrails.push(source),
                 _ if in_dir("lists/") => self.lists.push(source),
+                _ if in_dir_as("lists/", ".txt") => self.names.push(source),
                 p if p.starts_with("fixtures/") || p.ends_with(".md") => {}
                 p => errors.push(err(
                     &format!("{id}/{p}"),
@@ -268,14 +274,22 @@ impl Bundle {
             .iter()
             .map(|s| (s.name.as_str(), s.toml.as_str()))
             .collect();
-        let (host_lists, name_lists) = lists::named_lists(&list_texts)
-            .map_err(|es| {
-                errors.extend(
-                    es.into_iter()
-                        .map(|(src, m): (String, String)| err(src.as_str(), None, m)),
-                )
-            })
-            .unwrap_or_default();
+        let name_files: Vec<(&str, &str)> = sources
+            .names
+            .iter()
+            .map(|s| (s.name.as_str(), s.toml.as_str()))
+            .collect();
+        let (parsed, list_errors) = lists::parse_all(&list_texts, &name_files, verified);
+        errors.extend(
+            list_errors
+                .into_iter()
+                .map(|(src, m)| err(src.as_str(), None, m)),
+        );
+        let lists::Parsed {
+            store: lists,
+            hosts: host_lists,
+            names: name_lists,
+        } = parsed;
         let detectors = detect::compile_with(
             &sources.detectors,
             detect::CompileOptions {
@@ -344,12 +358,6 @@ impl Bundle {
             })
             .map_err(|e| errors.extend(e))
             .ok();
-        let mut lists = StoreInput::default();
-        for s in &sources.lists {
-            if let Err(m) = lists::parse(&s.toml, &mut lists) {
-                errors.push(err(&s.name, None, m));
-            }
-        }
         let session = session::compile_with(&sources.session, &taxonomy, strictness)
             .map(|c| {
                 warnings.extend(c.warnings);
@@ -653,6 +661,7 @@ pub fn digest(sources: &BundleSources) -> BundleDigest {
         ("detectors", &sources.detectors),
         ("guardrails", &sources.guardrails),
         ("lists", &sources.lists),
+        ("names", &sources.names),
         ("session", &sources.session),
         ("exceptions", &sources.exceptions),
     ] {

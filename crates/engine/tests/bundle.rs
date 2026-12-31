@@ -643,6 +643,54 @@ fn name_lists_merge_and_check_entries() {
     assert!(e.contains("no name list"), "{e}");
 }
 
+/// A large list lives in `lists/*.txt`, named by `file`, so a call parses
+/// no TOML for it; a text file no list names is an error.
+#[test]
+fn name_lists_read_a_text_file() {
+    let decl = "[[name_list]]\nid = \"acme.popular\"\nfile = \"popular.txt\"\n";
+    let text = "# generated\nnpm:zod\nnpm:axios@1.14.1\nnpm:lodash\n";
+    let lists = [("lists/p.toml", decl), ("lists/popular.txt", text)];
+    let cond = "name_in_list = \"acme.popular\"";
+    assert_eq!(
+        names_match(&lists, cond, "npm:lodash@4.0.0"),
+        Ok(true),
+        "unsorted text"
+    );
+    assert_eq!(names_match(&lists, cond, "npm:axios@1.14.1"), Ok(true));
+    assert_eq!(names_match(&lists, cond, "npm:axios"), Ok(false));
+    for (lists, want) in [
+        (
+            vec![("lists/p.toml", decl)],
+            "is no lists/*.txt of this pack",
+        ),
+        (
+            vec![
+                ("lists/p.toml", decl),
+                ("lists/popular.txt", text),
+                ("lists/stray.txt", text),
+            ],
+            "no [[name_list]] names this file",
+        ),
+        (
+            vec![
+                (
+                    "lists/p.toml",
+                    "[[name_list]]\nid = \"acme.popular\"\nfile = \"popular.txt\"\nnames = \"npm:x\"\n",
+                ),
+                ("lists/popular.txt", text),
+            ],
+            "exactly one of names or file",
+        ),
+        (
+            vec![("lists/p.toml", decl), ("lists/popular.txt", "npm:Bad\n")],
+            "is not a normalised npm name",
+        ),
+    ] {
+        let e = names_match(&lists, cond, "npm:x").expect_err(want);
+        assert!(e.contains(want), "{want}\n=> {e}");
+    }
+}
+
 // ---------------------------------------------------------------- verified digests (OI-46)
 
 const T_MANIFEST: &str = "id = \"acme/t\"\nversion = \"0.1.0\"\nmin_engine = \"0.0.0\"\nstatus = \"experimental\"\ndescription = \"t\"\n";

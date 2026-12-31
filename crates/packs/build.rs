@@ -14,7 +14,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
             walk(&p, out);
         } else if matches!(
             p.extension().and_then(|e| e.to_str()),
-            Some("toml" | "md" | "json")
+            Some("toml" | "md" | "json" | "txt")
         ) {
             out.push(p);
         }
@@ -26,7 +26,7 @@ fn main() {
     let root = root.canonicalize().expect("packs directory");
     println!("cargo:rerun-if-changed={}", root.display());
     let mut code = String::from(
-        "/// Every embedded pack: `(name, files)`.\npub const PACKS: &[(&str, &[(&str, &str)])] = &[\n",
+        "/// Every embedded pack: `(name, files)`.\npub static PACKS: &[(&str, &[(&str, &str)])] = &[\n",
     );
     let mut names: Vec<PathBuf> = std::fs::read_dir(&root)
         .expect("read packs")

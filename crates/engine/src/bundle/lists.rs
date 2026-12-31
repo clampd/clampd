@@ -64,14 +64,16 @@ struct HostListSpec {
 }
 
 /// `[[name_list]]`: declares a list (`id`) or adds to one (`extends`).
-/// `names` holds one `<ecosystem>:<name>[@<version>]` per line; blank lines
-/// and `#` comments are skipped.
+/// Its entries, one `<ecosystem>:<name>[@<version>]` per line (blank lines
+/// and `#` comments skipped), are in `names` or in `file`, a `.txt` file
+/// next to the list file: plain text, so a call parses no TOML for them.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NameListSpec {
     id: Option<String>,
     extends: Option<String>,
-    names: String,
+    names: Option<String>,
+    file: Option<String>,
 }
 
 /// One entry, checked: a known ecosystem and a name already normalised, so
@@ -117,50 +119,86 @@ fn host_name(h: &str) -> Result<String, String> {
     }
 }
 
-/// Merge every `[[host_list]]` and `[[name_list]]` of the bundle's list
-/// files: declarations first, then additions, so file order does not
-/// matter. Errors carry the source name.
-pub(crate) fn named_lists(
+/// What the bundle's list files hold.
+#[derive(Default)]
+pub(crate) struct Parsed {
+    /// Vendors, hosts and repositories, for guardrails.
+    pub store: StoreInput,
+    pub hosts: HostLists,
+    pub names: NameLists,
+}
+
+/// Parse every list file once and merge every `[[host_list]]` and
+/// `[[name_list]]`: declarations first, then additions, so file order does
+/// not matter. `files` are the `lists/*.txt` a `[[name_list]]` may name;
+/// their entries are checked only when `verified` is false (doc 10 §5.3).
+/// Errors carry the source name.
+pub(crate) fn parse_all(
     sources: &[(&str, &str)],
-) -> Result<(HostLists, NameLists), Vec<(String, String)>> {
-    let mut lists = HostLists::new();
-    let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    files: &[(&str, &str)],
+    verified: bool,
+) -> (Parsed, Vec<(String, String)>) {
+    let mut out = Parsed::default();
+    let mut names: BTreeMap<String, Vec<Arc<str>>> = BTreeMap::new();
     let mut errors = Vec::new();
     let mut additions = Vec::new();
     let mut name_additions = Vec::new();
+    let mut used = vec![false; files.len()];
     for (name, text) in sources {
-        // Syntax errors are reported by `parse`.
-        let Ok(f) = toml::from_str::<File>(text) else {
-            continue;
+        let f = match toml::from_str::<File>(text) {
+            Ok(f) => f,
+            Err(e) => {
+                errors.push(((*name).to_owned(), format!("lists: {e}")));
+                continue;
+            }
         };
+        let dir = name.rsplit_once('/').map_or("", |(d, _)| d);
         for spec in f.name_list {
-            let entries: Result<Vec<String>, String> = spec
-                .names
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                .map(|l| name_entry(l).map(str::to_owned))
-                .collect();
-            let entries = match entries {
-                Ok(e) if !e.is_empty() => e,
-                Ok(_) => {
-                    errors.push(((*name).to_owned(), "name_list: names is empty".into()));
-                    continue;
+            let text: Arc<str> = match (spec.names, spec.file) {
+                (Some(n), None) => Arc::from(n),
+                (None, Some(file)) => {
+                    let path = format!("{dir}/{file}");
+                    let found = (!file.contains('/') && file.ends_with(".txt"))
+                        .then(|| files.iter().position(|(n, _)| *n == path))
+                        .flatten();
+                    let Some(i) = found else {
+                        errors.push((
+                            (*name).to_owned(),
+                            format!("name_list: file {file:?} is no lists/*.txt of this pack"),
+                        ));
+                        continue;
+                    };
+                    if let Some(u) = used.get_mut(i) {
+                        *u = true;
+                    }
+                    Arc::from(files.get(i).map_or("", |(_, t)| *t))
                 }
-                Err(e) => {
-                    errors.push(((*name).to_owned(), format!("name_list: {e}")));
+                _ => {
+                    errors.push((
+                        (*name).to_owned(),
+                        "name_list: set exactly one of names or file".into(),
+                    ));
                     continue;
                 }
             };
+            let probe = NameList::new(vec![Arc::clone(&text)]);
+            if probe.lines().next().is_none() {
+                errors.push(((*name).to_owned(), "name_list: names is empty".into()));
+                continue;
+            }
+            if !verified && let Some(e) = probe.lines().find_map(|l| name_entry(l).err()) {
+                errors.push(((*name).to_owned(), format!("name_list: {e}")));
+                continue;
+            }
             match (spec.id, spec.extends) {
                 (Some(id), None) if names.contains_key(&id) => errors.push((
                     (*name).to_owned(),
                     format!("name_list {id:?} is declared twice; use extends to add names"),
                 )),
                 (Some(id), None) => {
-                    names.insert(id, entries);
+                    names.insert(id, vec![text]);
                 }
-                (None, Some(target)) => name_additions.push(((*name).to_owned(), target, entries)),
+                (None, Some(target)) => name_additions.push(((*name).to_owned(), target, text)),
                 _ => errors.push((
                     (*name).to_owned(),
                     "name_list: set exactly one of id or extends".into(),
@@ -183,14 +221,14 @@ pub(crate) fn named_lists(
             };
             match (spec.id, spec.extends, spec.kind.as_deref()) {
                 (Some(id), None, kind @ (None | Some("domain_suffix" | "exact"))) => {
-                    if lists.contains_key(&id) {
+                    if out.hosts.contains_key(&id) {
                         errors.push((
                             (*name).to_owned(),
                             format!("host_list {id:?} is declared twice; use extends to add hosts"),
                         ));
                         continue;
                     }
-                    lists.insert(
+                    out.hosts.insert(
                         id,
                         HostList {
                             suffix: kind != Some("exact"),
@@ -217,9 +255,20 @@ pub(crate) fn named_lists(
                 )),
             }
         }
+        if let Err(m) = entities(f.vendor, f.host, f.repo, &mut out.store) {
+            errors.push(((*name).to_owned(), m));
+        }
+    }
+    for ((name, _), used) in files.iter().zip(used) {
+        if !used {
+            errors.push((
+                (*name).to_owned(),
+                "no [[name_list]] names this file".into(),
+            ));
+        }
     }
     for (name, target, hosts) in additions {
-        match lists.get_mut(&target) {
+        match out.hosts.get_mut(&target) {
             Some(l) => l.hosts.extend(hosts),
             None => errors.push((
                 name,
@@ -227,41 +276,34 @@ pub(crate) fn named_lists(
             )),
         }
     }
-    for (name, target, entries) in name_additions {
+    for (name, target, text) in name_additions {
         match names.get_mut(&target) {
-            Some(l) => l.extend(entries),
+            Some(l) => l.push(text),
             None => errors.push((
                 name,
                 format!("name_list extends {target:?}, which no pack declares"),
             )),
         }
     }
-    for l in lists.values_mut() {
+    for l in out.hosts.values_mut() {
         l.hosts.sort();
         l.hosts.dedup();
     }
-    let names = names
+    out.names = names
         .into_iter()
-        .map(|(id, mut entries)| {
-            // Generated lists come sorted; sort only what is not.
-            if !entries.is_sorted() {
-                entries.sort();
-            }
-            entries.dedup();
-            (id, Arc::new(NameList { entries }))
-        })
+        .map(|(id, parts)| (id, Arc::new(NameList::new(parts))))
         .collect();
-    if errors.is_empty() {
-        Ok((lists, names))
-    } else {
-        Err(errors)
-    }
+    (out, errors)
 }
 
-/// Add one list file to `into`.
-pub(crate) fn parse(text: &str, into: &mut StoreInput) -> Result<(), String> {
-    let f: File = toml::from_str(text).map_err(|e| format!("lists: {e}"))?;
-    for v in f.vendor {
+/// Add one list file's vendors, hosts and repositories to `into`.
+fn entities(
+    vendors: Vec<VendorSpec>,
+    hosts: Vec<HostSpec>,
+    repos: Vec<RepoSpec>,
+    into: &mut StoreInput,
+) -> Result<(), String> {
+    for v in vendors {
         if into.vendors.iter().any(|x| x.id == v.id) {
             return Err(format!("vendor {:?} is listed twice", v.id));
         }
@@ -272,7 +314,7 @@ pub(crate) fn parse(text: &str, into: &mut StoreInput) -> Result<(), String> {
             bank_changed_days_ago: v.bank_changed_days_ago,
         });
     }
-    for h in f.host {
+    for h in hosts {
         if into.hosts.iter().any(|x| x.name == h.name) {
             return Err(format!("host {:?} is listed twice", h.name));
         }
@@ -282,7 +324,7 @@ pub(crate) fn parse(text: &str, into: &mut StoreInput) -> Result<(), String> {
             internal: h.internal,
         });
     }
-    for r in f.repo {
+    for r in repos {
         if into.repos.iter().any(|x| x.name == r.name) {
             return Err(format!("repo {:?} is listed twice", r.name));
         }

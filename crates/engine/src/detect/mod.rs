@@ -20,6 +20,7 @@ use matcher::{AllOf, Val};
 use spec::{Conditions, DetectorSpec, PhaseSpec, TestSpec};
 use std::collections::BTreeMap;
 use std::str::FromStr;
+use std::sync::{Arc, OnceLock};
 
 /// Request or response side of a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -338,25 +339,106 @@ pub type HostLists = BTreeMap<String, HostList>;
 
 /// A named package list (`[[name_list]]`, doc 23 §15), merged across packs:
 /// entries `<ecosystem>:<name>` or `<ecosystem>:<name>@<version>`, names
-/// normalised as the registry compares them, sorted, unique.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// normalised as the registry compares them, one per line of its texts.
+/// The texts are kept as given; the sorted index is built the first time a
+/// matcher reads the list, so a call that installs nothing pays nothing.
+#[derive(Debug, Default)]
 pub struct NameList {
-    /// The entries, sorted.
-    pub entries: Vec<String>,
+    parts: Vec<Arc<str>>,
+    sorted: OnceLock<Vec<(u32, u32, u32)>>,
 }
 
-impl NameList {
-    /// Whether the list holds exactly this entry.
-    #[must_use]
-    pub fn contains(&self, entry: &str) -> bool {
-        self.entries
-            .binary_search_by(|e| e.as_str().cmp(entry))
-            .is_ok()
+impl PartialEq for NameList {
+    fn eq(&self, other: &Self) -> bool {
+        self.parts == other.parts
     }
 }
 
+impl Eq for NameList {}
+
+impl NameList {
+    /// A list of these texts, one entry per line; blank lines and `#`
+    /// comments are skipped.
+    #[must_use]
+    pub fn new(parts: Vec<Arc<str>>) -> Self {
+        Self {
+            parts,
+            sorted: OnceLock::new(),
+        }
+    }
+
+    /// Every entry, in text order, with repeats.
+    pub fn lines(&self) -> impl Iterator<Item = &str> {
+        self.parts
+            .iter()
+            .flat_map(|p| entry_lines(p).map(|(_, l)| l))
+    }
+
+    fn at(&self, (part, start, end): (u32, u32, u32)) -> &str {
+        self.parts
+            .get(part as usize)
+            .and_then(|p| p.get(start as usize..end as usize))
+            .unwrap_or_default()
+    }
+
+    /// Entries sorted and unique, by position in the texts.
+    fn sorted(&self) -> &[(u32, u32, u32)] {
+        self.sorted.get_or_init(|| {
+            let mut v: Vec<(u32, u32, u32)> = Vec::new();
+            for (i, p) in self.parts.iter().enumerate() {
+                for (start, l) in entry_lines(p) {
+                    // Texts are capped well below 4 GiB (pack file limits).
+                    let (Ok(i), Ok(s), Ok(e)) = (
+                        u32::try_from(i),
+                        u32::try_from(start),
+                        u32::try_from(start + l.len()),
+                    ) else {
+                        continue;
+                    };
+                    v.push((i, s, e));
+                }
+            }
+            // Generated lists come sorted; sort only what is not.
+            if !v.is_sorted_by(|a, b| self.at(*a) <= self.at(*b)) {
+                v.sort_by(|a, b| self.at(*a).cmp(self.at(*b)));
+            }
+            v.dedup_by(|a, b| self.at(*a) == self.at(*b));
+            v
+        })
+    }
+
+    /// Whether the list holds exactly this entry.
+    #[must_use]
+    pub fn contains(&self, entry: &str) -> bool {
+        self.sorted()
+            .binary_search_by(|e| self.at(*e).cmp(entry))
+            .is_ok()
+    }
+
+    /// The entries that start with `prefix`, sorted.
+    pub fn starting_with<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = &'a str> {
+        let sorted = self.sorted();
+        let from = sorted.partition_point(|e| self.at(*e) < prefix);
+        sorted
+            .get(from..)
+            .unwrap_or_default()
+            .iter()
+            .map(|e| self.at(*e))
+            .take_while(move |e| e.starts_with(prefix))
+    }
+}
+
+/// The entry lines of a text, with their byte offsets, trimmed.
+fn entry_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let base = text.as_ptr() as usize;
+    text.lines().filter_map(move |l| {
+        let t = l.trim();
+        (!t.is_empty() && !t.starts_with('#')).then(|| (t.as_ptr() as usize - base, t))
+    })
+}
+
 /// Package lists by id, shared: a list can hold many thousand entries.
-pub type NameLists = BTreeMap<String, std::sync::Arc<NameList>>;
+pub type NameLists = BTreeMap<String, Arc<NameList>>;
 
 /// Compile options.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
