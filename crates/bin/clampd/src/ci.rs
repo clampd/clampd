@@ -943,3 +943,27 @@ fn quote(s: &str) -> String {
         format!("'{}'", s.replace('\'', "'\\''"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The dashboard drops `ci init`'s self-test decisions by this session id,
+    /// as `finalize` does: the shared vectors carry it (clampd-control).
+    #[test]
+    fn the_self_test_session_is_the_one_in_the_shared_vectors() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../evidence/vectors/chains.json"
+        );
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(
+            v["ci_self_test_session"].as_str(),
+            Some(
+                clampd_hook::ids::session("claude-code", SELF_TEST_SESSION)
+                    .to_string()
+                    .as_str()
+            )
+        );
+    }
+}
