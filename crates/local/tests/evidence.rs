@@ -601,3 +601,32 @@ fn the_shared_vectors_are_what_this_writer_writes() {
         }
     }
 }
+
+/// A day file read in many pieces (doc 29 §2): the same verdict as one read,
+/// and a change past the first piece is still found at its line.
+#[test]
+fn a_file_larger_than_one_read_verifies_in_pieces() {
+    let dir = tempfile::tempdir().unwrap();
+    let ev = dir.path().join("evidence");
+    let log = EvidenceLog::new(&ev, "dev-0123456789abcdef", Durability::Plain).unwrap();
+    for i in 0..1500 {
+        log.append(&entry(NOW + i, b""), None).unwrap();
+    }
+    let path = files(&ev)[0].clone();
+    assert!(
+        fs::metadata(&path).unwrap().len() > 3 * 64 * 1024,
+        "spans several reads"
+    );
+    let r = one(&ev, None);
+    assert!(
+        r.intact() && r.records == 1500 && r.last_seq == Some(1500),
+        "{r:?}"
+    );
+
+    let mut l = lines(&path);
+    l[1200] = l[1200].replace("\"hold\"", "\"allow\"");
+    fs::write(&path, l.join("\n") + "\n").unwrap();
+    let r = one(&ev, None);
+    let b = r.broken.unwrap();
+    assert_eq!((b.line, b.seq, r.records), (1201, Some(1201), 1200));
+}

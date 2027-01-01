@@ -32,6 +32,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use clampd_contracts::primitives::Sha256Digest;
+use clampd_evidence::{Fed, LineFeed};
 pub use clampd_evidence::{Record, genesis, record_hash};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -678,6 +679,65 @@ pub fn verify(
     Ok(out)
 }
 
+/// One chain's walk, line by line, with the store's bodies.
+struct Check<'a> {
+    walk: clampd_evidence::Walker,
+    rep: &'a mut ChainReport,
+    store: Option<&'a Store>,
+    name: String,
+    last_place: (String, usize),
+    failed: Option<EvidenceError>,
+}
+
+impl Check<'_> {
+    /// One line; false at a break or a store error (in `failed`).
+    fn line(&mut self, x: Fed<'_>) -> bool {
+        let (n, rec) = match x {
+            Fed::Line(n, line) => (n, self.walk.push(line)),
+            Fed::TooLong(n) => (
+                n,
+                Err(clampd_evidence::Broken {
+                    seq: None,
+                    reason: "unreadable record (a line over 1 MiB)",
+                }),
+            ),
+        };
+        let rec = match rec {
+            Ok(rec) => rec,
+            Err(b) => {
+                self.rep.set_walk(self.walk.state());
+                self.rep.broken = Some(Break {
+                    file: self.name.clone(),
+                    line: n,
+                    seq: b.seq,
+                    reason: b.reason.to_owned(),
+                });
+                return false;
+            }
+        };
+        self.last_place = (self.name.clone(), n);
+        let empty = Sha256Digest(Sha256::digest(b"").into());
+        if rec.body_hash != empty
+            && let Some(store) = self.store
+        {
+            match store.body(&rec.body_hash) {
+                Ok(Body::Present(b)) => {
+                    if Sha256Digest(Sha256::digest(&b).into()) != rec.body_hash {
+                        self.rep.altered_bodies += 1;
+                    }
+                }
+                Ok(Body::Erased(_)) => self.rep.erased_bodies += 1,
+                Ok(Body::Missing) => self.rep.missing_bodies += 1,
+                Err(e) => {
+                    self.failed = Some(e.into());
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
 fn verify_chain(
     src: &str,
     files: &[(u32, PathBuf)],
@@ -689,54 +749,51 @@ fn verify_chain(
         files: files.len(),
         ..Default::default()
     };
-    let mut walk = clampd_evidence::Walker::new(src);
-    let mut last_place = (String::new(), 0);
-    let empty = Sha256Digest(Sha256::digest(b"").into());
+    let mut c = Check {
+        walk: clampd_evidence::Walker::new(src),
+        rep: &mut rep,
+        store,
+        name: String::new(),
+        last_place: (String::new(), 0),
+        failed: None,
+    };
     for (i, (_, path)) in files.iter().enumerate() {
-        let name = file_name(path);
-        let data = fs::read(path)?;
+        c.name = file_name(path);
         let last_file = i + 1 == files.len();
-        let complete = data.last().is_none_or(|&b| b == b'\n');
-        if !complete && last_file {
-            rep.torn_tail = true;
+        // In pieces, never a whole file (doc 29 §2): the feed keeps one line.
+        let mut f = File::open(path)?;
+        let mut feed = LineFeed::new();
+        let mut buf = vec![0u8; TAIL_CHUNK as usize];
+        let mut going = true;
+        while going {
+            let n = f.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            going = feed.push(buf.get(..n).unwrap_or_default(), |x| c.line(x));
         }
-        let mut lines: Vec<&[u8]> = data.split(|&b| b == b'\n').collect();
-        if complete {
-            lines.pop(); // the empty piece after the final newline
-        } else if last_file {
-            lines.pop(); // the partial line is reported as torn, not as a break
-        }
-        for (n, line) in lines.iter().enumerate() {
-            let rec = match walk.push(line) {
-                Ok(rec) => rec,
-                Err(b) => {
-                    rep.set_walk(walk.state());
-                    rep.broken = Some(Break {
-                        file: name.clone(),
-                        line: n + 1,
-                        seq: b.seq,
-                        reason: b.reason.to_owned(),
-                    });
-                    return Ok(rep);
-                }
-            };
-            last_place = (name.clone(), n + 1);
-            if rec.body_hash != empty
-                && let Some(store) = store
-            {
-                match store.body(&rec.body_hash)? {
-                    Body::Present(b) => {
-                        if Sha256Digest(Sha256::digest(&b).into()) != rec.body_hash {
-                            rep.altered_bodies += 1;
-                        }
-                    }
-                    Body::Erased(_) => rep.erased_bodies += 1,
-                    Body::Missing => rep.missing_bodies += 1,
-                }
+        if going {
+            if last_file {
+                // A partial last line is a crash during a write, reported as
+                // torn, not as a break (the next append repairs it).
+                going = feed.finish(|_| {
+                    c.rep.torn_tail = true;
+                    true
+                });
+            } else {
+                going = feed.finish(|x| c.line(x));
             }
         }
+        if let Some(e) = c.failed.take() {
+            return Err(e);
+        }
+        if !going {
+            return Ok(rep);
+        }
     }
-    rep.set_walk(walk.state());
+    let last_place = std::mem::take(&mut c.last_place);
+    let state = c.walk.state();
+    rep.set_walk(state);
     if let Some((seq, hash)) = end {
         let (file, line) = last_place;
         let reason = match rep.last_seq {

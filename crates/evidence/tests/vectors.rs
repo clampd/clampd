@@ -92,3 +92,59 @@ fn a_manifest_matches_only_the_files_it_lists_unchanged() {
     let r = verify_manifest(b"not json", &got);
     assert!(!r.ok() && r.manifest.is_none());
 }
+
+/// Any chunking gives the same lines, a line over MAX_LINE is reported, and
+/// nothing of it is kept.
+#[test]
+fn a_line_feed_gives_the_same_lines_for_any_chunk_size() {
+    use clampd_evidence::{Fed, LineFeed, MAX_LINE};
+    let text = b"one\ntwo\n\nfour\nlast";
+    let want: Vec<(usize, Vec<u8>)> = vec![
+        (1, b"one".to_vec()),
+        (2, b"two".to_vec()),
+        (3, vec![]),
+        (4, b"four".to_vec()),
+        (5, b"last".to_vec()),
+    ];
+    for size in 1..=text.len() {
+        let mut got = Vec::new();
+        let mut f = LineFeed::new();
+        let mut take = |x: Fed<'_>| {
+            if let Fed::Line(n, l) = x {
+                got.push((n, l.to_vec()));
+            }
+            true
+        };
+        for c in text.chunks(size) {
+            assert!(f.push(c, &mut take));
+        }
+        assert!(f.finish(&mut take));
+        assert_eq!(got, want, "chunk size {size}");
+    }
+
+    let long = vec![b'x'; MAX_LINE + 1];
+    let mut seen = Vec::new();
+    let mut f = LineFeed::new();
+    for c in long.chunks(4096) {
+        f.push(c, |x| {
+            seen.push(matches!(x, Fed::TooLong(_)));
+            true
+        });
+    }
+    f.push(b"\nok\n", |x| {
+        seen.push(match x {
+            Fed::TooLong(n) => n == 1,
+            Fed::Line(n, l) => n == 2 && l == b"ok",
+        });
+        true
+    });
+    assert_eq!(seen, [true, true]);
+    // A break stops the feed.
+    let mut f = LineFeed::new();
+    let mut n = 0;
+    assert!(!f.push(b"a\nb\nc\n", |_| {
+        n += 1;
+        n < 2
+    }));
+    assert_eq!(n, 2);
+}

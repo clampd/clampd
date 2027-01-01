@@ -190,6 +190,82 @@ impl Walker {
     }
 }
 
+/// The longest line [`LineFeed`] keeps; a record is a few hundred bytes, so a
+/// longer one is not a record and the chain is broken there.
+pub const MAX_LINE: usize = 1 << 20;
+
+/// Cuts a file given in chunks of any size into lines for a [`Walker`],
+/// keeping only the current partial line (spike S24: never a whole file in
+/// memory). Lines are numbered from 1; a final line without a newline is
+/// handed over at [`LineFeed::finish`], as a file's last line.
+#[derive(Debug, Default)]
+pub struct LineFeed {
+    partial: Vec<u8>,
+    line: usize,
+    too_long: bool,
+}
+
+/// What a feed asks its caller to do with a line.
+#[derive(Debug)]
+pub enum Fed<'a> {
+    /// A whole line (without its newline) and its number.
+    Line(usize, &'a [u8]),
+    /// Line `n` is longer than [`MAX_LINE`]: not a record.
+    TooLong(usize),
+}
+
+impl LineFeed {
+    /// A feed at the start of a file.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The next chunk; `each` gets every line it completes, and returns
+    /// false to stop (a break).
+    pub fn push(&mut self, chunk: &[u8], mut each: impl FnMut(Fed<'_>) -> bool) -> bool {
+        let mut rest = chunk;
+        while let Some(i) = rest.iter().position(|&b| b == b'\n') {
+            let (head, tail) = rest.split_at(i);
+            rest = tail.get(1..).unwrap_or_default();
+            self.line += 1;
+            let go = if self.too_long || self.partial.len() + head.len() > MAX_LINE {
+                each(Fed::TooLong(self.line))
+            } else if self.partial.is_empty() {
+                each(Fed::Line(self.line, head))
+            } else {
+                self.partial.extend_from_slice(head);
+                let line = std::mem::take(&mut self.partial);
+                each(Fed::Line(self.line, &line))
+            };
+            self.partial.clear();
+            self.too_long = false;
+            if !go {
+                return false;
+            }
+        }
+        if self.partial.len() + rest.len() > MAX_LINE {
+            self.too_long = true;
+            self.partial.clear();
+        } else if !self.too_long {
+            self.partial.extend_from_slice(rest);
+        }
+        true
+    }
+
+    /// The end of the file: its last line when it had no newline.
+    pub fn finish(mut self, mut each: impl FnMut(Fed<'_>) -> bool) -> bool {
+        if self.too_long {
+            return each(Fed::TooLong(self.line + 1));
+        }
+        if self.partial.is_empty() {
+            return true;
+        }
+        let line = std::mem::take(&mut self.partial);
+        each(Fed::Line(self.line + 1, &line))
+    }
+}
+
 /// A CI bundle's manifest, as `clampd ci finalize` writes it: each file's
 /// SHA-256 in plain hex (not the records' `sha256:` form).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
