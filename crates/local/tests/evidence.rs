@@ -474,3 +474,130 @@ fn allowed_records_wait_for_a_sync_and_the_head_follows_synced_ones() {
         "managed syncs every record"
     );
 }
+
+/// The shared vectors (`crates/evidence/vectors/chains.json`, doc 29 §2): a
+/// chain this writer wrote, and broken copies of it. Both the native and the
+/// WebAssembly builds of `clampd-evidence` check them. `CLAMPD_WRITE_VECTORS=1`
+/// writes the file again after a deliberate format change.
+#[test]
+fn the_shared_vectors_are_what_this_writer_writes() {
+    const SRC: &str = "dev-0123456789abcdef";
+    let dir = tempfile::tempdir().unwrap();
+    let ev = dir.path().join("evidence");
+    let log = EvidenceLog::new(&ev, SRC, Durability::Plain).unwrap();
+    for i in 0..5 {
+        log.append(&entry(NOW + i, b""), None).unwrap();
+    }
+    let valid = lines(&files(&ev)[0]);
+    let edited = {
+        let mut l = valid.clone();
+        l[2] = l[2].replace("\"hold\"", "\"allow\"");
+        l
+    };
+    let reordered = {
+        let mut l = valid.clone();
+        l.swap(1, 2);
+        l
+    };
+    let missing = {
+        let mut l = valid.clone();
+        l.remove(2);
+        l
+    };
+    // Another record 3, properly linked to record 2: a fork.
+    let forked = {
+        let mut l = valid.clone();
+        let mut rec: Record = serde_json::from_str(&l[2]).unwrap();
+        rec.at += 1;
+        rec.hash = evidence::record_hash(&rec).unwrap();
+        l.insert(3, serde_json::to_string(&rec).unwrap());
+        l
+    };
+    let other_source = {
+        let mut l = valid.clone();
+        l[1] = l[1].replace(SRC, "dev-fedcba9876543210");
+        l
+    };
+    let unreadable = {
+        let mut l = valid.clone();
+        l[3] = "{\"v\":1,".into();
+        l
+    };
+    let bad_genesis = {
+        let mut l = valid.clone();
+        let mut rec: Record = serde_json::from_str(&l[0]).unwrap();
+        rec.prev = evidence::genesis(SRC, NOW + 1);
+        rec.hash = evidence::record_hash(&rec).unwrap();
+        l[0] = serde_json::to_string(&rec).unwrap();
+        l
+    };
+    let mid_chain = valid[2..].to_vec();
+    let ok = |n: u64, first: u64| json!({ "intact": true, "records": n, "first_seq": first, "last_seq": first + n - 1 });
+    let broken = |n: u64, line: usize, seq: Option<u64>, reason: &str| json!({ "intact": false, "records": n, "broken": { "line": line, "seq": seq, "reason": reason } });
+    let vectors = json!({
+        "src": SRC,
+        "chains": [
+            { "name": "valid", "lines": valid, "expect": ok(5, 1) },
+            { "name": "mid_chain", "lines": mid_chain, "expect": ok(3, 3) },
+            { "name": "edited", "lines": edited, "expect": broken(2, 3, Some(3), "record was changed (hash mismatch)") },
+            { "name": "reordered", "lines": reordered, "expect": broken(1, 2, Some(3), "records missing or out of order") },
+            { "name": "missing", "lines": missing, "expect": broken(2, 3, Some(4), "records missing or out of order") },
+            { "name": "forked", "lines": forked, "expect": broken(3, 4, Some(3), "records missing or out of order") },
+            { "name": "other_source", "lines": other_source, "expect": broken(1, 2, Some(2), "record from another source") },
+            { "name": "unreadable", "lines": unreadable, "expect": broken(3, 4, None, "unreadable record") },
+            { "name": "bad_genesis", "lines": bad_genesis, "expect": broken(0, 1, Some(1), "first record does not start the chain") },
+        ],
+    });
+    let text = serde_json::to_string_pretty(&vectors).unwrap() + "\n";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../evidence/vectors/chains.json");
+    if std::env::var_os("CLAMPD_WRITE_VECTORS").is_some() {
+        fs::write(&path, &text).unwrap();
+    }
+    assert_eq!(
+        fs::read_to_string(&path).unwrap_or_default(),
+        text,
+        "the vectors differ from what this writer writes; after a deliberate change run with CLAMPD_WRITE_VECTORS=1"
+    );
+    // The same verdicts from clampd-local's reader, for each vector.
+    for c in vectors["chains"].as_array().unwrap() {
+        let d = tempfile::tempdir().unwrap();
+        let body: String = c["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| format!("{}\n", l.as_str().unwrap()))
+            .collect();
+        fs::write(
+            d.path().join(format!("evidence-{SRC}-20261222.jsonl")),
+            body,
+        )
+        .unwrap();
+        let r = one(d.path(), None);
+        let e = &c["expect"];
+        assert_eq!(
+            r.intact(),
+            e["intact"].as_bool().unwrap(),
+            "{}: {r:?}",
+            c["name"]
+        );
+        assert_eq!(
+            r.records,
+            e["records"].as_u64().unwrap(),
+            "{}: {r:?}",
+            c["name"]
+        );
+        if let Some(b) = e.get("broken") {
+            let got = r.broken.as_ref().unwrap();
+            assert_eq!(
+                (got.line, got.seq, got.reason.as_str()),
+                (
+                    b["line"].as_u64().unwrap() as usize,
+                    b["seq"].as_u64(),
+                    b["reason"].as_str().unwrap()
+                ),
+                "{}",
+                c["name"]
+            );
+        }
+    }
+}

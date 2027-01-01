@@ -1,5 +1,6 @@
 # The engine is pure: no clock, environment, randomness, threads or IO (doc 01).
-# These lints are denied only in crates/engine (crate-level attribute).
+# These lints are denied only in crates/engine and crates/evidence (crate-level
+# attribute).
 disallowed-methods = [
     { path = "std::time::SystemTime::now", reason = "the engine takes `now` as an input" },
     { path = "std::time::Instant::now", reason = "the engine takes `now` as an input" },

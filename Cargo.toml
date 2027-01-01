@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/contracts",
     "crates/engine",
+    "crates/evidence",
     "crates/hook",
     "crates/local",
     "crates/mcp",
@@ -25,6 +26,7 @@ clampd-contracts = { path = "crates/contracts", version = "=0.3.21" }
 clampd-packs = { path = "crates/packs", version = "=0.3.21" }
 clampd-policy = { path = "crates/policy", version = "=0.3.21" }
 clampd-engine = { path = "crates/engine", version = "=0.3.21" }
+clampd-evidence = { path = "crates/evidence", version = "=0.3.21" }
 clampd-hook = { path = "crates/hook", version = "=0.3.21" }
 clampd-local = { path = "crates/local", version = "=0.3.21" }
 clampd-mcp = { path = "crates/mcp", version = "=0.3.21" }

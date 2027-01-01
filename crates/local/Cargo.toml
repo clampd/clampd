@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 clampd-contracts.workspace = true
+clampd-evidence.workspace = true
 getrandom = "0.4.4"
 hex = "0.4"
 rusqlite = { version = "0.44.0", features = ["bundled"] }

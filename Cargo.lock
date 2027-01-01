@@ -509,6 +509,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "clampd-evidence"
+version = "0.3.21"
+dependencies = [
+ "clampd-contracts",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "clampd-hook"
 version = "0.3.21"
 dependencies = [
@@ -532,6 +543,7 @@ version = "0.3.21"
 dependencies = [
  "clampd-contracts",
  "clampd-engine",
+ "clampd-evidence",
  "getrandom 0.4.4",
  "hex",
  "rusqlite",

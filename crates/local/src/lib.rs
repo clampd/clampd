@@ -28,4 +28,4 @@ pub use store::{
 };
 
 /// Unix milliseconds, UTC (doc 03 §1).
-pub type Millis = i64;
+pub use clampd_evidence::Millis;

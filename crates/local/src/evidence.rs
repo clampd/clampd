@@ -31,9 +31,9 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use clampd_contracts::canonical::write_jcs;
 use clampd_contracts::primitives::Sha256Digest;
-use serde::{Deserialize, Serialize};
+pub use clampd_evidence::{Record, genesis, record_hash};
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
@@ -108,32 +108,6 @@ impl Kind {
             Self::Containment => "containment",
         }
     }
-}
-
-/// One line of an evidence file. Field order is the file's.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Record {
-    /// Version: 1.
-    pub v: u32,
-    /// Source (device id).
-    pub src: String,
-    /// Position in the chain, from 1.
-    pub seq: u64,
-    /// What it records; any string is hashed as is.
-    pub kind: String,
-    /// Tenant.
-    pub ten: String,
-    /// Unix milliseconds.
-    pub at: Millis,
-    /// Identifiers only, never personal data or call arguments.
-    pub meta: Map<String, Value>,
-    /// Hash of the body.
-    pub body_hash: Sha256Digest,
-    /// Hash of the previous record (or the genesis value).
-    pub prev: Sha256Digest,
-    /// This record's hash.
-    pub hash: Sha256Digest,
 }
 
 /// What to append.
@@ -424,37 +398,6 @@ pub fn erase(
     Ok(true)
 }
 
-/// The genesis `prev` of a source whose first record is at `at`.
-#[must_use]
-pub fn genesis(src: &str, at: Millis) -> Sha256Digest {
-    let mut h = Sha256::new();
-    h.update(b"clampd/evidence/genesis");
-    h.update(src.as_bytes());
-    h.update(at.to_be_bytes());
-    Sha256Digest(h.finalize().into())
-}
-
-/// The hash a record should have.
-///
-/// # Errors
-/// A meta value JCS cannot encode.
-pub fn record_hash(r: &Record) -> Result<Sha256Digest, String> {
-    let header = json!({
-        "v": r.v, "src": r.src, "seq": r.seq, "kind": r.kind, "ten": r.ten, "at": r.at,
-        "meta": Value::Object(r.meta.clone()),
-    });
-    let mut jcs = String::new();
-    write_jcs(&header, &mut jcs).map_err(|e| format!("{e:?}"))?;
-    let mut h = Sha256::new();
-    h.update(b"clampd/evidence/v1");
-    h.update([0u8]);
-    h.update(r.prev.0);
-    h.update(r.seq.to_be_bytes());
-    h.update(jcs.as_bytes());
-    h.update(r.body_hash.0);
-    Ok(Sha256Digest(h.finalize().into()))
-}
-
 // ---------------------------------------------------------------- files
 
 /// `yyyymmdd` of a UTC instant.
@@ -664,6 +607,14 @@ pub struct ChainReport {
 }
 
 impl ChainReport {
+    fn set_walk(&mut self, w: clampd_evidence::WalkState) {
+        self.records = w.records;
+        self.first_seq = w.first_seq;
+        self.last_seq = w.last_seq;
+        self.head = w.head;
+        self.starts_mid_chain = w.starts_mid_chain;
+    }
+
     /// No break and no altered body.
     #[must_use]
     pub fn intact(&self) -> bool {
@@ -738,7 +689,7 @@ fn verify_chain(
         files: files.len(),
         ..Default::default()
     };
-    let mut expect: Option<(u64, Sha256Digest)> = None;
+    let mut walk = clampd_evidence::Walker::new(src);
     let mut last_place = (String::new(), 0);
     let empty = Sha256Digest(Sha256::digest(b"").into());
     for (i, (_, path)) in files.iter().enumerate() {
@@ -756,53 +707,20 @@ fn verify_chain(
             lines.pop(); // the partial line is reported as torn, not as a break
         }
         for (n, line) in lines.iter().enumerate() {
-            let fail = |seq: Option<u64>, reason: &str| Break {
-                file: name.clone(),
-                line: n + 1,
-                seq,
-                reason: reason.to_owned(),
-            };
-            let rec: Record = match serde_json::from_slice(line) {
-                Ok(r) => r,
-                Err(_) => {
-                    rep.broken = Some(fail(None, "unreadable record"));
+            let rec = match walk.push(line) {
+                Ok(rec) => rec,
+                Err(b) => {
+                    rep.set_walk(walk.state());
+                    rep.broken = Some(Break {
+                        file: name.clone(),
+                        line: n + 1,
+                        seq: b.seq,
+                        reason: b.reason.to_owned(),
+                    });
                     return Ok(rep);
                 }
             };
-            let why = if rec.v != 1 {
-                Some("unknown record version")
-            } else if rec.src != src {
-                Some("record from another source")
-            } else {
-                match expect {
-                    None if rec.seq == 1 && rec.prev != genesis(src, rec.at) => {
-                        Some("first record does not start the chain")
-                    }
-                    None => None,
-                    Some((seq, _)) if rec.seq != seq + 1 => Some("records missing or out of order"),
-                    Some((_, hash)) if rec.prev != hash => {
-                        Some("does not link to the previous record")
-                    }
-                    Some(_) => None,
-                }
-            }
-            .or_else(|| {
-                (record_hash(&rec).ok() != Some(rec.hash))
-                    .then_some("record was changed (hash mismatch)")
-            });
-            if let Some(why) = why {
-                rep.broken = Some(fail(Some(rec.seq), why));
-                return Ok(rep);
-            }
-            if expect.is_none() {
-                rep.first_seq = Some(rec.seq);
-                rep.starts_mid_chain = rec.seq != 1;
-            }
-            expect = Some((rec.seq, rec.hash));
             last_place = (name.clone(), n + 1);
-            rep.records += 1;
-            rep.last_seq = Some(rec.seq);
-            rep.head = Some(rec.hash);
             if rec.body_hash != empty
                 && let Some(store) = store
             {
@@ -818,6 +736,7 @@ fn verify_chain(
             }
         }
     }
+    rep.set_walk(walk.state());
     if let Some((seq, hash)) = end {
         let (file, line) = last_place;
         let reason = match rep.last_seq {

@@ -1,0 +1,168 @@
+{
+  "src": "dev-0123456789abcdef",
+  "chains": [
+    {
+      "name": "valid",
+      "lines": [
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":1,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600000,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:8bb1a1130f70b5c13e971257a62e5d5ccc674c47a32e0c05ef4e051fc2c23887\",\"hash\":\"sha256:a8c21e18e48b77d53017137b582841c7e2b2b2765f2b379462a11702cdf52a90\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":2,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600001,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:a8c21e18e48b77d53017137b582841c7e2b2b2765f2b379462a11702cdf52a90\",\"hash\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":3,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600002,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\",\"hash\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":4,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600003,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\",\"hash\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":5,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600004,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\",\"hash\":\"sha256:65a93b319b0507e1a695993dd0446419c12b4bec139bc1fb57ff7b927735f991\"}"
+      ],
+      "expect": {
+        "intact": true,
+        "records": 5,
+        "first_seq": 1,
+        "last_seq": 5
+      }
+    },
+    {
+      "name": "mid_chain",
+      "lines": [
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":3,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600002,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\",\"hash\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":4,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600003,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\",\"hash\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":5,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600004,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\",\"hash\":\"sha256:65a93b319b0507e1a695993dd0446419c12b4bec139bc1fb57ff7b927735f991\"}"
+      ],
+      "expect": {
+        "intact": true,
+        "records": 3,
+        "first_seq": 3,
+        "last_seq": 5
+      }
+    },
+    {
+      "name": "edited",
+      "lines": [
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":1,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600000,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:8bb1a1130f70b5c13e971257a62e5d5ccc674c47a32e0c05ef4e051fc2c23887\",\"hash\":\"sha256:a8c21e18e48b77d53017137b582841c7e2b2b2765f2b379462a11702cdf52a90\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":2,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600001,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:a8c21e18e48b77d53017137b582841c7e2b2b2765f2b379462a11702cdf52a90\",\"hash\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":3,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600002,\"meta\":{\"verdict\":\"allow\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\",\"hash\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":4,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600003,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\",\"hash\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":5,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600004,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\",\"hash\":\"sha256:65a93b319b0507e1a695993dd0446419c12b4bec139bc1fb57ff7b927735f991\"}"
+      ],
+      "expect": {
+        "intact": false,
+        "records": 2,
+        "broken": {
+          "line": 3,
+          "seq": 3,
+          "reason": "record was changed (hash mismatch)"
+        }
+      }
+    },
+    {
+      "name": "reordered",
+      "lines": [
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":1,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600000,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:8bb1a1130f70b5c13e971257a62e5d5ccc674c47a32e0c05ef4e051fc2c23887\",\"hash\":\"sha256:a8c21e18e48b77d53017137b582841c7e2b2b2765f2b379462a11702cdf52a90\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":3,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600002,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\",\"hash\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":2,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600001,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:a8c21e18e48b77d53017137b582841c7e2b2b2765f2b379462a11702cdf52a90\",\"hash\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":4,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600003,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\",\"hash\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":5,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600004,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\",\"hash\":\"sha256:65a93b319b0507e1a695993dd0446419c12b4bec139bc1fb57ff7b927735f991\"}"
+      ],
+      "expect": {
+        "intact": false,
+        "records": 1,
+        "broken": {
+          "line": 2,
+          "seq": 3,
+          "reason": "records missing or out of order"
+        }
+      }
+    },
+    {
+      "name": "missing",
+      "lines": [
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":1,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600000,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:8bb1a1130f70b5c13e971257a62e5d5ccc674c47a32e0c05ef4e051fc2c23887\",\"hash\":\"sha256:a8c21e18e48b77d53017137b582841c7e2b2b2765f2b379462a11702cdf52a90\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":2,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600001,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:a8c21e18e48b77d53017137b582841c7e2b2b2765f2b379462a11702cdf52a90\",\"hash\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":4,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600003,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\",\"hash\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":5,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600004,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\",\"hash\":\"sha256:65a93b319b0507e1a695993dd0446419c12b4bec139bc1fb57ff7b927735f991\"}"
+      ],
+      "expect": {
+        "intact": false,
+        "records": 2,
+        "broken": {
+          "line": 3,
+          "seq": 4,
+          "reason": "records missing or out of order"
+        }
+      }
+    },
+    {
+      "name": "forked",
+      "lines": [
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":1,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600000,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:8bb1a1130f70b5c13e971257a62e5d5ccc674c47a32e0c05ef4e051fc2c23887\",\"hash\":\"sha256:a8c21e18e48b77d53017137b582841c7e2b2b2765f2b379462a11702cdf52a90\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":2,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600001,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:a8c21e18e48b77d53017137b582841c7e2b2b2765f2b379462a11702cdf52a90\",\"hash\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":3,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600002,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\",\"hash\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":3,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600003,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\",\"hash\":\"sha256:f14bdd1d298b17984ad756a9f52bd58862fbc84416bd634c638b398220bf4492\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":4,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600003,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\",\"hash\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":5,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600004,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\",\"hash\":\"sha256:65a93b319b0507e1a695993dd0446419c12b4bec139bc1fb57ff7b927735f991\"}"
+      ],
+      "expect": {
+        "intact": false,
+        "records": 3,
+        "broken": {
+          "line": 4,
+          "seq": 3,
+          "reason": "records missing or out of order"
+        }
+      }
+    },
+    {
+      "name": "other_source",
+      "lines": [
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":1,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600000,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:8bb1a1130f70b5c13e971257a62e5d5ccc674c47a32e0c05ef4e051fc2c23887\",\"hash\":\"sha256:a8c21e18e48b77d53017137b582841c7e2b2b2765f2b379462a11702cdf52a90\"}",
+        "{\"v\":1,\"src\":\"dev-fedcba9876543210\",\"seq\":2,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600001,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:a8c21e18e48b77d53017137b582841c7e2b2b2765f2b379462a11702cdf52a90\",\"hash\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":3,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600002,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\",\"hash\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":4,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600003,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\",\"hash\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":5,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600004,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\",\"hash\":\"sha256:65a93b319b0507e1a695993dd0446419c12b4bec139bc1fb57ff7b927735f991\"}"
+      ],
+      "expect": {
+        "intact": false,
+        "records": 1,
+        "broken": {
+          "line": 2,
+          "seq": 2,
+          "reason": "record from another source"
+        }
+      }
+    },
+    {
+      "name": "unreadable",
+      "lines": [
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":1,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600000,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:8bb1a1130f70b5c13e971257a62e5d5ccc674c47a32e0c05ef4e051fc2c23887\",\"hash\":\"sha256:a8c21e18e48b77d53017137b582841c7e2b2b2765f2b379462a11702cdf52a90\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":2,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600001,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:a8c21e18e48b77d53017137b582841c7e2b2b2765f2b379462a11702cdf52a90\",\"hash\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":3,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600002,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\",\"hash\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\"}",
+        "{\"v\":1,",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":5,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600004,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\",\"hash\":\"sha256:65a93b319b0507e1a695993dd0446419c12b4bec139bc1fb57ff7b927735f991\"}"
+      ],
+      "expect": {
+        "intact": false,
+        "records": 3,
+        "broken": {
+          "line": 4,
+          "seq": null,
+          "reason": "unreadable record"
+        }
+      }
+    },
+    {
+      "name": "bad_genesis",
+      "lines": [
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":1,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600000,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:3c315c62f3344113124c9fc960dd9176788c337b2b635d92080f2f7309b0bb48\",\"hash\":\"sha256:11b501e881218258c3a6bb71f88a94eff63393e952f01dce615bba23a5a33da9\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":2,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600001,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:a8c21e18e48b77d53017137b582841c7e2b2b2765f2b379462a11702cdf52a90\",\"hash\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":3,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600002,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:b65e2b602d9d0e168584b625251498f9d4806b2c90ea1c8e3b6740d88f6d0a19\",\"hash\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":4,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600003,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:ad4d3688ec184c29c4ddeeaea3a843b9a99debe53a353f0bc454436d114d6117\",\"hash\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":5,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600004,\"meta\":{\"verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_attended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:34bd19898b8529b48289494973d49a060d68ce5c9105b22ffa7a146b577ca100\",\"hash\":\"sha256:65a93b319b0507e1a695993dd0446419c12b4bec139bc1fb57ff7b927735f991\"}"
+      ],
+      "expect": {
+        "intact": false,
+        "records": 0,
+        "broken": {
+          "line": 1,
+          "seq": 1,
+          "reason": "first record does not start the chain"
+        }
+      }
+    }
+  ]
+}
