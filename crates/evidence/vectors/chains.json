@@ -1,5 +1,6 @@
 {
   "src": "dev-0123456789abcdef",
+  "ci_self_test_session": "ses_36ba2181bab57c72a74311f98e7416b0",
   "chains": [
     {
       "name": "valid",
@@ -29,6 +30,25 @@
         "records": 3,
         "first_seq": 3,
         "last_seq": 5
+      }
+    },
+    {
+      "name": "ci_job",
+      "lines": [
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":1,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933599000,\"meta\":{\"ci\":\"acme/api#7.1\",\"ses\":\"ses_36ba2181bab57c72a74311f98e7416b0\",\"tool\":\"Bash\",\"class\":\"shell\",\"verdict\":\"deny\",\"engine_verdict\":\"deny\",\"rules\":[\"clampd.tier.block\"],\"reasons\":[\"policy.clampd.tier.block\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:0fb9bab2fb56a8d7347f03a44986eba8204e868aa3d702ceecea917f747820b1\",\"hash\":\"sha256:1bb5e0452e3d13998b2659e4e195a5b53c965bfc77ecf5f8458f57194501d1f8\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":2,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600000,\"meta\":{\"ci\":\"acme/api#7.1\",\"ses\":\"ses_0193f7c2a1b27c3d8e4f5a6b7c8d9e02\",\"tool\":\"Bash\",\"class\":\"shell\",\"verdict\":\"allow\",\"engine_verdict\":\"allow\",\"rules\":[],\"reasons\":[]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:1bb5e0452e3d13998b2659e4e195a5b53c965bfc77ecf5f8458f57194501d1f8\",\"hash\":\"sha256:f721bdf8463b52b8d52decea278a8c272a5933d8278789ede9f36deadd895dbb\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":3,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600001,\"meta\":{\"ci\":\"acme/api#7.1\",\"ses\":\"ses_0193f7c2a1b27c3d8e4f5a6b7c8d9e02\",\"tool\":\"Bash\",\"class\":\"shell\",\"verdict\":\"hold\",\"engine_verdict\":\"hold\",\"rules\":[\"clampd.tier.guard_unattended\"],\"reasons\":[\"policy.clampd.tier.guard_unattended\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:f721bdf8463b52b8d52decea278a8c272a5933d8278789ede9f36deadd895dbb\",\"hash\":\"sha256:0292b964f32eed4a60cbfce2ea328619801fed674fae07c3462c5451efff922d\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":4,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600002,\"meta\":{\"ci\":\"acme/api#7.1\",\"ses\":\"ses_0193f7c2a1b27c3d8e4f5a6b7c8d9e02\",\"tool\":\"Bash\",\"class\":\"shell\",\"verdict\":\"deny\",\"engine_verdict\":\"deny\",\"rules\":[\"clampd.combo.credential_upload\"],\"reasons\":[\"policy.clampd.combo.credential_upload\"]},\"body_hash\":\"sha256:d34231ab9692f17996cb440502b06251e5bdf535500295757d2f0147bc1fe33e\",\"prev\":\"sha256:0292b964f32eed4a60cbfce2ea328619801fed674fae07c3462c5451efff922d\",\"hash\":\"sha256:20df034dea5745810631a5e107648c69d98d09479795980c4d7a7d7fd6fd4c6d\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":5,\"kind\":\"connection\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600003,\"meta\":{\"session\":\"gha:7:1\",\"event\":\"reset\",\"name\":\"evil.example\",\"dest\":\"203.0.113.9:443\"},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:20df034dea5745810631a5e107648c69d98d09479795980c4d7a7d7fd6fd4c6d\",\"hash\":\"sha256:ec463cbaa41f7c8a89102f995c98664e3c09de934e308f749e1316d03b4bb9ce\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":6,\"kind\":\"connection\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600004,\"meta\":{\"session\":\"gha:7:1\",\"event\":\"closed\",\"name\":\"evil.example\",\"dest\":\"203.0.113.9:443\"},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:ec463cbaa41f7c8a89102f995c98664e3c09de934e308f749e1316d03b4bb9ce\",\"hash\":\"sha256:d4cd9fb7e90f194fa8dde15e9b1ddd5cb93f80a2e09f4d3bda231f088bb2b585\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":7,\"kind\":\"decision\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600005,\"meta\":{\"ci\":\"acme/api#8.1\",\"ses\":\"ses_0193f7c2a1b27c3d8e4f5a6b7c8d9e02\",\"tool\":\"Bash\",\"class\":\"shell\",\"verdict\":\"deny\",\"engine_verdict\":\"deny\",\"rules\":[\"clampd.tier.block\"],\"reasons\":[\"policy.clampd.tier.block\"]},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:d4cd9fb7e90f194fa8dde15e9b1ddd5cb93f80a2e09f4d3bda231f088bb2b585\",\"hash\":\"sha256:4e147b5dd96707849b69e45e0ba2dca8425ecfc3bd37a25d622fe096aed3757b\"}",
+        "{\"v\":1,\"src\":\"dev-0123456789abcdef\",\"seq\":8,\"kind\":\"containment\",\"ten\":\"ten_0193f7c2a1b27c3d8e4f5a6b7c8d9e01\",\"at\":1797933600006,\"meta\":{\"scope\":\"ci:acme/api#7.1\",\"level\":\"suspend\",\"actor\":\"clampd.combo.credential_upload\",\"reason\":\"an attack rule stopped a call\"},\"body_hash\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"prev\":\"sha256:4e147b5dd96707849b69e45e0ba2dca8425ecfc3bd37a25d622fe096aed3757b\",\"hash\":\"sha256:e43fa33bebc0a029f5be8c174e7a0e46b1e88d4d59a5859e9541f5e7b8124d19\"}"
+      ],
+      "expect": {
+        "intact": true,
+        "records": 8,
+        "first_seq": 1,
+        "last_seq": 8
       }
     },
     {
