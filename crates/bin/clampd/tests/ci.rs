@@ -135,6 +135,28 @@ fn job(change: bool) -> Job {
 }
 
 fn clampd(j: &Job, args: &[&str], extra: &[(&str, &str)]) -> Output {
+    command(j, args, extra).output().expect("runs")
+}
+
+/// `clampd` with `input` on its standard input (`ci init --credentials`).
+fn clampd_with(j: &Job, args: &[&str], extra: &[(&str, &str)], input: &str) -> Output {
+    let mut child = command(j, args, extra)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("runs");
+    use std::io::Write as _;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().expect("runs")
+}
+
+fn command(j: &Job, args: &[&str], extra: &[(&str, &str)]) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_clampd"));
     c.args(args)
         .current_dir(&j.work)
@@ -154,7 +176,7 @@ fn clampd(j: &Job, args: &[&str], extra: &[(&str, &str)]) -> Output {
     for (k, v) in extra {
         c.env(k, v);
     }
-    c.output().expect("runs")
+    c
 }
 
 /// One Read through the hook, as Claude Code would send it.
@@ -336,4 +358,75 @@ fn a_suspended_job_fails_and_the_summary_says_why() {
     );
     let o = clampd(&j, &["ci", "finalize"], &[("CLAMPD_FAIL_ON", "never")]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+}
+
+/// OI-209: observe mode is set after the self-tests, which need the
+/// enforcing engine; the agent's calls are then only recorded.
+#[test]
+fn observe_mode_passes_the_self_test_and_then_only_records() {
+    let j = job(false);
+    let o = clampd(&j, &["ci", "init"], &[("CLAMPD_MODE", "observe")]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let profile = fs::read_to_string(j.home.join(".config/clampd/profile.toml")).unwrap();
+    assert!(profile.contains("enforce = \"observe\""), "{profile}");
+    let r = read(&j, "s1", &format!("{}/.env", j.work.display()));
+    assert!(
+        !r.contains("\"deny\""),
+        "observe records, never refuses: {r}"
+    );
+}
+
+/// OI-208: `--credentials` works without `--network`, and its token is
+/// what the trusted commit's fetch falls back to (a private repository
+/// checked out with `persist-credentials: false`).
+#[test]
+fn credentials_reach_the_trusted_fetch_without_network_mode() {
+    let trust = [("CLAMPD_TRUST_REF", "main")];
+    // An origin that answers nothing: both fetches fail, and the error says
+    // whether the job's token was tried.
+    let unreachable = |j: &Job| {
+        git(
+            &j.work,
+            &["remote", "set-url", "origin", "http://127.0.0.1:9/app.git"],
+        )
+    };
+
+    let j = job(false);
+    unreachable(&j);
+    let o = clampd(&j, &["ci", "init"], &trust);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(!text(&o).contains("with the job's token"), "{}", text(&o));
+
+    let j = job(false);
+    unreachable(&j);
+    let o = clampd_with(
+        &j,
+        &["ci", "init", "--credentials"],
+        &trust,
+        r#"{"token":"t0ken"}"#,
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("with the job's token"), "{}", text(&o));
+    assert!(
+        !text(&o).contains("t0ken"),
+        "the token is never printed: {}",
+        text(&o)
+    );
+
+    // Read, checked, and no proxy: with a reachable origin init succeeds.
+    let j = job(false);
+    let o = clampd_with(&j, &["ci", "init", "--credentials"], &trust, "not json");
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    let o = clampd_with(
+        &j,
+        &["ci", "init", "--credentials"],
+        &trust,
+        r#"{"token":"t0ken"}"#,
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let run = fs::read_to_string(j.home.join(".clampd/ci-run.json")).unwrap();
+    assert!(
+        run.contains("\"github\": false") && !run.contains("t0ken"),
+        "{run}"
+    );
 }

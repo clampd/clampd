@@ -42,6 +42,11 @@ pub(crate) enum Command {
         /// on the standard input; the agent gets a placeholder.
         #[arg(long, requires = "network")]
         github: bool,
+        /// Read `{"token": ..., "secrets": ...}` on the standard input, in any
+        /// mode: the token fetches the trusted commit when the checkout kept
+        /// no credentials (a private repository). Implied by --github.
+        #[arg(long)]
+        credentials: bool,
         /// With --network: `record` (every host, recorded) or `allowlist`
         /// (only listed hosts; doc 16 §12.3).
         #[arg(long, requires = "network", value_parser = ["record", "allowlist"], default_value = "record")]
@@ -214,6 +219,7 @@ pub(crate) fn run(cmd: Command, out: &mut dyn Write) -> u8 {
             system,
             network,
             github,
+            credentials,
             egress,
             allow_hosts,
         } => {
@@ -224,7 +230,7 @@ pub(crate) fn run(cmd: Command, out: &mut dyn Write) -> u8 {
                     return 2;
                 }
             };
-            let creds = if github {
+            let creds = if github || credentials {
                 use std::io::Read;
                 let mut bytes = Vec::new();
                 let cap =
@@ -261,6 +267,7 @@ pub(crate) fn run(cmd: Command, out: &mut dyn Write) -> u8 {
                 &Layout::new(system, Path::new("/"), &inputs.home),
                 user.as_ref(),
                 creds.as_ref(),
+                github,
                 &egress,
                 out,
             )
@@ -317,7 +324,8 @@ pub(crate) fn init(
     i: &Inputs,
     l: &Layout,
     network: Option<&crate::ci_network::JobUser>,
-    github: Option<&clampd_proxy::intercept::Credentials>,
+    creds: Option<&clampd_proxy::intercept::Credentials>,
+    github: bool,
     egress: &Egress,
     out: &mut dyn Write,
 ) -> u8 {
@@ -336,7 +344,10 @@ pub(crate) fn init(
         );
         return 1;
     }
-    match prepare(i, l, network, github, egress, out) {
+    // The proxy holds the token only with --github; with --credentials alone
+    // it is used for the trusted commit's fetch and nothing else.
+    let github = creds.filter(|_| github);
+    match prepare(i, l, network, creds, github, egress, out) {
         Ok(()) => 0,
         Err(e) => {
             let _ = writeln!(out, "clampd ci init: {e}");
@@ -349,6 +360,7 @@ fn prepare(
     i: &Inputs,
     l: &Layout,
     network: Option<&crate::ci_network::JobUser>,
+    creds: Option<&clampd_proxy::intercept::Credentials>,
     github: Option<&clampd_proxy::intercept::Credentials>,
     egress: &Egress,
     out: &mut dyn Write,
@@ -361,21 +373,9 @@ fn prepare(
     if !l.system {
         warnings.push("Clampd's settings and evidence belong to the job's user: an agent that got past the hook could change them. Run the action where `sudo` works (GitHub-hosted runners) for root-owned ones.".into());
     }
-    if i.mode == "observe" {
-        let profile = l.config.join("profile.toml");
-        if profile.exists() {
-            warnings.push(
-                "Observe mode was asked for, but a profile already exists; it was left as it is."
-                    .into(),
-            );
-        } else {
-            write(&profile, b"[profile]\nenforce = \"observe\"\n", 0o644)?;
-        }
-    }
-
     // .clampd/ as on the trusted commit (doc 11 §7).
     let target = ci::trust_target(&i.event, &i.payload, i.trust_ref.as_deref());
-    let token = github.map(|c| c.token.as_str());
+    let token = creds.map(|c| c.token.as_str());
     let trust = trust_base(i, l, &root, &target, token)?;
     let _ = writeln!(out, "Repository rules: {trust}.");
 
@@ -481,6 +481,19 @@ fn prepare(
         run.agent_from = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(i.now, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    }
+    // Observe only after the self-tests, which check the enforcing engine:
+    // in observe mode the hook allows what they expect to be refused.
+    if i.mode == "observe" {
+        let profile = l.config.join("profile.toml");
+        if profile.exists() {
+            run.warnings.push(
+                "Observe mode was asked for, but a profile already exists; it was left as it is."
+                    .into(),
+            );
+        } else {
+            write(&profile, b"[profile]\nenforce = \"observe\"\n", 0o644)?;
+        }
     }
     // The self-tests are done: refusals from here on can suspend the job.
     run.initializing = false;
@@ -588,7 +601,8 @@ fn git_cmd(root: &Path) -> Process {
 
 /// `git fetch` of the trusted commit: with the checkout's own credentials,
 /// and when those are missing (`persist-credentials: false` in a private
-/// repository, doc 16 §12.7) with the job's token `ci init --github` holds.
+/// repository, doc 16 §12.7) with the job's token `ci init --credentials`
+/// (or `--github`) read.
 /// The token goes to git in this root process's environment, which the
 /// job's user cannot read, never on a command line.
 fn fetch(root: &Path, what: &str, token: Option<&str>) -> Result<(), String> {
