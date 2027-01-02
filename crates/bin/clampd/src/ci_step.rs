@@ -2,28 +2,36 @@
 //! `ci init --network` as root before the agent starts, and checked by
 //! `ci finalize` for its verified caller. An agent that ran earlier in the
 //! same job can put its code into that step (`GITHUB_PATH`, `LD_PRELOAD` in
-//! `GITHUB_ENV`, the runner's own files, spike S25); this check narrows
-//! those ways in. It is partial: the agent in its own job is the boundary.
+//! `GITHUB_ENV`, the runner's node, spike S25). The check reports only
+//! (0.3.22): it is partial, and the agent in its own job is the boundary.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use clampd_hook::install::hash_file;
-use clampd_hook::procs::{Table, environ_var};
+use clampd_hook::procs::{Table, environ_named, root_owned};
+use clampd_hook::regular;
 use serde::{Deserialize, Serialize};
 
 /// The step shells accepted, before their links are resolved.
 pub(crate) const SHELLS: [&str; 3] = ["/usr/bin/bash", "/bin/bash", "/usr/bin/sh"];
-/// Variables that make a shell or node load code of the job user's.
-const VARIABLES: [&str; 7] = [
+/// Variables that make a shell or node load or run code of the job user's.
+const VARIABLES: [&str; 12] = [
     "LD_PRELOAD",
     "LD_AUDIT",
     "LD_LIBRARY_PATH",
     "NODE_OPTIONS",
     "NODE_PATH",
+    "NODE_COMPILE_CACHE",
     "BASH_ENV",
     "ENV",
+    "SHELLOPTS",
+    "BASHOPTS",
+    "PS4",
+    "OPENSSL_CONF",
 ];
+/// Exported bash functions (`BASH_FUNC_<name>%%`), which bash runs as
+/// commands of the same name.
+const BASH_FUNC: &str = "BASH_FUNC_";
 /// The most of one node binary hashed.
 const MAX_NODE: u64 = 512 << 20;
 /// The most of the downloaded `clampd/action` recorded: files, and bytes.
@@ -37,14 +45,6 @@ pub(crate) struct Hashed {
     pub sha256: String,
 }
 
-/// A step shell, resolved, as it was at init.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Shell {
-    pub path: PathBuf,
-    pub uid: u32,
-    pub mode: u32,
-}
-
 /// What `ci init` recorded (root-owned `init-step.json`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Baseline {
@@ -53,20 +53,21 @@ pub(crate) struct Baseline {
     /// Every file of the downloaded `clampd/action`, every ref; empty when
     /// it was not found or was over the caps.
     pub actions: Vec<Hashed>,
-    /// The accepted step shells.
-    pub shells: Vec<Shell>,
+    /// The accepted step shells, resolved.
+    pub shells: Vec<PathBuf>,
 }
 
-/// Why a verified finalize caller is taken as tampered with. Its text is
-/// the summary's and the `tampered` output's.
+/// Why a verified finalize caller may run code an earlier step put there.
+/// Its text is the summary's and the `tampered` output's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Tamper {
     /// `ci init` recorded nothing to check against.
     Unrecorded,
     /// Its `/proc` entries could not be read.
     Unreadable,
-    /// One of [`VARIABLES`] is set in its environment.
-    Variable(&'static str),
+    /// One of [`VARIABLES`], or an exported bash function, is set in its
+    /// environment.
+    Variable(String),
     /// Its executable is neither a recorded shell nor a recorded node.
     Executable(PathBuf),
     /// A recorded shell that is no longer root's own.
@@ -124,7 +125,10 @@ pub(crate) fn record(
     Baseline {
         nodes: runner_exe.map(nodes).unwrap_or_default(),
         actions: workspace.and_then(action_files).unwrap_or_default(),
-        shells: shells.iter().filter_map(|s| shell(s)).collect(),
+        shells: shells
+            .iter()
+            .filter_map(|s| std::fs::canonicalize(s).ok())
+            .collect(),
     }
 }
 
@@ -148,7 +152,7 @@ fn nodes(runner_exe: &Path) -> Vec<Hashed> {
                 return None;
             }
             let path = std::fs::canonicalize(e.path().join("bin").join("node")).ok()?;
-            let (sha256, _) = hash_file(&path, MAX_NODE).ok()??;
+            let (sha256, _) = regular::hash(&path, MAX_NODE, false).ok()?;
             Some(Hashed { path, sha256 })
         })
         .collect();
@@ -168,7 +172,8 @@ fn action_files(workspace: &Path) -> Option<Vec<Hashed>> {
     (!files.is_empty()).then_some(files)
 }
 
-/// The regular files under `dir`, never through a link.
+/// The regular files under `dir`, never through a link; `None` past the
+/// caps or when one cannot be read as a regular file.
 fn walk(dir: &Path, files: &mut Vec<Hashed>, bytes: &mut u64) -> Option<()> {
     for e in std::fs::read_dir(dir).ok()? {
         let path = e.ok()?.path();
@@ -179,7 +184,7 @@ fn walk(dir: &Path, files: &mut Vec<Hashed>, bytes: &mut u64) -> Option<()> {
             if files.len() >= MAX_ACTION_FILES {
                 return None;
             }
-            let (sha256, size) = hash_file(&path, MAX_ACTION_BYTES - *bytes).ok()??;
+            let (sha256, size) = regular::hash(&path, MAX_ACTION_BYTES - *bytes, false).ok()?;
             *bytes += size;
             files.push(Hashed { path, sha256 });
         }
@@ -187,22 +192,10 @@ fn walk(dir: &Path, files: &mut Vec<Hashed>, bytes: &mut u64) -> Option<()> {
     Some(())
 }
 
-fn shell(path: &Path) -> Option<Shell> {
-    use std::os::unix::fs::MetadataExt;
-    let path = std::fs::canonicalize(path).ok()?;
-    let m = std::fs::metadata(&path).ok()?;
-    m.is_file().then(|| Shell {
-        path,
-        uid: m.uid(),
-        mode: m.mode(),
-    })
-}
-
-/// What a tampered finalize says, in the summary and on standard error:
-/// `why` is the [`Tamper`]'s text.
-pub(crate) fn tampered_line(why: &str) -> String {
+/// What the summary says of a tampered caller (a signal, not a boundary).
+pub(crate) fn tampered_line(t: &Tamper) -> String {
     format!(
-        "**`ci finalize`'s caller may run code an earlier step of this job put there:** {why}. Nothing was relaxed (egress and the job's session stay as they were), the evidence and the receipt stand, and the calling step is ended after this summary. Run the agent in its own job (docs/guide/ci.md)."
+        "**`ci finalize`'s caller may be running code an earlier step of this job put there:** {t}. This check is partial; run the agent in its own job (docs/guide/ci.md)."
     )
 }
 
@@ -218,18 +211,15 @@ pub(crate) fn verify(path: &Path, t: &Table, pid: u32) -> Result<(), Tamper> {
 /// Whether the verified caller `pid` runs what was recorded (doc 16 §14).
 pub(crate) fn check(b: &Baseline, t: &Table, pid: u32) -> Result<(), Tamper> {
     let environ = t.environ(pid).ok_or(Tamper::Unreadable)?;
-    if let Some(v) = VARIABLES
-        .iter()
-        .find(|v| environ_var(&environ, v).is_some())
-    {
+    if let Some(v) = environ_named(&environ, |name| {
+        VARIABLES.contains(&name) || name.starts_with(BASH_FUNC)
+    }) {
         return Err(Tamper::Variable(v));
     }
     let exe = t.node(pid).and_then(|n| n.exe).ok_or(Tamper::Unreadable)?;
     let args = t.cmdline(pid).ok_or(Tamper::Unreadable)?;
-    if b.shells.iter().any(|s| s.path == exe) {
-        // Root's own now (the recorded owner and mode say what it was).
-        let own = shell(&exe).is_some_and(|s| s.uid == 0 && s.mode & 0o022 == 0);
-        if !own {
+    if b.shells.contains(&exe) {
+        if !root_owned(&exe) {
             return Err(Tamper::ShellWritable(exe));
         }
         return if runner_shell_arguments(&args) {
@@ -241,7 +231,8 @@ pub(crate) fn check(b: &Baseline, t: &Table, pid: u32) -> Result<(), Tamper> {
     let Some(node) = b.nodes.iter().find(|n| n.path == exe) else {
         return Err(Tamper::Executable(exe));
     };
-    let running = hash_file(&t.exe_file(pid), MAX_NODE).ok().flatten();
+    // The running image, through the kernel's link.
+    let running = regular::hash(&t.exe_file(pid), MAX_NODE, true).ok();
     if running.map(|(h, _)| h).as_deref() != Some(node.sha256.as_str()) {
         return Err(Tamper::NodeChanged(exe));
     }
@@ -455,11 +446,11 @@ mod tests {
             check(&r.baseline, &t, pid).unwrap_err()
         };
         // GITHUB_ENV.
-        for v in VARIABLES {
+        for v in VARIABLES.iter().chain(&["BASH_FUNC_ls%%"]) {
             let e = format!("{v}=/tmp/x");
             assert_eq!(
                 tampered(20, &r.node, &["node", &index], &[&e]),
-                Tamper::Variable(v)
+                Tamper::Variable((*v).to_owned())
             );
         }
         // GITHUB_PATH: a fake bash, as a program or as a `#!` script.
@@ -488,6 +479,38 @@ mod tests {
             tampered(25, &r.node, &["node", &f], &[]),
             Tamper::ActionScript(f.clone())
         );
+        // A FIFO in the action's folder is not read (nor waited on), and a
+        // FIFO as the running image is no node.
+        let fifo = r.root.join("work/_actions/clampd/action/v0/fifo");
+        let mkfifo = |p: &Path| {
+            assert!(
+                std::process::Command::new("mkfifo")
+                    .arg(p)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        mkfifo(&fifo);
+        process(&r.proc, 30, &r.node, &["node", &index], &[]);
+        assert_eq!(check(&r.baseline, &t, 30), Ok(()));
+        let node_fifo = r.root.join("node-fifo");
+        mkfifo(&node_fifo);
+        let Tamper::Executable(_) = tampered(31, &node_fifo, &["node", &index], &[]) else {
+            panic!("a FIFO is not the recorded node");
+        };
+        let exe = r.proc.join("32/exe");
+        process(&r.proc, 32, &r.node, &["node", &index], &[]);
+        std::fs::remove_file(&exe).unwrap();
+        std::fs::remove_file(&r.node).unwrap();
+        mkfifo(&r.node);
+        std::os::unix::fs::symlink(&r.node, &exe).unwrap();
+        assert_eq!(
+            check(&r.baseline, &t, 32),
+            Err(Tamper::NodeChanged(r.node.clone()))
+        );
+        std::fs::remove_file(&r.node).unwrap();
+        std::fs::write(&r.node, "node24").unwrap();
         // The action's files changed, or one added.
         std::fs::write(
             r.root
@@ -521,7 +544,7 @@ mod tests {
         assert_eq!(check(&r.baseline, &t, 99), Err(Tamper::Unreadable));
         // One text per reason.
         assert_eq!(
-            Tamper::Variable("LD_PRELOAD").to_string(),
+            Tamper::Variable("LD_PRELOAD".into()).to_string(),
             "LD_PRELOAD is set in the calling step's environment"
         );
         // Nothing recorded at all.
@@ -545,6 +568,10 @@ mod tests {
             verify(&r.root.join("step.json"), &t, 29),
             Err(Tamper::ActionChanged)
         );
-        assert!(tampered_line("x").contains(":** x. Nothing was relaxed"));
+        assert!(
+            tampered_line(&Tamper::ActionChanged).contains(
+                ":** clampd/action's files changed since ci init. This check is partial;"
+            )
+        );
     }
 }

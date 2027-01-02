@@ -141,6 +141,15 @@ async fn exchange(
     if token_host.is_some_and(|t| !t.eq_ignore_ascii_case(&host)) {
         return Err("ACTIONS_ID_TOKEN_REQUEST_URL names another host than ci init recorded".into());
     }
+    // The runner's plain token path, with no audience yet: read as the
+    // proxy reads a token request, so only the dashboard's audience is
+    // added and nothing else in the URL can change what is asked.
+    if clampd_proxy::oidc::read("GET", &path) != clampd_proxy::oidc::Kind::Missing {
+        return Err(
+            "ACTIONS_ID_TOKEN_REQUEST_URL is not the runner's token path without an audience"
+                .into(),
+        );
+    }
     let bearer = format!("Bearer {}", ids.token);
     let reply = https::request(
         &net.config,
@@ -364,6 +373,26 @@ mod tests {
             matches!(&out, Outcome::NotSent(w) if w.contains("another host")),
             "{out:?}"
         );
+        // The token URL is not the plain token path, or already asks for an
+        // audience.
+        for url in [
+            format!("https://{TOKEN_HOST}/00000001//idtoken/aa/bb?api-version=2.0&audience=x"),
+            format!("https://{TOKEN_HOST}/00000001/other/aa/bb?api-version=2.0"),
+            format!("https://{TOKEN_HOST}/00000001//idtoken/aa/bb?Audience=x&audience=y"),
+        ] {
+            let bad = IdToken {
+                url,
+                token: ids().token,
+            };
+            let out = send(&r.net, &run(), "ab12", Some(&bad), None);
+            assert_eq!(
+                out,
+                Outcome::NotSent(
+                    "ACTIONS_ID_TOKEN_REQUEST_URL is not the runner's token path without an audience"
+                        .into()
+                )
+            );
+        }
         assert!(r.token_seen.lock().unwrap().is_empty());
         // The token host refuses; the dashboard redirects (never followed).
         let r = rig(("403 Forbidden", "secret body"), "201 Created");

@@ -25,7 +25,7 @@ pub(crate) const AUDIENCE: &str = "oidc.audience";
 pub const DASHBOARD: &str = "net.dashboard";
 /// `oidc.request` on a connection at the named dashboard's address that the
 /// job also resolved for another name: refused, not an attack.
-pub const SHARED: &str = "dashboard_address_shared";
+pub(crate) const SHARED: &str = "dashboard_address_shared";
 /// claude-code-action's audience: allowed once per job, and only before the
 /// agent started (S24), unless the trusted `.clampd/` lists it.
 pub(crate) const ACTION_AUDIENCE: &str = "claude-code-github-action";
@@ -34,7 +34,7 @@ const ONCE: &str = "action_audience";
 
 /// What one request to the token host is.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     /// A token request with exactly one audience, decoded.
     Token(String),
     /// A token request without one: GitHub then issues its default.
@@ -92,7 +92,7 @@ fn query(query: &str) -> Result<(Option<&str>, Option<&str>), ()> {
 
 /// Read a request's method and its origin-form target (path and query).
 #[must_use]
-pub(crate) fn read(method: &str, target: &str) -> Kind {
+pub fn read(method: &str, target: &str) -> Kind {
     let (path, q) = target.split_once('?').unwrap_or((target, ""));
     if method != "GET" || !token_path(path) {
         return Kind::Other;
@@ -113,7 +113,7 @@ pub(crate) fn read(method: &str, target: &str) -> Kind {
 /// audience, escaped. `None` for anything but a token request with an
 /// audience.
 #[must_use]
-pub fn decided_target(method: &str, target: &str) -> Option<String> {
+pub(crate) fn decided_target(method: &str, target: &str) -> Option<String> {
     let Kind::Token(audience) = read(method, target) else {
         return None;
     };
@@ -239,7 +239,7 @@ impl Oidc {
 
     /// Whether `name` is one of the job's dashboards' hosts.
     #[must_use]
-    pub fn is_dashboard_host(&self, name: &str) -> bool {
+    pub(crate) fn is_dashboard_host(&self, name: &str) -> bool {
         self.dashboard_hosts
             .iter()
             .any(|h| h.eq_ignore_ascii_case(name))
@@ -253,7 +253,7 @@ impl Oidc {
 
     /// The dashboards' hosts, lowercased.
     #[must_use]
-    pub fn dashboard_hosts(&self) -> &[String] {
+    pub(crate) fn dashboard_hosts(&self) -> &[String] {
         &self.dashboard_hosts
     }
 
@@ -262,7 +262,7 @@ impl Oidc {
     /// one, when not named, is known by name only, so a host sharing its
     /// addresses is not taken for it.
     #[must_use]
-    pub fn named_host(&self) -> Option<&str> {
+    pub(crate) fn named_host(&self) -> Option<&str> {
         self.named_host.as_deref()
     }
 

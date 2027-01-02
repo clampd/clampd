@@ -40,7 +40,7 @@ fn canonical(a: SocketAddr) -> SocketAddr {
 /// The inode of the socket from `local` to `remote` in a `/proc/net/tcp`
 /// or `tcp6` table, the addresses compared in canonical form.
 #[must_use]
-pub fn socket_inode(table: &str, local: SocketAddr, remote: SocketAddr) -> Option<u64> {
+fn socket_inode(table: &str, local: SocketAddr, remote: SocketAddr) -> Option<u64> {
     let (local, remote) = (canonical(local), canonical(remote));
     table.lines().skip(1).find_map(|line| {
         let f: Vec<&str> = line.split_whitespace().collect();
@@ -53,7 +53,7 @@ pub fn socket_inode(table: &str, local: SocketAddr, remote: SocketAddr) -> Optio
 /// Whether one of `procs`, still the process recorded, holds the socket
 /// from `peer` to `dest`.
 #[must_use]
-pub fn held_by(root: &Path, procs: &[Proc], peer: SocketAddr, dest: SocketAddr) -> bool {
+pub(crate) fn held_by(root: &Path, procs: &[Proc], peer: SocketAddr, dest: SocketAddr) -> bool {
     if procs.is_empty() {
         return false;
     }

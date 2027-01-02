@@ -66,7 +66,7 @@ impl Checks for HookChecks {
         // still applies (clampd run 52303562049).
         let after;
         let call = match env.ci.as_ref() {
-            Some(run) if run.relaxed() => {
+            Some(run) if run.finalized => {
                 let mut c = call.clone();
                 c.session = after_finalize(&call.session);
                 after = c;

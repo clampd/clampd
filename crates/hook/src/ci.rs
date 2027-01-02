@@ -122,10 +122,6 @@ pub struct CiRun {
     /// (`resolvectl status`): a refused name looked up again with one of
     /// them appended is the same lookup in the summary (spike S25).
     pub search_domains: Vec<String>,
-    /// Why the first `ci finalize`'s caller was taken as tampered with (doc
-    /// 16 §14); empty when it was not, or before finalize. A tampered
-    /// finalize relaxes nothing: see [`CiRun::relaxed`].
-    pub tampered: String,
 }
 
 /// The pack a CI run adds with `egress: allowlist` (doc 16 §12.3).
@@ -287,14 +283,6 @@ impl CiRun {
     #[must_use]
     pub fn named_dashboard(&self) -> Option<String> {
         dashboard_url(&self.dashboard).ok()
-    }
-
-    /// Whether `ci finalize` relaxed the run: the workflow's later steps are
-    /// decided in a session of their own, outside the run's suspension.
-    /// Not after a tampered finalize (doc 16 §14).
-    #[must_use]
-    pub fn relaxed(&self) -> bool {
-        self.finalized && self.tampered.is_empty()
     }
 
     /// Whether this run's connections reach only listed hosts.
@@ -667,22 +655,23 @@ fn toml_str(s: &str) -> String {
 /// A lookup's call (`https://<name>/`) without a search domain the job's
 /// resolver appended to `<name>`: the name as it was asked.
 fn as_asked(call: &str, domains: &[String]) -> String {
-    let Some(rest) = call.strip_prefix("https://") else {
+    let Ok(u) = crate::url::HttpsUrl::parse(call) else {
         return call.to_owned();
     };
-    let end = rest.find(['/', ':']).unwrap_or(rest.len());
-    let (host, tail) = rest.split_at(end);
-    let lower = host.to_ascii_lowercase();
-    for d in domains {
-        if let Some(name) = lower
-            .strip_suffix(d.as_str())
+    let Some(name) = domains.iter().find_map(|d| {
+        u.host
+            .strip_suffix(d.to_ascii_lowercase().as_str())
             .and_then(|n| n.strip_suffix('.'))
-            && !name.is_empty()
-        {
-            return format!("https://{}{tail}", &host[..name.len()]);
-        }
-    }
-    call.to_owned()
+            .filter(|n| !n.is_empty())
+    }) else {
+        return call.to_owned();
+    };
+    let port = if u.port == 443 {
+        String::new()
+    } else {
+        format!(":{}", u.port)
+    };
+    format!("https://{name}{port}{}", u.path)
 }
 
 fn cell(s: &str) -> String {
@@ -1098,8 +1087,8 @@ mod tests {
             "https://cloudapp.net/"
         );
         assert_eq!(
-            as_asked("https://a.cloudapp.net:53/", &["cloudapp.net".into()]),
-            "https://a:53/"
+            as_asked("https://a.b.cloudapp.net:8443/x", &["cloudapp.net".into()]),
+            "https://a.b:8443/x"
         );
     }
 

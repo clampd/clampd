@@ -363,6 +363,7 @@ dependencies = [
  "clampd-policy",
  "getrandom 0.4.4",
  "hex",
+ "libc",
  "serde",
  "serde_json",
  "sha2",

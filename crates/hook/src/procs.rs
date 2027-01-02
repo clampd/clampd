@@ -31,8 +31,7 @@ pub fn stat_fields(stat: &str) -> Option<(u32, u64)> {
 }
 
 /// The real and effective uid from `/proc/<pid>/status`.
-#[must_use]
-pub fn status_uids(status: &str) -> Option<(u32, u32)> {
+fn status_uids(status: &str) -> Option<(u32, u32)> {
     let mut ids = status
         .lines()
         .find_map(|l| l.strip_prefix("Uid:"))?
@@ -41,15 +40,32 @@ pub fn status_uids(status: &str) -> Option<(u32, u32)> {
     Some((ids.next()?.ok()?, ids.next()?.ok()?))
 }
 
-/// `name`'s value in a `/proc/<pid>/environ` (`NAME=value`, NUL-separated).
+/// The set variables of a `/proc/<pid>/environ` (`NAME=value`,
+/// NUL-separated): each name and its value, empty values left out.
+fn environ_entries(environ: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    environ.split(|b| *b == 0).filter_map(|entry| {
+        let eq = entry.iter().position(|b| *b == b'=')?;
+        let (name, value) = (&entry[..eq], &entry[eq + 1..]);
+        (!value.is_empty()).then_some((name, value))
+    })
+}
+
+/// `name`'s value in a `/proc/<pid>/environ`.
 #[must_use]
 pub fn environ_var(environ: &[u8], name: &str) -> Option<String> {
-    environ.split(|b| *b == 0).find_map(|entry| {
-        let rest = entry.strip_prefix(name.as_bytes())?.strip_prefix(b"=")?;
-        String::from_utf8(rest.to_vec())
-            .ok()
-            .filter(|v| !v.is_empty())
-    })
+    environ_entries(environ)
+        .find(|(n, _)| *n == name.as_bytes())
+        .and_then(|(_, v)| String::from_utf8(v.to_vec()).ok())
+}
+
+/// The first set variable of a `/proc/<pid>/environ` whose name `pick`
+/// takes.
+#[must_use]
+pub fn environ_named(environ: &[u8], pick: impl Fn(&str) -> bool) -> Option<String> {
+    environ_entries(environ)
+        .filter_map(|(n, _)| std::str::from_utf8(n).ok())
+        .find(|n| pick(n))
+        .map(str::to_owned)
 }
 
 /// One process as `/proc` shows it.
@@ -74,7 +90,7 @@ pub const SUDO: &str = "/usr/bin/sudo";
 
 /// The runner's own processes, which the OIDC proxy leaves alone and whose
 /// direct step `ci finalize` trusts (doc 16 N5).
-pub const RUNNER_NAMES: [&str; 2] = ["Runner.Worker", "Runner.Listener"];
+const RUNNER_NAMES: [&str; 2] = ["Runner.Worker", "Runner.Listener"];
 
 /// A process table under `root` (`/proc`, or a fake one in tests).
 #[derive(Debug, Clone)]
@@ -188,19 +204,24 @@ impl Table {
 /// links resolved, when that file is root's own (owned by root, not
 /// writable by its group or others). `None` otherwise: no caller is then
 /// taken to have come through sudo.
-#[must_use]
-pub fn system_sudo() -> Option<PathBuf> {
+fn system_sudo() -> Option<PathBuf> {
     let path = std::fs::canonicalize(SUDO).ok()?;
+    root_owned(&path).then_some(path)
+}
+
+/// Whether `path` is root's own file: a regular file owned by root, not
+/// writable by its group or others, so no other user can change it.
+#[must_use]
+pub fn root_owned(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let m = std::fs::metadata(&path).ok()?;
-        (m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0).then_some(path)
+        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0)
     }
     #[cfg(not(unix))]
     {
         let _ = path;
-        None
+        false
     }
 }
 
@@ -213,8 +234,7 @@ fn is_sudo(n: &Node, sudo: &Path) -> bool {
 /// The process that ran `pid` through `sudo` (the file `sudo`): above
 /// `pid`, one `sudo` or two (the second its pty monitor), then the caller.
 /// `None` when `pid`'s parent is not that `sudo`.
-#[must_use]
-pub fn sudo_caller_of(pid: u32, sudo: &Path, node: &dyn Fn(u32) -> Option<Node>) -> Option<u32> {
+fn sudo_caller_of(pid: u32, sudo: &Path, node: &dyn Fn(u32) -> Option<Node>) -> Option<u32> {
     let mut at = node(pid)?.ppid;
     let mut n = node(at)?;
     let mut sudos = 0;
@@ -317,6 +337,12 @@ mod tests {
         );
         assert_eq!(environ_var(e, "EMPTY"), None);
         assert_eq!(environ_var(e, "MISSING"), None);
+        let f = b"A=1\0BASH_FUNC_ls%%=() { evil; }\0";
+        assert_eq!(
+            environ_named(f, |n| n.starts_with("BASH_FUNC_")).as_deref(),
+            Some("BASH_FUNC_ls%%")
+        );
+        assert_eq!(environ_named(e, |n| n == "EMPTY"), None);
     }
 
     /// A fake process table: (pid, comm, uid, euid, ppid, start, exe).

@@ -173,7 +173,8 @@ pub enum Fact {
     /// What the CI proxy found in a request to the job's OIDC token host
     /// (doc 16 N5): `token_request`, `not_token_request`,
     /// `audience_missing`, `audience_unclear`, `action_audience`,
-    /// `action_audience_again`, `dashboard_audience`.
+    /// `action_audience_again`, `action_audience_after_start`,
+    /// `dashboard_audience`.
     OidcRequest,
     /// The audience of an identity-token request the CI proxy decrypted,
     /// exactly as GitHub reads it (doc 16 N5).

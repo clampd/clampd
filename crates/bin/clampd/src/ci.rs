@@ -569,7 +569,6 @@ fn prepare(
         dashboard: flags.dashboard.clone(),
         manifest: String::new(),
         search_domains: Vec::new(),
-        tampered: String::new(),
     };
     if let Some(dir) = l.marker.parent() {
         mkdir(dir, 0o755)?;
@@ -831,8 +830,9 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
         );
         return 2;
     };
-    // First, before anything else runs: end what the agent left behind, so
-    // nothing of it sees the evidence upload's token (doc 16 §10.3).
+    // What the agent left behind ends right after the caller check, before
+    // any other check, file or evidence is read, so nothing of it sees the
+    // evidence upload's token or changes what is checked (doc 16 §10.3).
     let paths = crate::ci_network::Paths::system();
     // Network mode: only the workflow's own step, a direct child of the
     // runner's recorded `Runner.Worker` through sudo, finalizes (doc 16 N5).
@@ -861,30 +861,29 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
             })
         })
     };
-    // Not again on a second call (the action's post step after
-    // clampd/action/finalize): what runs now is later steps', not the
-    // agent's.
-    // A verified caller that may run an earlier agent's code (doc 16 §14):
-    // nothing is relaxed for it, and it is not spared.
-    let tampered = if run.network && !run.finalized {
-        step.and_then(|s| crate::ci_step::verify(&paths.step(), &procs, s.pid).err())
-    } else {
-        None
-    };
-    let ended = if run.network && !run.finalized {
+    // The verified caller's own chain is spared; not again on a second
+    // call (the action's post step after clampd/action/finalize): what runs
+    // then is later steps', not the agent's.
+    let first = run.network && !run.finalized;
+    let ended = if first {
         crate::ci_network::reap(&paths, &run.user, true)
     } else {
         crate::ci_network::Reaped::default()
+    };
+    // Then, with nothing of the agent's left to change files while they are
+    // read: whether the caller may run an earlier step's code (doc 16 §14).
+    // Reported only (0.3.22); it changes nothing else.
+    let tampered = if first {
+        step.and_then(|s| crate::ci_step::verify(&paths.step(), &procs, s.pid).err())
+    } else {
+        None
     };
     // The agent's processes are gone: the rest of the job (evidence upload,
     // later `upload-artifact` steps) reaches every host, still recorded
     // (doc 16 §12, Azure storage decision).
     let mut done = run.clone();
     done.finalized = true;
-    if let Some(t) = &tampered {
-        done.tampered = t.to_string();
-    }
-    if done.allowlist() && done.tampered.is_empty() {
+    if done.allowlist() {
         done.egress = "record".into();
     }
     let save = |m: &CiRun| {
@@ -1026,11 +1025,8 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
     if let Some(r) = &receipt {
         md.push_str(&format!("\n{}\n", r.line(&run.dashboard)));
     }
-    if !done.tampered.is_empty() {
-        md.push_str(&format!(
-            "\n{}\n",
-            crate::ci_step::tampered_line(&done.tampered)
-        ));
+    if let Some(t) = &tampered {
+        md.push_str(&format!("\n{}\n", crate::ci_step::tampered_line(t)));
     }
     if run.network {
         md.push_str(&crate::ci_network::summary(
@@ -1044,8 +1040,7 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
     if let Some(f) = &i.summary_file {
         append(f, md.as_bytes());
     }
-    let fails =
-        !intact || untrusted.is_some() || !done.tampered.is_empty() || report.fails(i.fail_on);
+    let fails = !intact || untrusted.is_some() || report.fails(i.fail_on);
     let mut outputs = format!(
         "evidence-dir={}\nmanifest={}\nfailed={fails}\n",
         folder.display(),
@@ -1057,8 +1052,8 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
     if let Some(r) = &receipt {
         outputs.push_str(&format!("receipt={}\n", r.output()));
     }
-    if !done.tampered.is_empty() {
-        outputs.push_str(&format!("tampered={}\n", done.tampered));
+    if let Some(t) = &tampered {
+        outputs.push_str(&format!("tampered={t}\n"));
     }
     match &i.output_file {
         Some(f) => append(f, outputs.as_bytes()),
@@ -1067,17 +1062,6 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
             let _ = write!(out, "\n{OUTPUTS_MARK}\n{outputs}");
         }
         None => {}
-    }
-    if tampered.is_some() {
-        // Last: the caller is ended like anything the agent left, so the
-        // same line also goes to the runner's log, which outlives it.
-        let _ = out.flush();
-        let ended = crate::ci_network::reap(&paths, &run.user, false);
-        eprintln!(
-            "::error title=clampd ci finalize::{} After it: {}.",
-            crate::ci_step::tampered_line(&done.tampered).replace("**", ""),
-            ended.phrase()
-        );
     }
     u8::from(fails)
 }
@@ -1123,7 +1107,7 @@ const MAX_MANIFEST: u64 = 1 << 20;
 /// user's folder: a regular file (never through a link, never blocking on a
 /// pipe), at most [`MAX_MANIFEST`] bytes, whose sha256 is `recorded`.
 fn first_manifest(path: &Path, recorded: &str) -> Result<String, String> {
-    let bytes = read_regular(path, MAX_MANIFEST)?;
+    let bytes = clampd_hook::regular::read(path, MAX_MANIFEST)?;
     let digest = install::hash(&bytes);
     if recorded.is_empty() {
         return Err("the first ci finalize recorded no manifest".into());
@@ -1134,38 +1118,6 @@ fn first_manifest(path: &Path, recorded: &str) -> Result<String, String> {
         ));
     }
     Ok(digest)
-}
-
-/// A regular file's bytes, at most `max`, opened without following a link.
-fn read_regular(path: &Path, max: u64) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-    let mut o = std::fs::OpenOptions::new();
-    o.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let f = o
-        .open(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    let m = f
-        .metadata()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    if !m.is_file() || m.len() > max {
-        return Err(format!(
-            "{} is not a regular file of at most {max} bytes",
-            path.display()
-        ));
-    }
-    let mut bytes = Vec::new();
-    f.take(max + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    if bytes.len() as u64 > max {
-        return Err(format!("{} is over {max} bytes", path.display()));
-    }
-    Ok(bytes)
 }
 
 /// The rule a refused `ci finalize` is recorded under (doc 16 N5).
