@@ -20,7 +20,7 @@ use crate::dns::{self, Bad, Query};
 use crate::relay::Checks;
 
 /// The tool name the baseline maps to `net.resolve`.
-pub const TOOL: &str = "ProxyResolve";
+pub const TOOL: &str = clampd_hook::ci::RESOLVE_TOOL;
 
 /// Names remembered for one job; past this, new names are not remembered
 /// (and their connections fail the name check: closed, not open).

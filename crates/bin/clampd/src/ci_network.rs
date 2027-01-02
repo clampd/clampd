@@ -254,6 +254,48 @@ pub(crate) struct Recorded {
     pub procs: BTreeSet<Proc>,
 }
 
+/// What finalize's reap ended (doc 16 §10.3), one line each: the agent's
+/// leftovers, and the job user's session manager that was running before
+/// `ci init` (ended on purpose, never the agent's).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Reaped {
+    pub agent: Vec<String>,
+    pub session: Vec<String>,
+}
+
+impl Reaped {
+    /// One phrase for a line of text: what was ended, or that nothing was.
+    pub(crate) fn phrase(&self) -> String {
+        match (self.agent.is_empty(), self.session.is_empty()) {
+            (true, true) => "nothing was left running".into(),
+            (false, true) => format!("ended {}", self.agent.join(", ")),
+            (true, false) => format!("ended {}", Self::session_text(&self.session)),
+            (false, false) => format!(
+                "ended {}, and {}",
+                self.agent.join(", "),
+                Self::session_text(&self.session)
+            ),
+        }
+    }
+
+    fn session_text(session: &[String]) -> String {
+        format!(
+            "the job user's session, started before init: {}",
+            session.join(", ")
+        )
+    }
+}
+
+/// Whose process `p` is, for the reap: `None` when it is kept (recorded
+/// before the agent, and not the user's `systemd --user` manager, which
+/// ends even when recorded); otherwise whether it was running before
+/// `ci init` (recorded: the job user's session, not the agent's).
+pub(crate) fn reaped_as(rec: &Recorded, p: &Proc, comm: &str) -> Option<bool> {
+    let before_init = rec.procs.contains(p);
+    let manager = comm == "systemd" || comm == "(sd-pam)";
+    (!before_init || manager).then_some(before_init)
+}
+
 /// What `ci init` recorded of the processes before the agent.
 pub(crate) fn recorded(paths: &Paths) -> Option<Recorded> {
     std::fs::read(paths.procs())
@@ -274,6 +316,10 @@ impl Paths {
     }
     pub(crate) fn procs(&self) -> PathBuf {
         self.lib.join("init-procs.json")
+    }
+    /// What the finalize step runs from (doc 16 §14).
+    pub(crate) fn step(&self) -> PathBuf {
+        self.lib.join("init-step.json")
     }
     pub(crate) fn proxy_pid(&self) -> PathBuf {
         self.lib.join("proxy.pid")
@@ -327,7 +373,7 @@ pub(crate) fn summary(
     running: bool,
     closed: u64,
     reset: &[(String, String)],
-    ended: &[String],
+    ended: &Reaped,
 ) -> String {
     let mut s = String::from("\n### Network\n\n");
     s.push_str(if running {
@@ -348,12 +394,18 @@ pub(crate) fn summary(
             reset.len() - 20
         ));
     }
-    if ended.is_empty() {
+    if ended.agent.is_empty() {
         s.push_str("- Left behind by the agent: nothing\n");
     } else {
         s.push_str(&format!(
             "- Left behind by the agent, ended: {}\n",
-            ended.join(", ")
+            ended.agent.join(", ")
+        ));
+    }
+    if !ended.session.is_empty() {
+        s.push_str(&format!(
+            "- The job user's session, started before init, ended: {}\n",
+            ended.session.join(", ")
         ));
     }
     s
@@ -369,13 +421,13 @@ pub(crate) fn init(
     _: &Paths,
     _: Option<&clampd_proxy::intercept::Credentials>,
     _: &mut dyn std::io::Write,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     Err("--network needs Linux (a GitHub-hosted Ubuntu runner)".into())
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn reap(_: &Paths, _: &str, _: bool) -> Vec<String> {
-    Vec::new()
+pub(crate) fn reap(_: &Paths, _: &str, _: bool) -> Reaped {
+    Reaped::default()
 }
 
 #[cfg(target_os = "linux")]
@@ -387,9 +439,9 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use super::{
-        DNS_PORT, DOCKER_SOCKETS, JobUser, PROXY_PORT, Paths, Proc, ROOT_GROUPS, Recorded, SUDOERS,
-        TABLE, listed_commands, names_user, own_names_line, resolved_upstream, ruleset,
-        search_domains, sudo_commands, sudoers,
+        DNS_PORT, DOCKER_SOCKETS, JobUser, PROXY_PORT, Paths, Proc, ROOT_GROUPS, Reaped, Recorded,
+        SUDOERS, TABLE, listed_commands, names_user, own_names_line, reaped_as, resolved_upstream,
+        ruleset, search_domains, sudo_commands, sudoers,
     };
     use clampd_hook::procs::Table;
 
@@ -441,13 +493,15 @@ mod linux {
             .map_err(|e| format!("chmod {}: {e}", path.display()))
     }
 
+    /// Network mode's setup (doc 16 §10); the job resolver's search domains,
+    /// for the summary ([`clampd_hook::ci::CiRun::search_domains`]).
     pub(crate) fn init(
         user: &JobUser,
         bin: &Path,
         paths: &Paths,
         github: Option<&clampd_proxy::intercept::Credentials>,
         out: &mut dyn Write,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<String>, String> {
         use std::os::unix::fs::PermissionsExt;
         // Refuse before changing anything.
         let groups = run("id", &["-nG", &user.name], None)?;
@@ -479,7 +533,8 @@ mod linux {
         // This machine's own names, so `sudo` never looks them up.
         let hostname = run("hostname", &[], None).unwrap_or_default();
         let hosts = std::fs::read_to_string("/etc/hosts").unwrap_or_default();
-        if let Some(line) = own_names_line(&hostname, &search_domains(&status), &hosts) {
+        let domains = search_domains(&status);
+        if let Some(line) = own_names_line(&hostname, &domains, &hosts) {
             let mut all = hosts;
             if !all.is_empty() && !all.ends_with('\n') {
                 all.push('\n');
@@ -612,7 +667,7 @@ mod linux {
             "Network: on. Every connection and name of {} is decided; root is Clampd's two commands only.",
             user.name
         );
-        Ok(())
+        Ok(domains)
     }
 
     /// Runs `args` as the job user: whether it succeeded, and its stderr.
@@ -704,11 +759,13 @@ mod linux {
     /// (and its `systemd --user` manager), and its crontab and `at` jobs
     /// (doc 16 §10.3). `keep_callers`: spare this command's own chain (the
     /// workflow's verified step and sudo); otherwise only this process is
-    /// spared, its callers included in what ends. What it ended, one line
-    /// each.
-    pub(crate) fn reap(paths: &Paths, user: &str, keep_callers: bool) -> Vec<String> {
+    /// spared, its callers included in what ends.
+    pub(crate) fn reap(paths: &Paths, user: &str, keep_callers: bool) -> Reaped {
         let Some(rec) = super::recorded(paths) else {
-            return vec!["no record of the processes before the agent: nothing ended".into()];
+            return Reaped {
+                agent: vec!["no record of the processes before the agent: nothing ended".into()],
+                session: Vec::new(),
+            };
         };
         let table = Table::system();
         let mut keep = std::collections::BTreeSet::from([std::process::id()]);
@@ -719,7 +776,7 @@ mod linux {
                 break;
             }
         }
-        let mut ended = Vec::new();
+        let mut ended = Reaped::default();
         for (pid, n) in table.processes(rec.uid) {
             if keep.contains(&pid) {
                 continue;
@@ -729,21 +786,25 @@ mod linux {
                 start: n.start,
             };
             let comm = n.comm;
-            let manager = comm == "systemd" || comm == "(sd-pam)";
-            if rec.procs.contains(&p) && !manager {
+            let Some(before_init) = reaped_as(&rec, &p, &comm) else {
                 continue;
-            }
+            };
             if run("kill", &["-KILL", &p.pid.to_string()], None).is_ok() {
-                ended.push(format!("process {} ({comm})", p.pid));
+                let line = format!("process {} ({comm})", p.pid);
+                if before_init {
+                    ended.session.push(line);
+                } else {
+                    ended.agent.push(line);
+                }
             }
         }
         if run("crontab", &["-r", "-u", user], None).is_ok() {
-            ended.push("the user's crontab".into());
+            ended.agent.push("the user's crontab".into());
         }
         if let Ok(q) = run("atq", &[], None) {
             for job in q.lines().filter_map(|l| l.split_whitespace().next()) {
                 if run("atrm", &[job], None).is_ok() {
-                    ended.push(format!("at job {job}"));
+                    ended.agent.push(format!("at job {job}"));
                 }
             }
         }
@@ -754,6 +815,54 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// S25: the job user's `systemd --user` manager, running before init,
+    /// is ended as the session's, never as the agent's leftover.
+    #[test]
+    fn the_session_before_init_is_not_the_agents() {
+        let p = |pid, start| Proc { pid, start };
+        let rec = Recorded {
+            uid: 1001,
+            procs: BTreeSet::from([p(1005, 10), p(1016, 11), p(900, 5)]),
+        };
+        assert_eq!(reaped_as(&rec, &p(1005, 10), "systemd"), Some(true));
+        assert_eq!(reaped_as(&rec, &p(1016, 11), "(sd-pam)"), Some(true));
+        assert_eq!(reaped_as(&rec, &p(900, 5), "Runner.Worker"), None);
+        // A reused pid is not the recorded process.
+        assert_eq!(reaped_as(&rec, &p(900, 50), "sleep"), Some(false));
+        assert_eq!(reaped_as(&rec, &p(2000, 60), "systemd"), Some(false));
+
+        let session = Reaped {
+            agent: Vec::new(),
+            session: vec![
+                "process 1005 (systemd)".into(),
+                "process 1016 ((sd-pam))".into(),
+            ],
+        };
+        let s = summary(true, 0, &[], &session);
+        assert!(s.contains("- Left behind by the agent: nothing\n"), "{s}");
+        assert!(s.contains("- The job user's session, started before init, ended: process 1005 (systemd), process 1016 ((sd-pam))\n"), "{s}");
+        assert_eq!(
+            session.phrase(),
+            "ended the job user's session, started before init: process 1005 (systemd), process 1016 ((sd-pam))"
+        );
+        let both = Reaped {
+            agent: vec!["process 7 (sleep)".into()],
+            ..session
+        };
+        let s = summary(true, 0, &[], &both);
+        assert!(
+            s.contains("- Left behind by the agent, ended: process 7 (sleep)\n"),
+            "{s}"
+        );
+        assert!(
+            both.phrase()
+                .starts_with("ended process 7 (sleep), and the job user's session")
+        );
+        let none = Reaped::default();
+        assert!(!summary(true, 0, &[], &none).contains("session"));
+        assert_eq!(none.phrase(), "nothing was left running");
+    }
 
     #[test]
     fn the_sudoers_file_has_no_variable_argument() {

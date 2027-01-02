@@ -1171,12 +1171,12 @@ pub fn suspend_ci_run(env: &Env, actor: &str, reason: &str) -> Result<u64, Strin
 /// The scope a call's suspension is read and written under (doc 21 §4,
 /// §8): in CI the run attempt, shared by the proxy and every agent session
 /// of the job, and never carried to the next job of a self-hosted runner;
-/// after `ci finalize` none (the workflow's own steps are not the agent's);
-/// elsewhere, or in CI without a run id (which every job would share), the
-/// session.
+/// after `ci finalize` none (the workflow's own steps are not the
+/// agent's), unless finalize was tampered with (doc 16 §14); elsewhere,
+/// or in CI without a run id (which every job would share), the session.
 fn containment_scope(session: &str, env: &Env) -> Option<String> {
     match &env.ci {
-        Some(run) if run.finalized || run.initializing => None,
+        Some(run) if run.relaxed() || run.initializing => None,
         Some(run) if !run.repository.is_empty() && !run.run_id.is_empty() => Some(run_scope(run)),
         _ => Some(session.to_owned()),
     }

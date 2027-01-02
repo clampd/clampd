@@ -144,6 +144,25 @@ impl Table {
         std::fs::read(self.root.join(pid.to_string()).join("environ")).ok()
     }
 
+    /// A process's arguments, `argv[0]` first (`/proc/<pid>/cmdline`).
+    #[must_use]
+    pub fn cmdline(&self, pid: u32) -> Option<Vec<String>> {
+        let b = std::fs::read(self.root.join(pid.to_string()).join("cmdline")).ok()?;
+        let b = b.strip_suffix(b"\0").unwrap_or(&b);
+        Some(
+            b.split(|c| *c == 0)
+                .map(|a| String::from_utf8_lossy(a).into_owned())
+                .collect(),
+        )
+    }
+
+    /// The file that opens a process's running executable (`/proc/<pid>/exe`:
+    /// the image it runs, even when its path was replaced since).
+    #[must_use]
+    pub fn exe_file(&self, pid: u32) -> PathBuf {
+        self.root.join(pid.to_string()).join("exe")
+    }
+
     /// The process that ran `pid` through the system's `sudo` (see
     /// [`sudo_caller_of`]).
     #[must_use]
@@ -506,5 +525,8 @@ mod tests {
             environ_var(&t.environ(42).unwrap(), "A").as_deref(),
             Some("1")
         );
+        std::fs::write(p.join("cmdline"), b"node\0/a b/index.js\0").unwrap();
+        assert_eq!(t.cmdline(42).unwrap(), ["node", "/a b/index.js"]);
+        assert_eq!(t.exe_file(42), p.join("exe"));
     }
 }

@@ -491,10 +491,11 @@ fn prepare(
     // CA of --github. Read from the environment of the step that ran this
     // command through sudo, never from sudo's command line; only the host
     // is kept.
-    let oidc_url = network
+    let caller_env = network
         .and(procs.sudo_caller(std::process::id()))
-        .and_then(|pid| procs.environ(pid))
-        .and_then(|e| clampd_hook::procs::environ_var(&e, "ACTIONS_ID_TOKEN_REQUEST_URL"));
+        .and_then(|pid| procs.environ(pid));
+    let caller_var = |name| clampd_hook::procs::environ_var(caller_env.as_deref()?, name);
+    let oidc_url = caller_var("ACTIONS_ID_TOKEN_REQUEST_URL");
     if flags.id_token && network.is_some() && oidc_url.is_none() {
         return Err("--id-token: the job has id-token: write, but ACTIONS_ID_TOKEN_REQUEST_URL could not be read from the step that ran ci init through the system's sudo; identity tokens would go undecided".into());
     }
@@ -567,6 +568,8 @@ fn prepare(
         runner,
         dashboard: flags.dashboard.clone(),
         manifest: String::new(),
+        search_domains: Vec::new(),
+        tampered: String::new(),
     };
     if let Some(dir) = l.marker.parent() {
         mkdir(dir, 0o755)?;
@@ -576,7 +579,23 @@ fn prepare(
 
     self_test(&command, &root)?;
     if let (Some(user), Some(bin)) = (network, &l.bin) {
-        crate::ci_network::init(user, bin, &crate::ci_network::Paths::system(), github, out)?;
+        let paths = crate::ci_network::Paths::system();
+        run.search_domains = crate::ci_network::init(user, bin, &paths, github, out)?;
+        // What the finalize step runs from, before the agent (doc 16 §14).
+        let worker = run
+            .runner
+            .iter()
+            .filter_map(|p| procs.node(p.pid))
+            .find(|n| n.comm == "Runner.Worker")
+            .and_then(|n| n.exe);
+        let shells = crate::ci_step::SHELLS.map(Path::new);
+        let step = crate::ci_step::record(
+            worker.as_deref(),
+            caller_var("RUNNER_WORKSPACE").as_deref().map(Path::new),
+            &shells,
+        );
+        let bytes = serde_json::to_vec(&step).map_err(|e| e.to_string())?;
+        write(&paths.step(), &bytes, 0o600)?;
         // From here on the records are the agent's (the self-test's are not).
         run.agent_from = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -845,17 +864,27 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
     // Not again on a second call (the action's post step after
     // clampd/action/finalize): what runs now is later steps', not the
     // agent's.
+    // A verified caller that may run an earlier agent's code (doc 16 §14):
+    // nothing is relaxed for it, and it is not spared.
+    let tampered = if run.network && !run.finalized {
+        step.and_then(|s| crate::ci_step::verify(&paths.step(), &procs, s.pid).err())
+    } else {
+        None
+    };
     let ended = if run.network && !run.finalized {
         crate::ci_network::reap(&paths, &run.user, true)
     } else {
-        Vec::new()
+        crate::ci_network::Reaped::default()
     };
     // The agent's processes are gone: the rest of the job (evidence upload,
     // later `upload-artifact` steps) reaches every host, still recorded
     // (doc 16 §12, Azure storage decision).
     let mut done = run.clone();
     done.finalized = true;
-    if done.allowlist() {
+    if let Some(t) = &tampered {
+        done.tampered = t.to_string();
+    }
+    if done.allowlist() && done.tampered.is_empty() {
         done.egress = "record".into();
     }
     let save = |m: &CiRun| {
@@ -997,6 +1026,12 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
     if let Some(r) = &receipt {
         md.push_str(&format!("\n{}\n", r.line(&run.dashboard)));
     }
+    if !done.tampered.is_empty() {
+        md.push_str(&format!(
+            "\n{}\n",
+            crate::ci_step::tampered_line(&done.tampered)
+        ));
+    }
     if run.network {
         md.push_str(&crate::ci_network::summary(
             crate::ci_network::proxy_running(&paths),
@@ -1009,7 +1044,8 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
     if let Some(f) = &i.summary_file {
         append(f, md.as_bytes());
     }
-    let fails = !intact || untrusted.is_some() || report.fails(i.fail_on);
+    let fails =
+        !intact || untrusted.is_some() || !done.tampered.is_empty() || report.fails(i.fail_on);
     let mut outputs = format!(
         "evidence-dir={}\nmanifest={}\nfailed={fails}\n",
         folder.display(),
@@ -1021,6 +1057,9 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
     if let Some(r) = &receipt {
         outputs.push_str(&format!("receipt={}\n", r.output()));
     }
+    if !done.tampered.is_empty() {
+        outputs.push_str(&format!("tampered={}\n", done.tampered));
+    }
     match &i.output_file {
         Some(f) => append(f, outputs.as_bytes()),
         // `--network`: the action writes them to its own output file.
@@ -1028,6 +1067,17 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
             let _ = write!(out, "\n{OUTPUTS_MARK}\n{outputs}");
         }
         None => {}
+    }
+    if tampered.is_some() {
+        // Last: the caller is ended like anything the agent left, so the
+        // same line also goes to the runner's log, which outlives it.
+        let _ = out.flush();
+        let ended = crate::ci_network::reap(&paths, &run.user, false);
+        eprintln!(
+            "::error title=clampd ci finalize::{} After it: {}.",
+            crate::ci_step::tampered_line(&done.tampered).replace("**", ""),
+            ended.phrase()
+        );
     }
     u8::from(fails)
 }
@@ -1129,7 +1179,7 @@ fn refuse_finalize(
     i: &Inputs,
     l: &Layout,
     run: &CiRun,
-    ended: &[String],
+    ended: &crate::ci_network::Reaped,
     out: &mut dyn Write,
 ) -> u8 {
     let env = l.env(i, Some(run.clone()));
@@ -1141,11 +1191,7 @@ fn refuse_finalize(
     let bin = l.bin.as_deref().unwrap_or(&i.exe);
     let line = format!(
         "clampd ci finalize: refused: not called by the workflow's own step (a direct child of the runner, through sudo). Nothing was relaxed; {}; {}. {}.",
-        if ended.is_empty() {
-            "nothing was left running".to_owned()
-        } else {
-            format!("ended {}", ended.join(", "))
-        },
+        ended.phrase(),
         match suspended {
             Ok(_) => "the job is suspended".to_owned(),
             Err(e) => format!("the job could not be suspended: {e}"),

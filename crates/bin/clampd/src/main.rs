@@ -10,6 +10,7 @@ mod approve;
 mod audit;
 mod ci;
 mod ci_network;
+mod ci_step;
 mod containment;
 mod hook;
 mod install;

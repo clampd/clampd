@@ -73,12 +73,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # ubuntu-latest is Ubuntu 26.04 with sudo-rs (spike S25): both.
         os: [ubuntu-24.04, ubuntu-latest]
-        part: [rules]
         # The suspension (doc 21): an attack stops the whole job, so it is
         # checked in a job of its own, with the default settings.
-        include:
-          - { os: ubuntu-24.04, part: suspend }
+        part: [rules, suspend]
     runs-on: ${{ matrix.os }}
     env:
       CLAMPD_NETWORK_PART: ${{ matrix.part }}

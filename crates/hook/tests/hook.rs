@@ -1980,6 +1980,11 @@ fn in_ci_the_run_attempt_is_suspended_and_not_the_next_job() {
     // which a second delivery of the same call gets the same answer)...
     h.env.now += 2_000;
     h.env.ci.as_mut().unwrap().finalized = true;
+    // A tampered finalize (doc 16 §14) leaves the job suspended.
+    h.env.ci.as_mut().unwrap().tampered = "LD_PRELOAD is set".into();
+    assert!(reason(&send(&h, &other)).unwrap().contains("This CI job"));
+    h.env.ci.as_mut().unwrap().tampered.clear();
+    h.env.now += 2_000;
     assert_eq!(reason(&send(&h, &other)), None);
     // ...nor the next job on a self-hosted runner, which keeps the state.
     let mut next = ci_run();

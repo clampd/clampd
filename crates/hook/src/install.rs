@@ -573,6 +573,30 @@ pub fn hash(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
+/// `sha256` of a file's contents, hex, read in pieces, and its size; `None`
+/// when it is over `max` bytes.
+///
+/// # Errors
+/// It cannot be opened or read.
+pub fn hash_file(path: &Path, max: u64) -> std::io::Result<Option<(String, u64)>> {
+    use std::io::Read as _;
+    let mut f = fs::File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    let mut size = 0u64;
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            return Ok(Some((hex::encode(h.finalize()), size)));
+        }
+        size += n as u64;
+        if size > max {
+            return Ok(None);
+        }
+        h.update(&buf[..n]);
+    }
+}
+
 /// What `~/.clampd/install.json` records per settings file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Installed {

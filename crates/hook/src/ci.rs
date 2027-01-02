@@ -22,6 +22,8 @@ pub const FILE: &str = "ci-run.json";
 /// Root-owned files of `ci init --network` (doc 16 §10): the processes
 /// recorded before the agent, the proxy's pid and log, the sudoers backup.
 pub const SYSTEM_LIB: &str = "/var/lib/clampd";
+/// The tool of the CI proxy's DNS lookups (doc 16 §10.2).
+pub const RESOLVE_TOOL: &str = "ProxyResolve";
 
 /// What `ci init` recorded about the run. Every field is optional on read:
 /// a marker that is present but unreadable or malformed still means CI, so
@@ -116,6 +118,14 @@ pub struct CiRun {
     /// finalize` built (the one a receipt vouches for); empty before it. A
     /// second `ci finalize` checks the folder against it.
     pub manifest: String,
+    /// The job resolver's search domains at `ci init --network`
+    /// (`resolvectl status`): a refused name looked up again with one of
+    /// them appended is the same lookup in the summary (spike S25).
+    pub search_domains: Vec<String>,
+    /// Why the first `ci finalize`'s caller was taken as tampered with (doc
+    /// 16 §14); empty when it was not, or before finalize. A tampered
+    /// finalize relaxes nothing: see [`CiRun::relaxed`].
+    pub tampered: String,
 }
 
 /// The pack a CI run adds with `egress: allowlist` (doc 16 §12.3).
@@ -277,6 +287,14 @@ impl CiRun {
     #[must_use]
     pub fn named_dashboard(&self) -> Option<String> {
         dashboard_url(&self.dashboard).ok()
+    }
+
+    /// Whether `ci finalize` relaxed the run: the workflow's later steps are
+    /// decided in a session of their own, outside the run's suspension.
+    /// Not after a tampered finalize (doc 16 §14).
+    #[must_use]
+    pub fn relaxed(&self) -> bool {
+        self.finalized && self.tampered.is_empty()
     }
 
     /// Whether this run's connections reach only listed hosts.
@@ -646,6 +664,27 @@ fn toml_str(s: &str) -> String {
 }
 
 /// Markdown for one line of a table cell: no pipes, no newlines, no HTML.
+/// A lookup's call (`https://<name>/`) without a search domain the job's
+/// resolver appended to `<name>`: the name as it was asked.
+fn as_asked(call: &str, domains: &[String]) -> String {
+    let Some(rest) = call.strip_prefix("https://") else {
+        return call.to_owned();
+    };
+    let end = rest.find(['/', ':']).unwrap_or(rest.len());
+    let (host, tail) = rest.split_at(end);
+    let lower = host.to_ascii_lowercase();
+    for d in domains {
+        if let Some(name) = lower
+            .strip_suffix(d.as_str())
+            .and_then(|n| n.strip_suffix('.'))
+            && !name.is_empty()
+        {
+            return format!("https://{}{tail}", &host[..name.len()]);
+        }
+    }
+    call.to_owned()
+}
+
 fn cell(s: &str) -> String {
     s.chars()
         .take(160)
@@ -722,7 +761,12 @@ pub fn markdown(
         // otherwise bury the agent's stops (ci-demo run 52256336216).
         let mut rows: Vec<(bool, &str, String, String, usize)> = Vec::new();
         for s in &report.stops {
-            let call = cell(s.summary.as_deref().unwrap_or("(erased)"));
+            let shown = s.summary.as_deref().unwrap_or("(erased)");
+            let call = cell(&if s.tool == RESOLVE_TOOL {
+                as_asked(shown, &run.search_domains)
+            } else {
+                shown.to_owned()
+            });
             let why = cell(&s.why());
             // One row per call as shown; blocked if any of them was.
             match rows
@@ -999,6 +1043,64 @@ mod tests {
         assert_eq!(m.matches("drop.example/ (").count(), 1, "{m}");
         assert!(m.contains("| https://other.example/ |"), "{m}");
         assert_eq!(m.matches("[[exception]]").count(), 1, "{m}");
+    }
+
+    /// S25: after a suspension each refused name was also looked up with
+    /// the runner's search domain appended; both are one row.
+    #[test]
+    fn a_name_and_its_search_domain_form_are_one_row() {
+        let mut r = Report::default();
+        let lookup = |name: &str| {
+            let mut s = stop(&["containment.suspend"]);
+            s.insert("tool".into(), json!(RESOLVE_TOOL));
+            (s, json!({"summary": format!("https://{name}/")}))
+        };
+        let domain = "abc123.phxx.internal.cloudapp.net";
+        for name in [
+            "api.github.com".to_owned(),
+            format!("api.github.com.{domain}"),
+            format!("api.github.com.{}", domain.to_ascii_uppercase()),
+            "other.example".to_owned(),
+        ] {
+            let (s, body) = lookup(&name);
+            r.add(&s, Some(&body));
+        }
+        // Another tool's host is shown as it is.
+        r.add(
+            &stop(&["containment.suspend"]),
+            Some(&json!({"summary": format!("https://api.github.com.{domain}/")})),
+        );
+        let run = CiRun {
+            search_domains: vec![domain.into()],
+            ..CiRun::default()
+        };
+        let m = markdown(&run, &r, "intact", "", "2027-01-02", "2027-02-01");
+        assert!(
+            m.contains("| ProxyResolve | https://api.github.com/ (3 times) |"),
+            "{m}"
+        );
+        assert!(
+            m.contains("| ProxyResolve | https://other.example/ |"),
+            "{m}"
+        );
+        assert!(
+            m.contains(&format!("| Read | https://api.github.com.{domain}/ |")),
+            "{m}"
+        );
+        assert_eq!(m.matches("| ProxyResolve |").count(), 2, "{m}");
+        // Only a whole label: no domain is not stripped, nor the name itself.
+        assert_eq!(
+            as_asked("https://xcloudapp.net/", &["cloudapp.net".into()]),
+            "https://xcloudapp.net/"
+        );
+        assert_eq!(
+            as_asked("https://cloudapp.net/", &["cloudapp.net".into()]),
+            "https://cloudapp.net/"
+        );
+        assert_eq!(
+            as_asked("https://a.cloudapp.net:53/", &["cloudapp.net".into()]),
+            "https://a:53/"
+        );
     }
 
     #[test]
