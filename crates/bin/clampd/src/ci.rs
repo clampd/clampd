@@ -1138,9 +1138,9 @@ fn refuse_finalize(
         FINALIZE_CALLER,
         "ci finalize was called by something other than the workflow's own step",
     );
-    let _ = writeln!(
-        out,
-        "clampd ci finalize: refused: not called by the workflow's own step (a direct child of the runner, through sudo). Nothing was relaxed; {}; {}.",
+    let bin = l.bin.as_deref().unwrap_or(&i.exe);
+    let line = format!(
+        "clampd ci finalize: refused: not called by the workflow's own step (a direct child of the runner, through sudo). Nothing was relaxed; {}; {}. {}.",
         if ended.is_empty() {
             "nothing was left running".to_owned()
         } else {
@@ -1149,9 +1149,22 @@ fn refuse_finalize(
         match suspended {
             Ok(_) => "the job is suspended".to_owned(),
             Err(e) => format!("the job could not be suspended: {e}"),
-        }
+        },
+        finalize_hint(bin)
     );
+    // Network mode only: this is the summary the action writes.
+    let _ = writeln!(out, "{line}");
     2
+}
+
+/// How `ci finalize` is called so that it is the workflow's own step (doc
+/// 16 N5), for a refusal's message and summary. `bin`: the root-owned
+/// binary sudo allows.
+fn finalize_hint(bin: &Path) -> String {
+    format!(
+        "Call `ci finalize` from the step's own run: script (/usr/bin/sudo -n {} ci finalize) or through clampd/action/finalize, never from a script, make target or wrapper such as timeout or env",
+        bin.display()
+    )
 }
 
 /// Copy the run's evidence into `folder` with a manifest of every file's
@@ -1277,6 +1290,14 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("the job is suspended"), "{text}");
+        // How to call it instead, in the message (the summary the action
+        // writes in network mode).
+        let hint = finalize_hint(l.bin.as_deref().unwrap());
+        assert!(
+            hint.contains("(/usr/bin/sudo -n ")
+                && hint.contains("/usr/local/lib/clampd/clampd ci finalize)")
+        );
+        assert!(text.contains(&hint), "{text}");
         // Nothing relaxed: the marker is as init wrote it.
         let after = CiRun::load(std::slice::from_ref(&l.marker)).unwrap();
         assert!(!after.finalized);
