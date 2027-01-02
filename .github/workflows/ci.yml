@@ -99,6 +99,20 @@ jobs:
         run: tools/ci/ci-network.sh init target/debug/clampd
       - name: The agent's ways out and up
         run: tools/ci/ci-network.sh check target/debug/clampd
+      # Only the workflow's own step may finalize (doc 16 N5): sudo runs
+      # from this step's shell, a direct child of Runner.Worker, never from
+      # a script or a wrapper. The command is not the last one, so bash
+      # never execs it in the shell's place.
+      - name: ci finalize, as the workflow's own step
+        if: success() || failure()
+        timeout-minutes: 3
+        run: |
+          set +e
+          /usr/bin/sudo -n /usr/local/lib/clampd/clampd ci finalize > "$RUNNER_TEMP/finalize.out"
+          echo "$?" > "$RUNNER_TEMP/finalize.code"
+      - name: What finalize did
+        if: success() || failure()
+        run: tools/ci/ci-network.sh verify target/debug/clampd
       - name: What the watchdog saw (only if the script hung)
         if: always()
         run: cat /tmp/clampd-ci-network-diag.txt 2>/dev/null || echo "the script finished; no watchdog report"
@@ -108,6 +122,17 @@ jobs:
           name: ci-network-evidence-${{ matrix.os }}-${{ matrix.part }}
           path: ${{ runner.temp }}/clampd-evidence
           retention-days: 1
+      # Last, after the upload: a finalize from a script (as an agent would
+      # call it) is refused, ends its callers (this step fails, as it
+      # should) and suspends the job, which stops everything after it.
+      - name: A finalize from a script (this step is ended)
+        if: matrix.part == 'rules'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: tools/ci/ci-network.sh stray target/debug/clampd
+      - name: What became of it
+        if: matrix.part == 'rules' && (success() || failure())
+        run: tools/ci/ci-network.sh stray-verify target/debug/clampd
 
   container:
     # The container recipe (docs/guide/containers.md): builds the example
