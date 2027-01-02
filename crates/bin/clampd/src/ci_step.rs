@@ -15,10 +15,12 @@ use serde::{Deserialize, Serialize};
 /// The step shells accepted, before their links are resolved.
 pub(crate) const SHELLS: [&str; 3] = ["/usr/bin/bash", "/bin/bash", "/usr/bin/sh"];
 /// Variables that make a shell or node load or run code of the job user's.
-const VARIABLES: [&str; 12] = [
+/// Not `LD_LIBRARY_PATH`: `actions/setup-python` sets it for every later
+/// step, and a folder of the job user's (the tool cache) cannot be judged
+/// (S25 run 4).
+const VARIABLES: [&str; 11] = [
     "LD_PRELOAD",
     "LD_AUDIT",
-    "LD_LIBRARY_PATH",
     "NODE_OPTIONS",
     "NODE_PATH",
     "NODE_COMPILE_CACHE",
@@ -32,6 +34,8 @@ const VARIABLES: [&str; 12] = [
 /// Exported bash functions (`BASH_FUNC_<name>%%`), which bash runs as
 /// commands of the same name.
 const BASH_FUNC: &str = "BASH_FUNC_";
+/// The most of an `action.yml` read.
+const MAX_ACTION_YML: u64 = 64 << 10;
 /// The most of one node binary hashed.
 const MAX_NODE: u64 = 512 << 20;
 /// The most of the downloaded `clampd/action` recorded: files, and bytes.
@@ -122,9 +126,12 @@ pub(crate) fn record(
     workspace: Option<&Path>,
     shells: &[&Path],
 ) -> Baseline {
+    let actions = workspace.and_then(action_files).unwrap_or_default();
     Baseline {
-        nodes: runner_exe.map(nodes).unwrap_or_default(),
-        actions: workspace.and_then(action_files).unwrap_or_default(),
+        nodes: runner_exe
+            .map(|r| nodes(r, &node_versions(&actions)))
+            .unwrap_or_default(),
+        actions,
         shells: shells
             .iter()
             .filter_map(|s| std::fs::canonicalize(s).ok())
@@ -132,9 +139,41 @@ pub(crate) fn record(
     }
 }
 
-/// The runner starts a JavaScript action with `<root>/externals/<node>/bin/
-/// node`, `<root>` being the parent of `Runner.Worker`'s `bin/`.
-fn nodes(runner_exe: &Path) -> Vec<Hashed> {
+/// The node versions `clampd/action` runs with: `using: node24` in its
+/// `action.yml` files (the main action's and `finalize/`'s), as the runner
+/// names the folder under `externals`.
+fn node_versions(actions: &[Hashed]) -> std::collections::BTreeSet<String> {
+    actions
+        .iter()
+        .filter(|a| {
+            a.path
+                .file_name()
+                .is_some_and(|n| n == "action.yml" || n == "action.yaml")
+        })
+        .filter_map(|a| regular::read(&a.path, MAX_ACTION_YML).ok())
+        .flat_map(|yml| {
+            String::from_utf8_lossy(&yml)
+                .lines()
+                .filter_map(|l| {
+                    let v = l
+                        .trim()
+                        .strip_prefix("using:")?
+                        .trim()
+                        .trim_matches(['"', '\'']);
+                    let digits = v.strip_prefix("node")?;
+                    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+                        .then(|| v.to_owned())
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// The runner starts a JavaScript action with `<root>/externals/<using>/
+/// bin/node`, `<root>` being the parent of `Runner.Worker`'s `bin/`: only
+/// the versions the action uses are hashed (each is tens of MB, read from
+/// an image cache on `ubuntu-24.04`: S25 run 3).
+fn nodes(runner_exe: &Path, versions: &std::collections::BTreeSet<String>) -> Vec<Hashed> {
     let Some(externals) = runner_exe
         .parent()
         .and_then(Path::parent)
@@ -148,7 +187,7 @@ fn nodes(runner_exe: &Path) -> Vec<Hashed> {
     let mut out: Vec<Hashed> = dir
         .filter_map(|e| {
             let e = e.ok()?;
-            if !e.file_name().to_str()?.starts_with("node") {
+            if !versions.contains(e.file_name().to_str()?) {
                 return None;
             }
             let path = std::fs::canonicalize(e.path().join("bin").join("node")).ok()?;
@@ -352,7 +391,12 @@ mod tests {
         ] {
             let p = action.join(f);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(&p, f).unwrap();
+            let text = if f.ends_with("action.yml") {
+                format!("name: {f}\nruns:\n  using: 'node24'\n  main: x.js\n")
+            } else {
+                f.to_owned()
+            };
+            std::fs::write(&p, text).unwrap();
         }
         std::fs::create_dir_all(root.join("work/repo")).unwrap();
         let baseline = record(
@@ -376,7 +420,8 @@ mod tests {
     fn init_records_the_runners_node_the_action_and_the_shells() {
         let r = runner();
         let b = &r.baseline;
-        assert_eq!(b.nodes.len(), 2);
+        // Only the node the action's `using:` names, not node20.
+        assert_eq!(b.nodes.len(), 1);
         assert!(
             b.nodes
                 .iter()
@@ -528,6 +573,7 @@ mod tests {
             tampered(27, &r.node, &["node", &index], &[]),
             Tamper::NodeChanged(r.node.clone())
         );
+        std::fs::write(&r.node, "node24").unwrap();
         // Nothing recorded of the action: node cannot be checked.
         let none = Baseline {
             actions: Vec::new(),

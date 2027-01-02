@@ -14,6 +14,7 @@ use crate::connect::{Closed, Connection, to_call};
 use crate::github;
 use crate::intercept::{self, GitHub, Target};
 use crate::resolver::Resolved;
+use crate::runner::Runner;
 use crate::sni::{Sni, server_name};
 
 /// What the proxy needs from Clampd. The real one decides through the
@@ -29,6 +30,11 @@ pub trait Checks: Send + Sync + 'static {
     /// The job is suspended now (blocking; polled by [`watch_suspension`]).
     fn suspended(&self) -> bool {
         false
+    }
+    /// Something was let through without a decision (the runner's own
+    /// lookups in a suspended job, [`crate::resolver`]).
+    fn passed(&self, conn: &Connection, why: &str) {
+        let _ = (conn, why);
     }
 }
 
@@ -154,6 +160,9 @@ pub struct Proxy {
     pub https_port: u16,
     /// Set when the job is suspended: open connections are reset.
     stop: Option<tokio::sync::watch::Receiver<bool>>,
+    /// The runner's recorded processes, whose connections to GitHub are
+    /// left alone. `None`: none are.
+    runner: Option<Arc<Runner>>,
 }
 
 impl std::fmt::Debug for Proxy {
@@ -180,7 +189,15 @@ impl Proxy {
             connect_timeout: Duration::from_secs(10),
             https_port: 443,
             stop: None,
+            runner: None,
         }
+    }
+
+    /// Leave the runner's own connections to GitHub alone (doc 16 N5).
+    #[must_use]
+    pub fn with_runner(mut self, runner: Runner) -> Self {
+        self.runner = Some(Arc::new(runner));
+        self
     }
 
     /// Reset open connections when `stop` turns true (a suspension, doc 21
@@ -246,7 +263,14 @@ impl Proxy {
             Some(First::Silent) => (None, true),
             None => return reset(stream),
         };
-        let mut conn = Connection { name, dest };
+        let conn = Connection { name, dest };
+        // The runner's own connection to GitHub: as it is, whatever the
+        // job's state, recorded.
+        if self.runners(&conn, &stream).await {
+            return self
+                .tunnel(stream, conn, checks, false, started, true)
+                .await;
+        }
         if !self.allowed(&conn, &checks).await {
             checks.failed(Some(&conn), REFUSED);
             return reset(stream);
@@ -255,7 +279,7 @@ impl Proxy {
         // the runner itself opened the connection: decrypted, each request
         // decided.
         if let (Some(gh), Some(host)) = (&self.github, &conn.name)
-            && self.decrypts(gh, host, &stream, dest).await
+            && self.decrypts(gh, host, dest)
         {
             let target = Target {
                 host: host.to_ascii_lowercase(),
@@ -279,10 +303,29 @@ impl Proxy {
                     bytes_out: 0,
                     bytes_in: 0,
                     ms,
+                    runner: false,
                 },
             );
             return;
         }
+        self.tunnel(stream, conn, checks, silent, started, false)
+            .await;
+    }
+
+    /// Relay `stream` to its destination unchanged until either side
+    /// closes. `runner`: the runner's own ([`Self::runners`]), never reset
+    /// by a suspension.
+    async fn tunnel<C: Checks>(
+        &self,
+        stream: TcpStream,
+        mut conn: Connection,
+        checks: Arc<C>,
+        silent: bool,
+        started: Instant,
+        runner: bool,
+    ) {
+        let dest = conn.dest;
+        let stop = if runner { None } else { self.stop.clone() };
         let upstream =
             match tokio::time::timeout(self.connect_timeout, TcpStream::connect(dest)).await {
                 Ok(Ok(u)) => u,
@@ -328,7 +371,7 @@ impl Proxy {
         let (mut a, mut b) = (stream, upstream);
         let copied = tokio::select! {
             r = tokio::io::copy_bidirectional(&mut a, &mut b) => Some(r.unwrap_or((0, 0))),
-            () = stopped(self.stop.clone()) => None,
+            () = stopped(stop) => None,
         };
         let Some((bytes_out, bytes_in)) = copied else {
             checks.failed(Some(&conn), SUSPENDED);
@@ -342,40 +385,42 @@ impl Proxy {
                 bytes_out,
                 bytes_in,
                 ms,
+                runner,
             },
         );
     }
 
-    /// Whether a connection named `host` is decrypted: GitHub's hosts on
-    /// [`Proxy::https_port`]; the OIDC token host there unless the runner's own recorded
-    /// `Runner.Worker` or `Runner.Listener` holds the socket (doc 16 N5,
-    /// S24 condition 2), which is tunnelled as it is.
-    async fn decrypts(
-        &self,
-        gh: &Arc<GitHub>,
-        host: &str,
-        stream: &TcpStream,
-        dest: SocketAddr,
-    ) -> bool {
-        if dest.port() != self.https_port {
+    /// Whether a connection named `host` is decrypted: GitHub's hosts and
+    /// the OIDC token host, on [`Proxy::https_port`]. The runner's own
+    /// connections never get here ([`Self::runners`]).
+    fn decrypts(&self, gh: &GitHub, host: &str, dest: SocketAddr) -> bool {
+        dest.port() == self.https_port
+            && (github::is_github(host) || gh.oidc().is_some_and(|o| o.is_token_host(host)))
+    }
+
+    /// Whether the runner's recorded `Runner.Worker` or `Runner.Listener`
+    /// holds the socket of a connection named for one of GitHub's own hosts
+    /// or the job's token host (doc 16 N5; S24 condition 2, S25 run 3).
+    /// Anything that cannot be read is not the runner's.
+    async fn runners(&self, conn: &Connection, stream: &TcpStream) -> bool {
+        let (Some(runner), Some(name)) = (&self.runner, &conn.name) else {
             return false;
-        }
-        if github::is_github(host) {
-            return true;
-        }
-        if !gh.oidc().is_some_and(|o| o.is_token_host(host)) {
+        };
+        let token_host = self
+            .github
+            .as_ref()
+            .and_then(|g| g.oidc())
+            .is_some_and(|o| o.is_token_host(name));
+        if !(crate::runner::is_github_own(name) || token_host) {
             return false;
         }
         let Ok(peer) = stream.peer_addr() else {
-            return true;
+            return false;
         };
-        let gh = Arc::clone(gh);
-        let runner = tokio::task::spawn_blocking(move || {
-            gh.oidc().is_some_and(|o| o.runner_owns(peer, dest))
-        })
-        .await
-        .unwrap_or(false);
-        !runner
+        let (runner, dest) = (Arc::clone(runner), conn.dest);
+        tokio::task::spawn_blocking(move || runner.owns(peer, dest))
+            .await
+            .unwrap_or(false)
     }
 
     /// Decide on the blocking pool; anything but an allow refuses (a hold
@@ -774,13 +819,14 @@ mod tests {
         }
     }
 
-    /// Doc 16 N5 (S24 condition 2): the token host is decrypted, except a
-    /// connection the runner's recorded process holds, which is tunnelled
-    /// as it came; a reused pid is not the runner. `/proc` is a fake made
-    /// for the client's real socket.
+    /// Doc 16 N5 (S24 condition 2, S25 run 3): a connection to GitHub the
+    /// runner's recorded process holds is tunnelled as it came, never
+    /// decided, decrypted or reset by a suspension, and still recorded; a
+    /// reused pid is not the runner. `/proc` is a fake made for the client's
+    /// real socket.
     #[cfg(unix)]
     #[tokio::test]
-    async fn the_runners_own_connection_to_the_token_host_is_tunnelled() {
+    async fn the_runners_own_connection_to_github_is_left_alone() {
         use crate::ca::JobCa;
         use crate::github::{Job, Secrets};
         use crate::oidc::Oidc;
@@ -793,25 +839,25 @@ mod tests {
             format!(
                 "{:08X}:{:04X}",
                 u32::from_ne_bytes(v4.ip().octets()),
-                a.port()
+                v4.port()
             )
         }
-        for (start, tunnelled) in [(5555_u64, true), (6000, false)] {
-            let fake = Arc::new(Fake::default());
+        for (start, runners) in [(5555_u64, true), (6000, false)] {
+            // Every decision refuses, as in a suspended job.
+            let fake = Arc::new(Fake {
+                deny: vec![""],
+                ..Fake::default()
+            });
             let up = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let up_addr = up.local_addr().unwrap();
-            let got = Arc::new(Mutex::new(Vec::<u8>::new()));
-            let g = Arc::clone(&got);
             tokio::spawn(async move {
                 while let Ok((mut s, _)) = up.accept().await {
-                    let g = Arc::clone(&g);
                     tokio::spawn(async move {
                         let mut buf = [0u8; 4096];
                         while let Ok(n) = s.read(&mut buf).await {
                             if n == 0 {
                                 break;
                             }
-                            g.lock().unwrap().extend(&buf[..n]);
                             let _ = s.write_all(&buf[..n]).await;
                         }
                     });
@@ -827,22 +873,19 @@ mod tests {
                 None,
             )
             .unwrap()
-            .with_oidc(
-                Oidc::new(
-                    HOST,
-                    &[],
-                    None,
-                    vec![Proc {
-                        pid: 900,
-                        start: 5555,
-                    }],
-                )
-                .with_proc_root(root.path().to_path_buf()),
-            );
+            .with_oidc(Oidc::new(HOST, &[], None));
+            let runner = Runner::new(vec![Proc {
+                pid: 900,
+                start: 5555,
+            }])
+            .with_proc_root(root.path().to_path_buf());
+            let (tx, rx) = tokio::sync::watch::channel(false);
             let lst = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = lst.local_addr().unwrap();
             let mut proxy = Proxy::new("gha:1:1".into(), None, Box::new(move |_| Ok(up_addr)))
-                .with_github(Arc::new(gh));
+                .with_github(Arc::new(gh))
+                .with_runner(runner)
+                .with_stop(rx);
             // The fake upstream's port stands in for 443.
             proxy.https_port = up_addr.port();
             proxy.peek_timeout = Duration::from_secs(2);
@@ -874,20 +917,29 @@ mod tests {
             c.write_all(&msg).await.unwrap();
             let mut back = vec![0u8; msg.len()];
             let r = tokio::time::timeout(Duration::from_secs(2), c.read_exact(&mut back)).await;
-            settle().await;
-            if tunnelled {
+            if runners {
+                // Tunnelled untouched, never decided, refused or decrypted.
                 assert!(matches!(r, Ok(Ok(_))), "{r:?}");
                 assert_eq!(back, msg, "the hello went through untouched");
+                // A suspension does not reset it.
+                tx.send(true).unwrap();
+                settle().await;
+                c.write_all(b"more").await.unwrap();
+                let mut more = [0u8; 4];
+                let r = tokio::time::timeout(Duration::from_secs(2), c.read_exact(&mut more)).await;
+                assert!(matches!(r, Ok(Ok(_))), "{r:?}");
+                drop(c);
+                settle().await;
+                assert!(fake.calls.lock().unwrap().is_empty());
+                let closed = fake.closed.lock().unwrap();
+                assert_eq!(closed.len(), 1, "still recorded");
+                assert!(closed[0].1.runner);
             } else {
-                // Decrypted: the proxy answered the hello itself (with the
-                // job CA) and nothing reached the upstream.
-                assert!(
-                    got.lock().unwrap().is_empty(),
-                    "a reused pid was taken for the runner"
-                );
+                // A reused pid is not the runner: decided, and refused.
+                settle().await;
+                assert_eq!(fake.calls.lock().unwrap().len(), 1);
+                assert!(!matches!(r, Ok(Ok(_))), "{r:?}");
             }
-            // Decided at connect either way.
-            assert_eq!(fake.calls.lock().unwrap().len(), 1);
         }
     }
 
@@ -912,7 +964,6 @@ mod tests {
             "t.actions.githubusercontent.com",
             &["https://clampd.acme.example/api".into()],
             Some("https://clampd.acme.example/api"),
-            Vec::new(),
         ));
         let fake = Arc::new(Fake::default());
         let lst = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -947,7 +998,6 @@ mod tests {
                 "https://clampd.acme.example".into(),
             ],
             Some("https://clampd.acme.example"),
-            Vec::new(),
         );
         let r = Resolved::default();
         r.pin(

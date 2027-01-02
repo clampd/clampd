@@ -588,6 +588,7 @@ fn prepare(
             .find(|n| n.comm == "Runner.Worker")
             .and_then(|n| n.exe);
         let shells = crate::ci_step::SHELLS.map(Path::new);
+        let took = std::time::Instant::now();
         let step = crate::ci_step::record(
             worker.as_deref(),
             caller_var("RUNNER_WORKSPACE").as_deref().map(Path::new),
@@ -595,6 +596,14 @@ fn prepare(
         );
         let bytes = serde_json::to_vec(&step).map_err(|e| e.to_string())?;
         write(&paths.step(), &bytes, 0o600)?;
+        let took = took.elapsed();
+        if took > std::time::Duration::from_secs(2) {
+            let _ = writeln!(
+                out,
+                "Recording what the finalize step runs from (the runner's node and clampd/action's files, doc 16 §14) took {:.1} s.",
+                took.as_secs_f64()
+            );
+        }
         // From here on the records are the agent's (the self-test's are not).
         run.agent_from = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -940,6 +949,9 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
             };
             match text("event").as_str() {
                 "closed" => closed += 1,
+                // GitHub's own names answered for the runner in a suspended
+                // job (doc 16 N5): not a refusal.
+                "passed" => {}
                 _ => {
                     let (name, dest) = (text("name"), text("dest"));
                     let dest = match (name.is_empty(), dest.is_empty()) {

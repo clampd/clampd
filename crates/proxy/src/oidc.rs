@@ -1,7 +1,7 @@
 //! The job's OIDC token host (doc 16 N5, spike S24): what an identity-token
 //! request asks for, as the facts the engine decides on. The proxy decrypts
 //! this one host with the job CA; the runner's own connections to it are
-//! tunnelled ([`crate::owner`]).
+//! tunnelled ([`crate::runner`]).
 //!
 //! Facts: `oidc.request` (what the request is), `oidc.audience` (the
 //! audience, as GitHub reads it), and on a connection `net.dashboard` (or
@@ -9,11 +9,8 @@
 //! rules are in the `ci-oidc` and `ci-dashboard` packs. Neither the URL's
 //! ids nor the token ever leave this module.
 
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-
-use clampd_hook::procs::Proc;
 
 /// The tool name the baseline maps to `net.oidc`.
 pub const TOOL: &str = "ProxyIdToken";
@@ -174,8 +171,8 @@ fn escape(v: &str) -> String {
         .collect()
 }
 
-/// The token host for one job: its name, the dashboards, the runner's
-/// processes, and whether claude-code-action's one token was allowed yet.
+/// The token host for one job: its name, the dashboards, and whether
+/// claude-code-action's one token was allowed yet.
 #[derive(Debug)]
 pub struct Oidc {
     host: String,
@@ -183,8 +180,6 @@ pub struct Oidc {
     dashboard_hosts: Vec<String>,
     /// The workflow's own dashboard's host, known by address too.
     named_host: Option<String>,
-    runner: Vec<Proc>,
-    proc_root: PathBuf,
     action_asked: AtomicBool,
     /// The file the hook creates at the agent's first call
     /// ([`clampd_hook::ci::AGENT_STARTED`]); `None`: never started.
@@ -194,9 +189,9 @@ pub struct Oidc {
 impl Oidc {
     /// For `host`, the dashboards `ci init` recorded (normalised URLs,
     /// [`clampd_hook::ci::CiRun::dashboards`]), the one the workflow named
-    /// among them, and the runner's processes.
+    /// among them.
     #[must_use]
-    pub fn new(host: &str, dashboards: &[String], named: Option<&str>, runner: Vec<Proc>) -> Self {
+    pub fn new(host: &str, dashboards: &[String], named: Option<&str>) -> Self {
         Self {
             host: host.to_ascii_lowercase(),
             dashboard_hosts: dashboards
@@ -205,8 +200,6 @@ impl Oidc {
                 .collect(),
             named_host: named.and_then(clampd_hook::ci::dashboard_host),
             dashboards: dashboards.to_vec(),
-            runner,
-            proc_root: PathBuf::from("/proc"),
             action_asked: AtomicBool::new(false),
             started: None,
         }
@@ -221,14 +214,6 @@ impl Oidc {
 
     fn agent_started(&self) -> bool {
         self.started.as_deref().is_some_and(std::path::Path::exists)
-    }
-
-    /// Read processes and sockets under `root` instead of `/proc` (tests).
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn with_proc_root(mut self, root: PathBuf) -> Self {
-        self.proc_root = root;
-        self
     }
 
     /// Whether a connection named `name` is to the token host.
@@ -273,13 +258,6 @@ impl Oidc {
         std::iter::once(self.host.clone())
             .chain(self.named_host.clone())
             .collect()
-    }
-
-    /// Whether the runner's own `Runner.Worker` or `Runner.Listener` holds
-    /// the socket from `peer` to `dest` (blocking: reads `/proc`).
-    #[must_use]
-    pub fn runner_owns(&self, peer: SocketAddr, dest: SocketAddr) -> bool {
-        crate::owner::held_by(&self.proc_root, &self.runner, peer, dest)
     }
 
     /// The call's arguments for one request: the method, and as its URL the
@@ -472,7 +450,6 @@ mod tests {
                 "https://clampd.acme.example/x".into(),
             ],
             Some("https://clampd.acme.example/x"),
-            Vec::new(),
         )
     }
 

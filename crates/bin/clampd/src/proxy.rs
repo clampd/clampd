@@ -113,16 +113,14 @@ async fn github(run: &clampd_hook::ci::CiRun) -> Result<clampd_proxy::intercept:
         return Ok(gh);
     }
     eprintln!(
-        "clampd proxy: deciding identity-token requests to {}; the runner's {} recorded processes are tunnelled",
-        run.oidc_host,
-        run.runner.len()
+        "clampd proxy: deciding identity-token requests to {}",
+        run.oidc_host
     );
     Ok(gh.with_oidc(
         clampd_proxy::oidc::Oidc::new(
             &run.oidc_host,
             &run.dashboards(),
             run.named_dashboard().as_deref(),
-            run.runner.clone(),
         )
         .with_started(
             std::path::Path::new(clampd_hook::ci::SYSTEM_STATE)
@@ -270,6 +268,15 @@ pub(crate) fn run(
         }
         if let Some(gh) = github {
             proxy = proxy.with_github(gh);
+        }
+        // The runner's own connections to GitHub are left alone (doc 16
+        // N5): a suspended job stays cancellable, and its log reaches GitHub.
+        if let Some(run) = &marked {
+            eprintln!(
+                "clampd proxy: the runner's {} recorded processes reach GitHub's own hosts undecided",
+                run.runner.len()
+            );
+            proxy = proxy.with_runner(clampd_proxy::runner::Runner::new(run.runner.clone()));
         }
         match Arc::new(proxy).serve(listener, checks).await {
             Ok(()) => 0,

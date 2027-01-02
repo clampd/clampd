@@ -28,4 +28,5 @@ pub mod oidc;
 pub mod owner;
 pub mod relay;
 pub mod resolver;
+pub mod runner;
 pub mod sni;

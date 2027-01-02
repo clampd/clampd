@@ -150,7 +150,7 @@ async fn rig_in(observe: bool) -> Rig {
         )
         .unwrap()
         .with_oidc(
-            Oidc::new(HOST, &dashboards, None, Vec::new()).with_started(
+            Oidc::new(HOST, &dashboards, None).with_started(
                 state
                     .path()
                     .join("state")

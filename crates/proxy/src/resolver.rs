@@ -22,6 +22,11 @@ use crate::relay::Checks;
 /// The tool name the baseline maps to `net.resolve`.
 pub const TOOL: &str = clampd_hook::ci::RESOLVE_TOOL;
 
+/// Why a lookup was answered undecided: GitHub's own name in a suspended
+/// job.
+pub const SUSPENDED_GITHUB: &str =
+    "dns: GitHub's own name, answered in a suspended job for the runner";
+
 /// Names remembered for one job; past this, new names are not remembered
 /// (and their connections fail the name check: closed, not open).
 const MAX_NAMES: usize = 65_536;
@@ -298,12 +303,31 @@ impl Resolver {
                 return dns::refused_bare(packet);
             }
         };
+        // GitHub's own names stay answered in a suspended job: the runner's
+        // lookups come through the system resolver like the agent's, so
+        // they cannot be told apart, and the runner must still reach GitHub
+        // (S25 run 3). The agent's connections to them are still refused.
+        let c = Arc::clone(checks);
+        let runners = crate::runner::is_github_own(&q.name)
+            && tokio::task::spawn_blocking(move || c.suspended())
+                .await
+                .unwrap_or(false);
+        if runners {
+            checks.passed(
+                &crate::connect::Connection {
+                    name: Some(q.name.clone()),
+                    dest: self.upstream,
+                },
+                SUSPENDED_GITHUB,
+            );
+        }
         let call = to_call(&q, &self.session, self.cwd.as_deref());
         let c = Arc::clone(checks);
-        let allowed = matches!(
-            tokio::task::spawn_blocking(move || c.decide(&call)).await,
-            Ok(Answer::Allow)
-        );
+        let allowed = runners
+            || matches!(
+                tokio::task::spawn_blocking(move || c.decide(&call)).await,
+                Ok(Answer::Allow)
+            );
         if !allowed {
             return Some(dns::refused(packet, &q));
         }
@@ -434,7 +458,9 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         deny: Vec<&'static str>,
+        suspended: bool,
         calls: Mutex<Vec<HookCall>>,
+        passed: Mutex<Vec<String>>,
     }
 
     impl Checks for Fake {
@@ -449,6 +475,12 @@ mod tests {
         }
         fn closed(&self, _: &Connection, _: &Closed) {}
         fn failed(&self, _: Option<&Connection>, _: &str) {}
+        fn suspended(&self) -> bool {
+            self.suspended
+        }
+        fn passed(&self, conn: &Connection, _: &str) {
+            self.passed.lock().unwrap().push(conn.name.clone().unwrap());
+        }
     }
 
     /// A UDP socket and a TCP listener on the same free port. The port the
@@ -516,6 +548,31 @@ mod tests {
             .unwrap();
         buf.truncate(n);
         buf
+    }
+
+    /// S25 run 3: in a suspended job (every decision refuses), GitHub's own
+    /// names are still answered, undecided and recorded, for the runner;
+    /// any other name is refused.
+    #[tokio::test]
+    async fn a_suspended_job_still_resolves_githubs_own_names() {
+        let fake = Arc::new(Fake {
+            deny: vec![""],
+            suspended: true,
+            ..Fake::default()
+        });
+        let (at, _, seen) = resolver(Arc::clone(&fake)).await;
+        let own = "results-receiver.actions.githubusercontent.com";
+        let reply = udp_ask(at, &ask(5, own, 1)).await;
+        assert_eq!(reply[3] & 0x0f, 0, "answered");
+        let reply = udp_ask(at, &ask(6, "drop.example", 1)).await;
+        assert_eq!(reply[3] & 0x0f, 5, "REFUSED");
+        assert_eq!(*seen.lock().unwrap(), 1);
+        assert_eq!(*fake.passed.lock().unwrap(), [own]);
+        assert_eq!(
+            fake.calls.lock().unwrap().len(),
+            1,
+            "only the other decided"
+        );
     }
 
     #[tokio::test]

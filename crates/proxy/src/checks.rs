@@ -112,6 +112,9 @@ impl Checks for HookChecks {
         meta.insert("bytes_out".into(), json!(closed.bytes_out));
         meta.insert("bytes_in".into(), json!(closed.bytes_in));
         meta.insert("ms".into(), json!(closed.ms));
+        if closed.runner {
+            meta.insert("by".into(), json!("runner"));
+        }
         self.record(Some(conn), meta);
     }
 
@@ -123,6 +126,18 @@ impl Checks for HookChecks {
             clampd_hook::run::suspended(clampd_hook::protocol::Client::Proxy, &self.session, &env)
         }))
         .unwrap_or(false)
+    }
+
+    fn passed(&self, conn: &Connection, why: &str) {
+        log(&format!(
+            "passed {} {}: {why}",
+            conn.dest,
+            conn.name.as_deref().unwrap_or("-")
+        ));
+        let mut meta = Map::new();
+        meta.insert("event".into(), json!("passed"));
+        meta.insert("why".into(), json!(why));
+        self.record(Some(conn), meta);
     }
 
     fn failed(&self, conn: Option<&Connection>, why: &str) {
