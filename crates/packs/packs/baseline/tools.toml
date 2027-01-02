@@ -1074,3 +1074,11 @@ action = "net.resolve"
 client = "proxy"
 name = "ProxyRequest"
 action = "net.github"
+
+# Identity-token requests to the job's OIDC token host (doc 16 N5): the
+# proxy decrypts that host and decides each request, with what it found in
+# `oidc.request` and the audience in `oidc.audience`.
+[[tool]]
+client = "proxy"
+name = "ProxyIdToken"
+action = "net.oidc"

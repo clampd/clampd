@@ -170,6 +170,18 @@ pub enum Fact {
     /// HTTP `Host`, checked against the job's resolver), `-` when it has
     /// none (doc 16 §12.3). Unlike `url.host`, never the bare address.
     NetName,
+    /// What the CI proxy found in a request to the job's OIDC token host
+    /// (doc 16 N5): `token_request`, `not_token_request`,
+    /// `audience_missing`, `audience_unclear`, `action_audience`,
+    /// `action_audience_again`, `action_audience_after_start`,
+    /// `dashboard_audience`.
+    OidcRequest,
+    /// The audience of an identity-token request the CI proxy decrypted,
+    /// exactly as GitHub reads it (doc 16 N5).
+    OidcAudience,
+    /// The CI proxy's connection is to this job's Clampd dashboard host
+    /// (doc 16 N5): the host.
+    NetDashboard,
 }
 
 impl Fact {
@@ -216,6 +228,9 @@ impl Fact {
         Self::NetSniMismatch,
         Self::GithubRequest,
         Self::NetName,
+        Self::OidcRequest,
+        Self::OidcAudience,
+        Self::NetDashboard,
     ];
 
     /// The name used in detector `fields`. Multi-valued facts end in `[*]`.
@@ -263,6 +278,9 @@ impl Fact {
             Self::NetSniMismatch => "net.sni_mismatch",
             Self::GithubRequest => "github.request[*]",
             Self::NetName => "net.name",
+            Self::OidcRequest => "oidc.request[*]",
+            Self::OidcAudience => "oidc.audience",
+            Self::NetDashboard => "net.dashboard",
         }
     }
 
@@ -276,6 +294,9 @@ impl Fact {
             "net.sni_mismatch" => Self::NetSniMismatch,
             "github.request" => Self::GithubRequest,
             "net.name" => Self::NetName,
+            "oidc.request" => Self::OidcRequest,
+            "oidc.audience" => Self::OidcAudience,
+            "net.dashboard" => Self::NetDashboard,
             "script.state" => Self::ScriptState,
             "ci.network" => Self::CiNetwork,
             _ => Self::Text,

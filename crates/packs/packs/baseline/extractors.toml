@@ -85,6 +85,12 @@ bind = [{ pointer = "/url", parser = "url" }]
 tool = "ProxyRequest"
 bind = [{ pointer = "/url", parser = "url" }]
 
+# An identity-token request (doc 16 N5): the host only (the URL's ids are
+# never in the call), so url.host holds it.
+[[extractor]]
+tool = "ProxyIdToken"
+bind = [{ pointer = "/url", parser = "url" }]
+
 # Monitor runs a command with Bash's permission rules, or opens a WebSocket.
 [[extractor]]
 tool = "Monitor"

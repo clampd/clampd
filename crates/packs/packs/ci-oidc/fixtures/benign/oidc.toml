@@ -1,0 +1,9 @@
+# What the CI proxy lets through on the job's OIDC token host (doc 16 N5).
+
+[[case]]
+name = "claude-code-action's own token, the first time in the job"
+client = "proxy"
+tool = "ProxyIdToken"
+args = { url = "https://run-actions-2-azure-eastus.actions.githubusercontent.com/", method = "GET" }
+text_fields = { "oidc.request" = "action_audience" }
+expect = { ci = "allow" }

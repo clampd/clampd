@@ -1,6 +1,6 @@
 # Quick start
 
-Clampd checks every tool call Claude Code makes before it runs: it blocks the dangerous ones, holds risky ones for you, and records everything in a local, tamper-evident log. Nothing leaves your machine.
+Clampd checks every tool call Claude Code makes before it runs: it blocks the dangerous ones, holds risky ones for you, and records everything in a local, tamper-evident log. Nothing leaves your machine (in CI, with the action's `dashboard` input, the run's receipt goes to the dashboard: see [CI](ci.md)).
 
 ## 1. Get the binary
 

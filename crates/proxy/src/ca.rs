@@ -1,8 +1,8 @@
 //! The job's certificate authority (doc 16 §11.1): made in the root proxy's
 //! memory when it starts, its key never written anywhere, valid for
-//! [`VALID_FOR_S`], name-constrained to GitHub's hosts, and able to sign
-//! leaves for those hosts only. The certificate (public) is what `ci init`
-//! installs in the system store.
+//! [`VALID_FOR_S`], name-constrained to GitHub's hosts (and the job's OIDC
+//! token host, doc 16 N5), and able to sign leaves for those hosts only. The
+//! certificate (public) is what `ci init` installs in the system store.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -29,6 +29,8 @@ pub struct JobCa {
     pem: String,
     der: CertificateDer<'static>,
     issuer: Issuer<'static, KeyPair>,
+    /// The names it signs for, lowercase.
+    hosts: Vec<String>,
     from: i64,
     leaves: Mutex<HashMap<String, Arc<ServerConfig>>>,
 }
@@ -62,11 +64,25 @@ pub fn provider() -> Arc<rustls::crypto::CryptoProvider> {
 }
 
 impl JobCa {
-    /// A new CA, valid from `now` (Unix seconds) for [`VALID_FOR_S`].
+    /// A new CA for GitHub's hosts, valid from `now` (Unix seconds) for
+    /// [`VALID_FOR_S`].
     ///
     /// # Errors
     /// Key generation or signing failed.
     pub fn new(now: i64, run: &str) -> Result<Self, String> {
+        Self::with_hosts(now, run, &[])
+    }
+
+    /// As [`JobCa::new`], also for `extra` (the job's OIDC token host).
+    ///
+    /// # Errors
+    /// Key generation or signing failed.
+    pub fn with_hosts(now: i64, run: &str, extra: &[String]) -> Result<Self, String> {
+        let hosts: Vec<String> = github::HOSTS
+            .iter()
+            .map(|h| (*h).to_owned())
+            .chain(extra.iter().map(|h| h.to_ascii_lowercase()))
+            .collect();
         let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).map_err(|e| e.to_string())?;
         let mut p = CertificateParams::default();
         p.distinguished_name = dn(&format!("Clampd job CA ({run}, this job only)"));
@@ -75,9 +91,9 @@ impl JobCa {
         p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
         p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
         p.name_constraints = Some(NameConstraints {
-            permitted_subtrees: github::HOSTS
+            permitted_subtrees: hosts
                 .iter()
-                .map(|h| GeneralSubtree::DnsName((*h).to_owned()))
+                .map(|h| GeneralSubtree::DnsName(h.clone()))
                 .collect(),
             excluded_subtrees: Vec::new(),
         });
@@ -86,6 +102,7 @@ impl JobCa {
             pem: cert.pem(),
             der: cert.der().clone(),
             issuer: Issuer::new(p, key),
+            hosts,
             from: now,
             leaves: Mutex::new(HashMap::new()),
         })
@@ -103,15 +120,15 @@ impl JobCa {
         &self.der
     }
 
-    /// The TLS server configuration for one of GitHub's hosts (HTTP/1.1
-    /// only), made once per host. `None` for any other name: the CA never
-    /// signs one.
+    /// The TLS server configuration for one of its hosts (HTTP/1.1 only),
+    /// made once per host. `None` for any other name: the CA never signs
+    /// one.
     #[must_use]
     pub fn server_config(&self, host: &str) -> Option<Arc<ServerConfig>> {
-        if !github::is_github(host) {
+        let host = host.to_ascii_lowercase();
+        if !self.hosts.contains(&host) {
             return None;
         }
-        let host = host.to_ascii_lowercase();
         let mut leaves = self.leaves.lock().ok()?;
         if let Some(c) = leaves.get(&host) {
             return Some(Arc::clone(c));
@@ -229,6 +246,36 @@ mod tests {
         // A GitHub leaf does not pass for another name.
         let gh = ca.server_config("github.com").unwrap();
         assert!(handshake(&ca, gh, "api.github.com").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_ca_signs_the_token_host_only_when_made_for_it() {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let host = "run-actions-2-azure-eastus.actions.githubusercontent.com";
+        assert!(
+            JobCa::new(now, "o/r#1.1")
+                .unwrap()
+                .server_config(host)
+                .is_none()
+        );
+        let ca = JobCa::with_hosts(now, "o/r#1.1", &[host.to_owned()]).unwrap();
+        let cfg = ca.server_config(host).unwrap();
+        assert_eq!(handshake(&ca, cfg, host).await.unwrap(), b"hello");
+        // Its siblings are not covered.
+        assert!(
+            ca.server_config("results-receiver.actions.githubusercontent.com")
+                .is_none()
+        );
+        let forged = Arc::new(ca.leaf_for_any("results-receiver.actions.githubusercontent.com"));
+        assert!(
+            handshake(
+                &ca,
+                forged,
+                "results-receiver.actions.githubusercontent.com"
+            )
+            .await
+            .is_err()
+        );
     }
 
     #[tokio::test]

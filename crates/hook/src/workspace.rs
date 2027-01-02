@@ -434,7 +434,7 @@ mod tests {
                     ("taxonomy.toml".into(), String::new()),
                     (
                         "lists/l.toml".into(),
-                        "[[host]]\nhost = \"evil.example\"\n\n[[host_list]]\nextends = \"clampd.exfil_services\"\nhosts = [\"drop.example\"]\n\n[[host_list]]\nid = \"acme.mine\"\nhosts = [\"x\"]\n\n[[host_list]]\nextends = \"clampd.ci_egress\"\nhosts = [\"out.example\"]\n".into(),
+                        "[[host]]\nhost = \"evil.example\"\n\n[[host_list]]\nextends = \"clampd.exfil_services\"\nhosts = [\"drop.example\"]\n\n[[host_list]]\nid = \"acme.mine\"\nhosts = [\"x\"]\n\n[[host_list]]\nextends = \"clampd.ci_egress\"\nhosts = [\"out.example\"]\n\n[[value_list]]\nextends = \"clampd.ci_oidc_audiences\"\nvalues = [\"https://api.clampd.dev\"]\n".into(),
                     ),
                 ],
             }],
@@ -460,7 +460,9 @@ mod tests {
                 && !list.contains("evil.example")
                 && !list.contains("acme.mine")
                 // An allowlist only the trusted layers may extend.
-                && !list.contains("out.example"),
+                && !list.contains("out.example")
+                // So is the OIDC audience list (doc 16 N5).
+                && !list.contains("api.clampd.dev"),
             "{list}"
         );
         assert_eq!(u.ignored.len(), 5, "{:?}", u.ignored);

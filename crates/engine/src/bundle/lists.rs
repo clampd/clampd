@@ -1,12 +1,12 @@
 //! `[[vendor]]`, `[[host]]` and `[[repo]]` lists (03b §4.3), the entities
-//! guardrails can read; `[[host_list]]` and `[[name_list]]`, which
-//! detectors name.
+//! guardrails can read; `[[host_list]]`, `[[name_list]]` and
+//! `[[value_list]]`, which detectors name.
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
 use crate::detect::validators;
-use crate::detect::{HostList, HostLists, NameList, NameLists};
+use crate::detect::{HostList, HostLists, NameList, NameLists, ValueLists};
 use crate::extract::packages;
 use crate::policy::{Host, Repo, StoreInput, Vendor};
 use std::sync::Arc;
@@ -18,6 +18,8 @@ struct File {
     host_list: Vec<HostListSpec>,
     #[serde(default)]
     name_list: Vec<NameListSpec>,
+    #[serde(default)]
+    value_list: Vec<ValueListSpec>,
     #[serde(default)]
     vendor: Vec<VendorSpec>,
     #[serde(default)]
@@ -75,6 +77,35 @@ struct NameListSpec {
     extends: Option<String>,
     names: Option<String>,
     file: Option<String>,
+}
+
+/// `[[value_list]]`: declares a list (`id`, possibly empty) or adds to one
+/// (`extends`) of exact, case-sensitive texts that are not host or package
+/// names (an OIDC audience, doc 16 N5). Additions only, as the other lists.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ValueListSpec {
+    id: Option<String>,
+    extends: Option<String>,
+    values: Vec<String>,
+}
+
+/// The longest entry of a `[[value_list]]`.
+const MAX_VALUE: usize = 1024;
+
+/// One `[[value_list]]` entry, checked: not empty, not too long, and no
+/// control characters or surrounding spaces, so what is listed is what a
+/// fact must equal.
+fn value_entry(v: &str) -> Result<String, String> {
+    let ok =
+        !v.is_empty() && v.len() <= MAX_VALUE && v.trim() == v && !v.chars().any(char::is_control);
+    if ok {
+        Ok(v.to_owned())
+    } else {
+        Err(format!(
+            "{v:?} is not a value: 1 to {MAX_VALUE} bytes, no control characters or surrounding spaces"
+        ))
+    }
 }
 
 /// One entry, checked: a known ecosystem and a name already normalised, so
@@ -139,10 +170,11 @@ pub(crate) struct Parsed {
     pub store: StoreInput,
     pub hosts: HostLists,
     pub names: NameLists,
+    pub values: ValueLists,
 }
 
-/// Parse every list file once and merge every `[[host_list]]` and
-/// `[[name_list]]`: declarations first, then additions, so file order does
+/// Parse every list file once and merge every `[[host_list]]`,
+/// `[[name_list]]` and `[[value_list]]`: declarations first, then additions, so file order does
 /// not matter. `files` are the `lists/*.txt` a `[[name_list]]` may name;
 /// their entries are checked only when `verified` is false (doc 10 §5.3).
 /// Errors carry the source name.
@@ -156,6 +188,7 @@ pub(crate) fn parse_all(
     let mut errors = Vec::new();
     let mut additions = Vec::new();
     let mut name_additions = Vec::new();
+    let mut value_additions = Vec::new();
     let mut used = vec![false; files.len()];
     for (name, text) in sources {
         let f = match toml::from_str::<File>(text) {
@@ -268,6 +301,35 @@ pub(crate) fn parse_all(
                 )),
             }
         }
+        for spec in f.value_list {
+            let values: Vec<String> = match spec.values.iter().map(|v| value_entry(v)).collect() {
+                Ok(v) => v,
+                Err(e) => {
+                    errors.push(((*name).to_owned(), format!("value_list: {e}")));
+                    continue;
+                }
+            };
+            // A declaration may start empty (its values come from other
+            // packs' extends); an extension that adds nothing is a mistake.
+            if values.is_empty() && spec.extends.is_some() {
+                errors.push(((*name).to_owned(), "value_list: values is empty".into()));
+                continue;
+            }
+            match (spec.id, spec.extends) {
+                (Some(id), None) if out.values.contains_key(&id) => errors.push((
+                    (*name).to_owned(),
+                    format!("value_list {id:?} is declared twice; use extends to add values"),
+                )),
+                (Some(id), None) => {
+                    out.values.insert(id, values);
+                }
+                (None, Some(target)) => value_additions.push(((*name).to_owned(), target, values)),
+                _ => errors.push((
+                    (*name).to_owned(),
+                    "value_list: set exactly one of id or extends".into(),
+                )),
+            }
+        }
         if let Err(m) = entities(f.vendor, f.host, f.repo, &mut out.store) {
             errors.push(((*name).to_owned(), m));
         }
@@ -298,9 +360,22 @@ pub(crate) fn parse_all(
             )),
         }
     }
+    for (name, target, values) in value_additions {
+        match out.values.get_mut(&target) {
+            Some(l) => l.extend(values),
+            None => errors.push((
+                name,
+                format!("value_list extends {target:?}, which no pack declares"),
+            )),
+        }
+    }
     for l in out.hosts.values_mut() {
         l.hosts.sort();
         l.hosts.dedup();
+    }
+    for l in out.values.values_mut() {
+        l.sort();
+        l.dedup();
     }
     out.names = names
         .into_iter()

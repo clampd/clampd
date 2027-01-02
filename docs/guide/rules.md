@@ -234,6 +234,7 @@ Each tool call is checked as one of these classes. A tool Clampd has no map for 
 | `net.http` | Make an HTTP request | `WebFetch` |  |
 | `net.connect` | A network connection a process opened, seen by the proxy (doc 16) |  |  |
 | `net.github` | A request to GitHub's own hosts, decrypted by the CI proxy (doc 16 §11) |  |  |
+| `net.oidc` | A request for the CI job's OIDC identity token, decrypted by the CI proxy (doc 16 N5) |  |  |
 | `net.resolve` | A DNS name a process looked up, seen by the job's resolver (doc 16) |  |  |
 | `net.search` | Search the web; results are untrusted input | `WebSearch`, `ReadMcpResourceTool`, `ReadNotifications` |  |
 | `db.query` | Read from a database |  |  |

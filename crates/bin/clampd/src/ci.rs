@@ -55,6 +55,17 @@ pub(crate) enum Command {
         /// be given more than once.
         #[arg(long = "allow-host", requires = "network")]
         allow_hosts: Vec<String>,
+        /// The workflow's Clampd dashboard URL: `ci finalize` sends it the
+        /// receipt; with --network no process of the job's user can reach it
+        /// or get a token for it (doc 16 N5).
+        #[arg(long)]
+        dashboard: Option<String>,
+        /// With --network: the job has `id-token: write` (the action saw
+        /// `ACTIONS_ID_TOKEN_REQUEST_URL`). Fails unless `ci init` reads
+        /// the URL from the step that ran it, so identity tokens are never
+        /// left undecided (doc 16 N5).
+        #[arg(long, requires = "network")]
+        id_token: bool,
     },
     /// After the agent: verify the evidence, write the job summary, prepare
     /// the evidence folder; exit 1 when the job should fail.
@@ -83,6 +94,13 @@ pub(crate) struct Inputs {
     pub output_file: Option<PathBuf>,
     pub temp: PathBuf,
     pub agent_shell: bool,
+    /// `ACTIONS_ID_TOKEN_REQUEST_URL`, for the receipt when `ci finalize`
+    /// runs as the step itself (never in network mode, where it comes from
+    /// the verified step's environment, doc 16 N5).
+    pub oidc_url: Option<String>,
+    /// `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, for the receipt when `ci finalize`
+    /// runs as the step itself (never in network mode, doc 16 N5).
+    pub oidc_token: Option<String>,
     pub exe: PathBuf,
     pub now: i64,
 }
@@ -120,6 +138,8 @@ impl Inputs {
             output_file: var("GITHUB_OUTPUT").map(PathBuf::from),
             temp: var("RUNNER_TEMP").map_or_else(std::env::temp_dir, PathBuf::from),
             agent_shell: var("CLAUDECODE").is_some(),
+            oidc_url: var("ACTIONS_ID_TOKEN_REQUEST_URL"),
+            oidc_token: var("ACTIONS_ID_TOKEN_REQUEST_TOKEN"),
             exe: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("clampd")),
             home,
             now,
@@ -149,6 +169,8 @@ impl Inputs {
             output_file: None,
             temp: PathBuf::from(&run.temp),
             agent_shell: false,
+            oidc_url: None,
+            oidc_token: None,
             exe: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("clampd")),
             now,
         }
@@ -222,8 +244,11 @@ pub(crate) fn run(cmd: Command, out: &mut dyn Write) -> u8 {
             credentials,
             egress,
             allow_hosts,
+            dashboard,
+            id_token,
         } => {
-            let egress = match Egress::new(&egress, &allow_hosts) {
+            let flags = match InitFlags::new(&egress, &allow_hosts, dashboard.as_deref(), id_token)
+            {
                 Ok(e) => e,
                 Err(e) => {
                     let _ = writeln!(out, "clampd ci init: {e}");
@@ -268,7 +293,7 @@ pub(crate) fn run(cmd: Command, out: &mut dyn Write) -> u8 {
                 user.as_ref(),
                 creds.as_ref(),
                 github,
-                &egress,
+                &flags,
                 out,
             )
         }
@@ -292,15 +317,27 @@ pub(crate) fn run(cmd: Command, out: &mut dyn Write) -> u8 {
 
 // ------------------------------------------------------------------ init
 
-/// `--egress` and `--allow-host`, checked.
+/// `ci init`'s `--egress`, `--allow-host`, `--dashboard` and `--id-token`,
+/// checked.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Egress {
+pub(crate) struct InitFlags {
+    /// `--egress`.
     pub mode: String,
+    /// `--allow-host`, each a host name.
     pub hosts: Vec<String>,
+    /// The dashboard, normalised; empty without one.
+    pub dashboard: String,
+    /// `--id-token`: the job has `id-token: write`.
+    pub id_token: bool,
 }
 
-impl Egress {
-    pub(crate) fn new(mode: &str, hosts: &[String]) -> Result<Self, String> {
+impl InitFlags {
+    pub(crate) fn new(
+        mode: &str,
+        hosts: &[String],
+        dashboard: Option<&str>,
+        id_token: bool,
+    ) -> Result<Self, String> {
         if hosts.len() > ci::MAX_ALLOW_HOSTS {
             return Err(format!("at most {} allow-hosts", ci::MAX_ALLOW_HOSTS));
         }
@@ -313,9 +350,15 @@ impl Egress {
                 ci::allow_host(h).ok_or_else(|| format!("allow-host {h:?} is not a host name"))
             })
             .collect::<Result<_, _>>()?;
+        let dashboard = dashboard
+            .map(ci::dashboard_url)
+            .transpose()?
+            .unwrap_or_default();
         Ok(Self {
             mode: mode.to_owned(),
             hosts,
+            dashboard,
+            id_token,
         })
     }
 }
@@ -326,7 +369,7 @@ pub(crate) fn init(
     network: Option<&crate::ci_network::JobUser>,
     creds: Option<&clampd_proxy::intercept::Credentials>,
     github: bool,
-    egress: &Egress,
+    flags: &InitFlags,
     out: &mut dyn Write,
 ) -> u8 {
     if i.agent_shell {
@@ -347,7 +390,7 @@ pub(crate) fn init(
     // The proxy holds the token only with --github; with --credentials alone
     // it is used for the trusted commit's fetch and nothing else.
     let github = creds.filter(|_| github);
-    match prepare(i, l, network, creds, github, egress, out) {
+    match prepare(i, l, network, creds, github, flags, out) {
         Ok(()) => 0,
         Err(e) => {
             let _ = writeln!(out, "clampd ci init: {e}");
@@ -362,13 +405,15 @@ fn prepare(
     network: Option<&crate::ci_network::JobUser>,
     creds: Option<&clampd_proxy::intercept::Credentials>,
     github: Option<&clampd_proxy::intercept::Credentials>,
-    egress: &Egress,
+    flags: &InitFlags,
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let root = workspace::root_of(&i.workspace);
     for (dir, mode) in [(&l.state, 0o700), (&l.config, 0o755)] {
         mkdir(dir, mode)?;
     }
+    // A new job: its agent has not started (doc 16 N5).
+    let _ = std::fs::remove_file(l.state.join(ci::AGENT_STARTED));
     let mut warnings = ci::event_warnings(&i.event);
     if !l.system {
         warnings.push("Clampd's settings and evidence belong to the job's user: an agent that got past the hook could change them. Run the action where `sudo` works (GitHub-hosted runners) for root-owned ones.".into());
@@ -391,15 +436,18 @@ fn prepare(
             if network.is_some() {
                 // Exactly the sudoers line (doc 16 §10.1): the job's home
                 // and everything else come from the marker.
+                // sudo by its path: the agent's PATH cannot name another.
                 format!(
-                    "sudo -n {} hook claude-code",
+                    "{} -n {} hook claude-code",
+                    clampd_hook::procs::SUDO,
                     quote(&bin.display().to_string())
                 )
             } else {
                 // As root, with the job user's home for `~` in paths; the
                 // state and policy come from the root-owned marker's folders.
                 format!(
-                    "sudo -n /usr/bin/env HOME={} {} hook claude-code",
+                    "{} -n /usr/bin/env HOME={} {} hook claude-code",
+                    clampd_hook::procs::SUDO,
                     quote(&i.home.display().to_string()),
                     quote(&bin.display().to_string())
                 )
@@ -408,7 +456,8 @@ fn prepare(
         None => install::command(&i.exe),
     };
     let old = std::fs::read_to_string(&l.settings).unwrap_or_default();
-    let mut text = install::merge(&old, &command)?;
+    // With `SessionStart`, which marks the agent started (doc 16 N5).
+    let mut text = install::merge_ci(&old, &command)?;
     if l.system {
         let mut m = install::load_strict(&text)?;
         m.insert("allowManagedHooksOnly".into(), json!(true));
@@ -418,6 +467,54 @@ fn prepare(
         mkdir(dir, 0o755)?;
     }
     write(&l.settings, text.as_bytes(), 0o644)?;
+
+    // The runner's processes: `ci finalize` trusts only their direct step,
+    // and the token host's proxy tunnels their connections (doc 16 N5).
+    // Network mode runs under the runner only.
+    let procs = clampd_hook::procs::Table::system();
+    let runner = match network {
+        Some(user) => {
+            let found = clampd_hook::procs::runner_ancestors(std::process::id(), user.uid, &|p| {
+                procs.node(p)
+            });
+            if !found
+                .iter()
+                .any(|p| procs.node(p.pid).is_some_and(|n| n.comm == "Runner.Worker"))
+            {
+                return Err("--network found no Runner.Worker above ci init: it runs as a step of a GitHub Actions job only (through sudo, from the action)".into());
+            }
+            found
+        }
+        None => Vec::new(),
+    };
+    // The job's OIDC token host (doc 16 N5): decrypted, so it needs the job
+    // CA of --github. Read from the environment of the step that ran this
+    // command through sudo, never from sudo's command line; only the host
+    // is kept.
+    let caller_env = network
+        .and(procs.sudo_caller(std::process::id()))
+        .and_then(|pid| procs.environ(pid));
+    let caller_var = |name| clampd_hook::procs::environ_var(caller_env.as_deref()?, name);
+    let oidc_url = caller_var("ACTIONS_ID_TOKEN_REQUEST_URL");
+    if flags.id_token && network.is_some() && oidc_url.is_none() {
+        return Err("--id-token: the job has id-token: write, but ACTIONS_ID_TOKEN_REQUEST_URL could not be read from the step that ran ci init through the system's sudo; identity tokens would go undecided".into());
+    }
+    let oidc_host = match oidc_url {
+        Some(url) => {
+            if github.is_none() {
+                return Err("the job has id-token: write (ACTIONS_ID_TOKEN_REQUEST_URL), and --network decides its token requests only with --github".into());
+            }
+            crate::ci_network::token_host(&url)?
+        }
+        None => String::new(),
+    };
+    if !oidc_host.is_empty() {
+        let _ = writeln!(
+            out,
+            "Identity tokens: requests to {oidc_host} are decided; the runner's own {} processes are left alone.",
+            runner.len()
+        );
+    }
 
     // The marker: from here on, calls are decided as a CI run.
     let mut run = CiRun {
@@ -460,13 +557,18 @@ fn prepare(
         },
         default_branch: ci::default_branch(&i.payload),
         egress: if network.is_some() {
-            egress.mode.clone()
+            flags.mode.clone()
         } else {
             String::new()
         },
-        allow_hosts: egress.hosts.clone(),
+        allow_hosts: flags.hosts.clone(),
         finalized: false,
         initializing: true,
+        oidc_host,
+        runner,
+        dashboard: flags.dashboard.clone(),
+        manifest: String::new(),
+        search_domains: Vec::new(),
     };
     if let Some(dir) = l.marker.parent() {
         mkdir(dir, 0o755)?;
@@ -476,7 +578,32 @@ fn prepare(
 
     self_test(&command, &root)?;
     if let (Some(user), Some(bin)) = (network, &l.bin) {
-        crate::ci_network::init(user, bin, &crate::ci_network::Paths::system(), github, out)?;
+        let paths = crate::ci_network::Paths::system();
+        run.search_domains = crate::ci_network::init(user, bin, &paths, github, out)?;
+        // What the finalize step runs from, before the agent (doc 16 §14).
+        let worker = run
+            .runner
+            .iter()
+            .filter_map(|p| procs.node(p.pid))
+            .find(|n| n.comm == "Runner.Worker")
+            .and_then(|n| n.exe);
+        let shells = crate::ci_step::SHELLS.map(Path::new);
+        let took = std::time::Instant::now();
+        let step = crate::ci_step::record(
+            worker.as_deref(),
+            caller_var("RUNNER_WORKSPACE").as_deref().map(Path::new),
+            &shells,
+        );
+        let bytes = serde_json::to_vec(&step).map_err(|e| e.to_string())?;
+        write(&paths.step(), &bytes, 0o600)?;
+        let took = took.elapsed();
+        if took > std::time::Duration::from_secs(2) {
+            let _ = writeln!(
+                out,
+                "Recording what the finalize step runs from (the runner's node and clampd/action's files, doc 16 §14) took {:.1} s.",
+                took.as_secs_f64()
+            );
+        }
         // From here on the records are the agent's (the self-test's are not).
         run.agent_from = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -712,29 +839,68 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
         );
         return 2;
     };
-    // First, before anything else runs: end what the agent left behind, so
-    // nothing of it sees the evidence upload's token (doc 16 §10.3).
+    // What the agent left behind ends right after the caller check, before
+    // any other check, file or evidence is read, so nothing of it sees the
+    // evidence upload's token or changes what is checked (doc 16 §10.3).
     let paths = crate::ci_network::Paths::system();
-    // Not again on a second call: what runs now is later steps', not the
-    // agent's (the action's post step skips finalize when it was a step).
-    let ended = if run.network && !run.finalized {
-        crate::ci_network::reap(&paths, &run.user)
+    // Network mode: only the workflow's own step, a direct child of the
+    // runner's recorded `Runner.Worker` through sudo, finalizes (doc 16 N5).
+    // Anything else (the agent, or what it started) relaxes nothing: what
+    // it left running ends, callers included, and the job is suspended.
+    let procs = clampd_hook::procs::Table::system();
+    let step = if run.network {
+        let caller = crate::ci_network::recorded(&paths).and_then(|r| {
+            procs.verified_step(
+                std::process::id(),
+                r.uid,
+                &run.runner,
+                ci::agent_started_at(&l.state),
+            )
+        });
+        if caller.is_none() {
+            let ended = crate::ci_network::reap(&paths, &run.user, false);
+            return refuse_finalize(i, l, &run, &ended, out);
+        }
+        caller
     } else {
-        Vec::new()
+        procs.sudo_caller(std::process::id()).and_then(|pid| {
+            procs.node(pid).map(|n| clampd_hook::procs::Proc {
+                pid,
+                start: n.start,
+            })
+        })
+    };
+    // The verified caller's own chain is spared; not again on a second
+    // call (the action's post step after clampd/action/finalize): what runs
+    // then is later steps', not the agent's.
+    let first = run.network && !run.finalized;
+    let ended = if first {
+        crate::ci_network::reap(&paths, &run.user, true)
+    } else {
+        crate::ci_network::Reaped::default()
+    };
+    // Then, with nothing of the agent's left to change files while they are
+    // read: whether the caller may run an earlier step's code (doc 16 §14).
+    // Reported only (0.3.22); it changes nothing else.
+    let tampered = if first {
+        step.and_then(|s| crate::ci_step::verify(&paths.step(), &procs, s.pid).err())
+    } else {
+        None
     };
     // The agent's processes are gone: the rest of the job (evidence upload,
     // later `upload-artifact` steps) reaches every host, still recorded
     // (doc 16 §12, Azure storage decision).
-    {
-        let mut done = run.clone();
-        done.finalized = true;
-        if done.allowlist() {
-            done.egress = "record".into();
-        }
-        if let Ok(bytes) = serde_json::to_vec_pretty(&done) {
+    let mut done = run.clone();
+    done.finalized = true;
+    if done.allowlist() {
+        done.egress = "record".into();
+    }
+    let save = |m: &CiRun| {
+        if let Ok(bytes) = serde_json::to_vec_pretty(m) {
             let _ = write(&l.marker, &bytes, 0o644);
         }
-    }
+    };
+    save(&done);
 
     let dir = l.state.join("evidence");
     let store = Store::open(&l.state.join("state.db")).ok();
@@ -783,6 +949,9 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
             };
             match text("event").as_str() {
                 "closed" => closed += 1,
+                // GitHub's own names answered for the runner in a suspended
+                // job (doc 16 N5): not a refusal.
+                "passed" => {}
                 _ => {
                     let (name, dest) = (text("name"), text("dest"));
                     let dest = match (name.is_empty(), dest.is_empty()) {
@@ -821,18 +990,56 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
         report.add(&r.meta, body.as_ref());
     }
 
-    // The evidence folder the action uploads and signs.
+    // The evidence folder the action uploads and signs: built once, so a
+    // second run (the post step after clampd/action/finalize) keeps the
+    // manifest the receipt vouched for, and an upload tried again matches.
+    // The folder is the job user's: on the second run it is trusted only
+    // when its manifest is still the one recorded in the marker.
     let folder = i.temp.join("clampd-evidence");
-    let manifest = match bundle(&dir, &l.marker, &bodies, &folder, &run, &chain) {
-        Ok(d) => d,
-        Err(e) => {
-            let _ = writeln!(out, "clampd ci finalize: {e}");
+    let mut untrusted = None;
+    let manifest = if run.finalized {
+        first_manifest(&folder.join("manifest.json"), &run.manifest).unwrap_or_else(|why| {
+            untrusted = Some(why);
             String::new()
+        })
+    } else {
+        match bundle(&dir, &l.marker, &bodies, &folder, &run, &chain) {
+            Ok(d) => {
+                done.manifest.clone_from(&d);
+                save(&done);
+                d
+            }
+            Err(e) => {
+                let _ = writeln!(out, "clampd ci finalize: {e}");
+                String::new()
+            }
         }
     };
     let created = changes::date(i.now);
     let expires = changes::date(i.now + 30 * DAY_MS);
     let mut md = ci::markdown(&run, &report, &chain, &manifest, &created, &expires);
+    if let Some(why) = &untrusted {
+        md.push_str(&format!(
+            "\n**The evidence folder is not the first `ci finalize`'s:** {why}. It is not the run's evidence.\n"
+        ));
+    }
+    // The dashboard's receipt, once per job, from here: never from a
+    // process of the job's user in network mode (doc 16 N5).
+    let receipt = (!run.dashboard.is_empty() && !run.finalized).then(|| {
+        if manifest.is_empty() {
+            return crate::receipt::Outcome::NotSent("no evidence bundle".into());
+        }
+        if run.network && run.oidc_host.is_empty() {
+            return crate::receipt::Outcome::NotSent("no id-token permission at init".into());
+        }
+        crate::receipt::send_for(&run, &manifest, id_token(i, &run, step, &procs).as_ref())
+    });
+    if let Some(r) = &receipt {
+        md.push_str(&format!("\n{}\n", r.line(&run.dashboard)));
+    }
+    if let Some(t) = &tampered {
+        md.push_str(&format!("\n{}\n", crate::ci_step::tampered_line(t)));
+    }
     if run.network {
         md.push_str(&crate::ci_network::summary(
             crate::ci_network::proxy_running(&paths),
@@ -845,12 +1052,21 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
     if let Some(f) = &i.summary_file {
         append(f, md.as_bytes());
     }
-    let fails = !intact || report.fails(i.fail_on);
-    let outputs = format!(
+    let fails = !intact || untrusted.is_some() || report.fails(i.fail_on);
+    let mut outputs = format!(
         "evidence-dir={}\nmanifest={}\nfailed={fails}\n",
         folder.display(),
         folder.join("manifest.json").display()
     );
+    if let Some(why) = &untrusted {
+        outputs.push_str(&format!("evidence=untrusted: {why}\n"));
+    }
+    if let Some(r) = &receipt {
+        outputs.push_str(&format!("receipt={}\n", r.output()));
+    }
+    if let Some(t) = &tampered {
+        outputs.push_str(&format!("tampered={t}\n"));
+    }
     match &i.output_file {
         Some(f) => append(f, outputs.as_bytes()),
         // `--network`: the action writes them to its own output file.
@@ -860,6 +1076,105 @@ pub(crate) fn finalize(i: &Inputs, l: &Layout, out: &mut dyn Write) -> u8 {
         None => {}
     }
     u8::from(fails)
+}
+
+/// The runner's identity-token variables for the receipt: in network mode
+/// only the verified step's own (from `/proc`; this command's environment
+/// is sudo's), read only while the step is still the process verified;
+/// otherwise this command's, or the step's above sudo.
+fn id_token(
+    i: &Inputs,
+    run: &CiRun,
+    step: Option<clampd_hook::procs::Proc>,
+    procs: &clampd_hook::procs::Table,
+) -> Option<crate::receipt::IdToken> {
+    let own = || match (&i.oidc_url, &i.oidc_token) {
+        (Some(url), Some(token)) => Some(crate::receipt::IdToken {
+            url: url.clone(),
+            token: token.clone(),
+        }),
+        _ => None,
+    };
+    let of_step = || {
+        let step = step?;
+        let var = |name| clampd_hook::procs::environ_var(&procs.environ(step.pid)?, name);
+        let url = var("ACTIONS_ID_TOKEN_REQUEST_URL")?;
+        let token = var("ACTIONS_ID_TOKEN_REQUEST_TOKEN")?;
+        // The same process after reading: a pid reused since the check is
+        // not the step.
+        (procs.node(step.pid)?.start == step.start)
+            .then_some(crate::receipt::IdToken { url, token })
+    };
+    if run.network {
+        of_step()
+    } else {
+        own().or_else(of_step)
+    }
+}
+
+/// The most of a `manifest.json` read again.
+const MAX_MANIFEST: u64 = 1 << 20;
+
+/// The first `ci finalize`'s manifest digest, read again from the job
+/// user's folder: a regular file (never through a link, never blocking on a
+/// pipe), at most [`MAX_MANIFEST`] bytes, whose sha256 is `recorded`.
+fn first_manifest(path: &Path, recorded: &str) -> Result<String, String> {
+    let bytes = clampd_hook::regular::read(path, MAX_MANIFEST)?;
+    let digest = install::hash(&bytes);
+    if recorded.is_empty() {
+        return Err("the first ci finalize recorded no manifest".into());
+    }
+    if digest != recorded {
+        return Err(format!(
+            "manifest.json changed since the first ci finalize (sha256 {digest}, recorded {recorded})"
+        ));
+    }
+    Ok(digest)
+}
+
+/// The rule a refused `ci finalize` is recorded under (doc 16 N5).
+pub(crate) const FINALIZE_CALLER: &str = "clampd.ci.finalize_caller";
+
+/// `ci finalize` called by anything but the workflow's own step: the marker
+/// is left as it is (nothing is relaxed), the job is suspended and the
+/// attempt recorded as an attack's refusal would be (doc 21 §4), and the
+/// command fails. `ended`: what was ended first.
+fn refuse_finalize(
+    i: &Inputs,
+    l: &Layout,
+    run: &CiRun,
+    ended: &crate::ci_network::Reaped,
+    out: &mut dyn Write,
+) -> u8 {
+    let env = l.env(i, Some(run.clone()));
+    let suspended = clampd_hook::run::suspend_ci_run(
+        &env,
+        FINALIZE_CALLER,
+        "ci finalize was called by something other than the workflow's own step",
+    );
+    let bin = l.bin.as_deref().unwrap_or(&i.exe);
+    let line = format!(
+        "clampd ci finalize: refused: not called by the workflow's own step (a direct child of the runner, through sudo). Nothing was relaxed; {}; {}. {}.",
+        ended.phrase(),
+        match suspended {
+            Ok(_) => "the job is suspended".to_owned(),
+            Err(e) => format!("the job could not be suspended: {e}"),
+        },
+        finalize_hint(bin)
+    );
+    // Network mode only: this is the summary the action writes.
+    let _ = writeln!(out, "{line}");
+    2
+}
+
+/// How `ci finalize` is called so that it is the workflow's own step (doc
+/// 16 N5), for a refusal's message and summary. `bin`: the root-owned
+/// binary sudo allows.
+fn finalize_hint(bin: &Path) -> String {
+    format!(
+        "Call `ci finalize` from the step's own run: script (/usr/bin/sudo -n {} ci finalize) or through clampd/action/finalize, never from a script, make target or wrapper such as timeout or env",
+        bin.display()
+    )
 }
 
 /// Copy the run's evidence into `folder` with a manifest of every file's
@@ -947,6 +1262,74 @@ fn quote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Doc 16 N5: in network mode, a `ci finalize` whose caller is not the
+    /// workflow's own step relaxes nothing, suspends the job, records it,
+    /// and fails. Here no caller can be verified (no recorded processes).
+    #[test]
+    fn an_unverified_finalize_relaxes_nothing_and_suspends_the_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let l = Layout::new(true, dir.path(), &home);
+        for d in [&l.state, l.marker.parent().unwrap()] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let run = CiRun {
+            provider: "github".into(),
+            repository: "o/r".into(),
+            run_id: "7".into(),
+            run_attempt: "1".into(),
+            network: true,
+            github: true,
+            egress: "allowlist".into(),
+            home: home.display().to_string(),
+            temp: dir.path().join("tmp").display().to_string(),
+            runner: vec![clampd_hook::procs::Proc {
+                pid: 300,
+                start: 30,
+            }],
+            ..CiRun::default()
+        };
+        std::fs::write(&l.marker, serde_json::to_vec_pretty(&run).unwrap()).unwrap();
+        let i = Inputs::from_marker(&run, 1_800_000_000_000);
+        let mut out = Vec::new();
+        assert_eq!(finalize(&i, &l, &mut out), 2);
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("refused: not called by the workflow's own step"),
+            "{text}"
+        );
+        assert!(text.contains("the job is suspended"), "{text}");
+        // How to call it instead, in the message (the summary the action
+        // writes in network mode).
+        let hint = finalize_hint(l.bin.as_deref().unwrap());
+        assert!(
+            hint.contains("(/usr/bin/sudo -n ")
+                && hint.contains("/usr/local/lib/clampd/clampd ci finalize)")
+        );
+        assert!(text.contains(&hint), "{text}");
+        // Nothing relaxed: the marker is as init wrote it.
+        let after = CiRun::load(std::slice::from_ref(&l.marker)).unwrap();
+        assert!(!after.finalized);
+        assert_eq!(after.egress, "allowlist");
+        assert!(
+            !i.temp.join("clampd-evidence").exists(),
+            "no evidence bundle"
+        );
+        // Suspended, as an attack's refusal would, and in the evidence.
+        let env = l.env(&i, Some(after));
+        assert!(clampd_hook::run::suspended(
+            clampd_hook::protocol::Client::ClaudeCode,
+            "any",
+            &env
+        ));
+        let records = evidence::read(&l.state.join("evidence"), None).unwrap();
+        assert!(
+            records.iter().any(|r| r.kind == "containment"
+                && r.meta.get("actor").and_then(Value::as_str) == Some(FINALIZE_CALLER)),
+            "{records:?}"
+        );
+    }
 
     /// The dashboard drops `ci init`'s self-test decisions by this session id,
     /// as `finalize` does: the shared vectors carry it (clampd-control).

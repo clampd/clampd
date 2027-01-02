@@ -502,6 +502,119 @@ fn host_lists_match_by_suffix_or_exactly() {
     assert!(!run("exact", "a.drop.example"));
 }
 
+// ---------------------------------------------------------------- value lists (doc 16 N5)
+
+/// Whether `value` of `text[*]` equals a listed value, over these lists: an
+/// inline test that fails rejects the bundle, so compile tells.
+fn value_listed(lists: &[(&str, &str)], value: &str) -> Result<bool, String> {
+    let det = |expect: &str| {
+        format!(
+            "[[detector]]\nid = \"acme.aud\"\nversion = 1\ntitle = \"a\"\nfields = [\"text\"]\nlabels = [\"acme.aud\"]\nseverity = \"high\"\nconfidence = \"high\"\naccept_always_run = true\n  [[detector.match]]\n  value_in_list = \"acme.audiences\"\n  [[detector.test]]\n  expect = \"{expect}\"\n  facts = {{ \"text\" = \"{value}\" }}\n"
+        )
+    };
+    let run = |expect: &str| {
+        let d = det(expect);
+        let mut files = vec![("pack.toml", MANIFEST), ("detectors/d.toml", d.as_str())];
+        files.extend_from_slice(lists);
+        compile(&pack(&files))
+    };
+    match (run("match"), run("no_match")) {
+        (Ok(_), Err(_)) => Ok(true),
+        (Err(_), Ok(_)) => Ok(false),
+        (Err(e), Err(_)) => Err(format!("{e:?}")),
+        (Ok(_), Ok(_)) => Err("both".into()),
+    }
+}
+
+#[test]
+fn value_lists_match_exactly_and_merge_additions() {
+    let decl = "[[value_list]]\nid = \"acme.audiences\"\nvalues = [\"sts.amazonaws.com\"]\n";
+    let more = "[[value_list]]\nextends = \"acme.audiences\"\nvalues = [\"api://AzureADTokenExchange\", \"https://iam.example/p/1\"]\n";
+    let lists = [("lists/a_more.toml", more), ("lists/b.toml", decl)];
+    assert_eq!(value_listed(&lists, "sts.amazonaws.com"), Ok(true));
+    assert_eq!(value_listed(&lists, "api://AzureADTokenExchange"), Ok(true));
+    assert_eq!(value_listed(&lists, "https://iam.example/p/1"), Ok(true));
+    // Exact and case-sensitive: no prefix, suffix or case variant.
+    for v in [
+        "STS.amazonaws.com",
+        "sts.amazonaws.com.evil",
+        "x.sts.amazonaws.com",
+        "https://iam.example/p/1/",
+        "",
+    ] {
+        assert_eq!(value_listed(&lists, v), Ok(false), "{v:?}");
+    }
+    // A declaration may be empty; extensions fill it.
+    let empty = "[[value_list]]\nid = \"acme.audiences\"\nvalues = []\n";
+    assert_eq!(
+        value_listed(&[("lists/a.toml", empty)], "sts.amazonaws.com"),
+        Ok(false)
+    );
+    assert_eq!(
+        value_listed(
+            &[("lists/a.toml", empty), ("lists/b.toml", more)],
+            "api://AzureADTokenExchange"
+        ),
+        Ok(true)
+    );
+}
+
+#[test]
+fn value_list_errors() {
+    let det = "[[detector]]\nid = \"acme.aud\"\nversion = 1\ntitle = \"a\"\nfields = [\"text\"]\nlabels = [\"acme.aud\"]\nseverity = \"high\"\nconfidence = \"high\"\naccept_always_run = true\n  [[detector.match]]\n  value_in_list = \"acme.audiences\"\n";
+    let decl = "[[value_list]]\nid = \"acme.audiences\"\nvalues = [\"a\"]\n";
+    for (lists, want) in [
+        (vec![], "no value list \"acme.audiences\""),
+        (
+            vec![("lists/a.toml", decl), ("lists/b.toml", decl)],
+            "declared twice",
+        ),
+        (
+            vec![
+                ("lists/a.toml", decl),
+                (
+                    "lists/b.toml",
+                    "[[value_list]]\nextends = \"acme.nope\"\nvalues = [\"b\"]\n",
+                ),
+            ],
+            "which no pack declares",
+        ),
+        (
+            vec![
+                ("lists/a.toml", decl),
+                (
+                    "lists/b.toml",
+                    "[[value_list]]\nextends = \"acme.audiences\"\nvalues = []\n",
+                ),
+            ],
+            "values is empty",
+        ),
+        (
+            vec![(
+                "lists/a.toml",
+                "[[value_list]]\nid = \"acme.audiences\"\nvalues = [\" padded\"]\n",
+            )],
+            "is not a value",
+        ),
+        (
+            vec![(
+                "lists/a.toml",
+                "[[value_list]]\nid = \"acme.audiences\"\nvalues = [\"a\\tb\"]\n",
+            )],
+            "is not a value",
+        ),
+        (
+            vec![("lists/a.toml", "[[value_list]]\nvalues = [\"a\"]\n")],
+            "exactly one of id or extends",
+        ),
+    ] {
+        let mut files = vec![("pack.toml", MANIFEST), ("detectors/d.toml", det)];
+        files.extend(lists.iter().copied());
+        let e = errors(compile(&pack(&files)));
+        assert!(e.contains(want), "{lists:?}\n=> {e}");
+    }
+}
+
 // ---------------------------------------------------------------- name lists (doc 23 §15)
 
 const NAMES: &str = "[[name_list]]\nid = \"acme.popular\"\nnames = '''\n# top\nnpm:lodash\nnpm:@types/node\npypi:requests\nnpm:axios@1.14.1\nnpm:ms\n'''\n";

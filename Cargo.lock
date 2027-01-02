@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "clampd"
-version = "0.3.21"
+version = "0.3.22"
 dependencies = [
  "base64",
  "clampd-contracts",
@@ -465,15 +465,17 @@ dependencies = [
  "clampd-policy",
  "clampd-proxy",
  "clap",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
 name = "clampd-contracts"
-version = "0.3.21"
+version = "0.3.22"
 dependencies = [
  "base64",
  "hex",
@@ -487,7 +489,7 @@ dependencies = [
 
 [[package]]
 name = "clampd-engine"
-version = "0.3.21"
+version = "0.3.22"
 dependencies = [
  "aho-corasick",
  "base64",
@@ -510,7 +512,7 @@ dependencies = [
 
 [[package]]
 name = "clampd-evidence"
-version = "0.3.21"
+version = "0.3.22"
 dependencies = [
  "clampd-contracts",
  "hex",
@@ -521,7 +523,7 @@ dependencies = [
 
 [[package]]
 name = "clampd-hook"
-version = "0.3.21"
+version = "0.3.22"
 dependencies = [
  "clampd-contracts",
  "clampd-engine",
@@ -529,6 +531,7 @@ dependencies = [
  "clampd-policy",
  "getrandom 0.4.4",
  "hex",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",
@@ -539,7 +542,7 @@ dependencies = [
 
 [[package]]
 name = "clampd-local"
-version = "0.3.21"
+version = "0.3.22"
 dependencies = [
  "clampd-contracts",
  "clampd-engine",
@@ -555,7 +558,7 @@ dependencies = [
 
 [[package]]
 name = "clampd-mcp"
-version = "0.3.21"
+version = "0.3.22"
 dependencies = [
  "clampd-contracts",
  "clampd-hook",
@@ -564,11 +567,11 @@ dependencies = [
 
 [[package]]
 name = "clampd-packs"
-version = "0.3.21"
+version = "0.3.22"
 
 [[package]]
 name = "clampd-policy"
-version = "0.3.21"
+version = "0.3.22"
 dependencies = [
  "clampd-contracts",
  "clampd-engine",
@@ -584,14 +587,14 @@ dependencies = [
 
 [[package]]
 name = "clampd-ports"
-version = "0.3.21"
+version = "0.3.22"
 dependencies = [
  "clampd-contracts",
 ]
 
 [[package]]
 name = "clampd-proxy"
-version = "0.3.21"
+version = "0.3.22"
 dependencies = [
  "aho-corasick",
  "base64",

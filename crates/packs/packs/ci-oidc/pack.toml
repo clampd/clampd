@@ -1,0 +1,8 @@
+id = "clampd/ci-oidc"
+version = "0.3.22"
+min_engine = "0.3.22"   # value_list, refused_in_observe, oidc.request, oidc.audience
+status = "stable"
+description = "A CI run with network mode and `id-token: write` (doc 16 N5): the agent's step gets an identity token only as one GET for an audience the trusted .clampd/ names, and claude-code-action's own audience once. Loaded only then."
+
+[tiers]
+guard = ["oidc.refused"]

@@ -10,12 +10,14 @@ mod approve;
 mod audit;
 mod ci;
 mod ci_network;
+mod ci_step;
 mod containment;
 mod hook;
 mod install;
 mod mcp;
 mod policy;
 mod proxy;
+mod receipt;
 mod status;
 
 use std::io::Write as _;

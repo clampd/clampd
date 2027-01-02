@@ -76,6 +76,9 @@ fn reachable(desc: &Description, scopes: &[String]) -> BTreeSet<Fact> {
         Fact::NetSniMismatch,
         Fact::GithubRequest,
         Fact::NetName,
+        Fact::OidcRequest,
+        Fact::OidcAudience,
+        Fact::NetDashboard,
         Fact::ScriptState,
         Fact::CiNetwork,
     ]);

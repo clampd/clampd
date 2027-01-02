@@ -1,0 +1,22 @@
+# Audiences the agent's step may ask the job's OIDC token for, in a CI run
+# with network mode and `permissions: id-token: write` (doc 16 N5). Read only
+# by the ci-oidc pack, which such a run loads; the list is declared here,
+# empty, so a repository's extends of it compiles everywhere. Exact and
+# case-sensitive: the audience as GitHub reads it. A request without an
+# audience is refused (GitHub then issues `https://github.com/<owner>`, an
+# audience of its own).
+# Only the trusted .clampd/ (the base commit's) adds audiences:
+#   [[value_list]]
+#   extends = "clampd.ci_oidc_audiences"
+#   values = ["sts.amazonaws.com"]
+# An untrusted repository's extends of this list is dropped (it would loosen).
+# Not listed, yet allowed once per job: `claude-code-github-action`, which
+# claude-code-action trades for a Claude GitHub App token before Claude
+# starts (spike S24); a request for it after the agent's first call, or a
+# second one, is refused unless this list names it. The Clampd dashboard's
+# audience is refused whatever this list says: root's `ci finalize` asks for
+# it itself, for the receipt.
+
+[[value_list]]
+id = "clampd.ci_oidc_audiences"
+values = []

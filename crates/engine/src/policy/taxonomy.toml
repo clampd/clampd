@@ -40,6 +40,10 @@ id = "net.github"
 description = "A request to GitHub's own hosts, decrypted by the CI proxy (doc 16 §11)"
 
 [[class]]
+id = "net.oidc"
+description = "A request for the CI job's OIDC identity token, decrypted by the CI proxy (doc 16 N5)"
+
+[[class]]
 id = "net.resolve"
 description = "A DNS name a process looked up, seen by the job's resolver (doc 16)"
 

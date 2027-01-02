@@ -109,6 +109,8 @@ pub struct Finding {
     pub confidence: Confidence,
     /// Whether an exception may suppress it.
     pub exemptable: bool,
+    /// Whether its refusal stands in observe mode too.
+    pub refused_in_observe: bool,
     /// Matching locations, in fact order (at most [`MAX_HITS`]).
     pub hits: Vec<Hit>,
     /// More locations matched than were recorded.
@@ -182,6 +184,7 @@ struct Detector {
     severity: Severity,
     confidence: Confidence,
     exemptable: bool,
+    refused_in_observe: bool,
     /// Runs on the request, on the response. On both, its response side
     /// only records (doc 23 §19, OI-176).
     phases: (bool, bool),
@@ -461,6 +464,10 @@ fn entry_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
 /// Package lists by id, shared: a list can hold many thousand entries.
 pub type NameLists = BTreeMap<String, Arc<NameList>>;
 
+/// Value lists by id (`[[value_list]]`): exact, case-sensitive texts,
+/// sorted and unique.
+pub type ValueLists = BTreeMap<String, Vec<String>>;
+
 /// Compile options.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CompileOptions {
@@ -470,6 +477,8 @@ pub struct CompileOptions {
     pub host_lists: HostLists,
     /// Package lists `name_in_list` and `near_list` may name.
     pub name_lists: NameLists,
+    /// Value lists `value_in_list` may name.
+    pub value_lists: ValueLists,
     /// The sources' digest already passed a full compile with this engine
     /// (doc 10 §5.3, OI-46, OI-89): skip inline tests, and build regexes on
     /// first use instead of validating them all up front. The default does
@@ -491,6 +500,7 @@ pub fn compile_with(
     let lists = Lists {
         hosts: &options.host_lists,
         names: &options.name_lists,
+        values: &options.value_lists,
     };
     let result = compile_inner(sources, lists, options.verified)?;
     let warnings = crate::pack::enforce(options.strictness, result.warnings)?;
@@ -505,6 +515,7 @@ pub fn compile_with(
 pub(super) struct Lists<'a> {
     pub hosts: &'a HostLists,
     pub names: &'a NameLists,
+    pub values: &'a ValueLists,
 }
 
 /// What a redact or response detector's match block may hold: the
@@ -794,6 +805,7 @@ fn compile_detector(
         severity,
         confidence,
         exemptable: d.exemptable,
+        refused_in_observe: d.refused_in_observe,
         phases: (in_request, in_response),
         actions,
         programs: d
@@ -1200,6 +1212,7 @@ fn report<'f>(
         severity: d.severity,
         confidence: d.confidence,
         exemptable: d.exemptable,
+        refused_in_observe: d.refused_in_observe,
         hits: Vec::new(),
         hits_truncated: false,
     });

@@ -22,6 +22,8 @@ pub const FILE: &str = "ci-run.json";
 /// Root-owned files of `ci init --network` (doc 16 §10): the processes
 /// recorded before the agent, the proxy's pid and log, the sudoers backup.
 pub const SYSTEM_LIB: &str = "/var/lib/clampd";
+/// The tool of the CI proxy's DNS lookups (doc 16 §10.2).
+pub const RESOLVE_TOOL: &str = "ProxyResolve";
 
 /// What `ci init` recorded about the run. Every field is optional on read:
 /// a marker that is present but unreadable or malformed still means CI, so
@@ -99,13 +101,120 @@ pub struct CiRun {
     /// on purpose: nothing is suspended for them (doc 21 §16). Absent, or
     /// in a damaged marker, it is false.
     pub initializing: bool,
+    /// The host of `ACTIONS_ID_TOKEN_REQUEST_URL` at `ci init --network
+    /// --github` (doc 16 N5, spike S24): the proxy decrypts it and decides
+    /// each identity-token request. Empty: the job has no `id-token:
+    /// write`, and nothing about identity tokens changes.
+    pub oidc_host: String,
+    /// The runner's own `Runner.Worker` and `Runner.Listener`, found at
+    /// init among `ci init`'s ancestors: their connections to
+    /// [`CiRun::oidc_host`] are tunnelled, never decrypted.
+    pub runner: Vec<crate::procs::Proc>,
+    /// The workflow's Clampd dashboard (`--dashboard`, the action's
+    /// `dashboard` input), normalised as the receipt's audience (doc 29
+    /// §3.3); empty: no receipt is sent. See [`CiRun::dashboards`].
+    pub dashboard: String,
+    /// The sha256 of the evidence bundle's `manifest.json` the first `ci
+    /// finalize` built (the one a receipt vouches for); empty before it. A
+    /// second `ci finalize` checks the folder against it.
+    pub manifest: String,
+    /// The job resolver's search domains at `ci init --network`
+    /// (`resolvectl status`): a refused name looked up again with one of
+    /// them appended is the same lookup in the summary (spike S25).
+    pub search_domains: Vec<String>,
 }
 
 /// The pack a CI run adds with `egress: allowlist` (doc 16 §12.3).
 pub const EGRESS_PACK: &str = "ci-egress";
-
 /// At most this many `allow-hosts`.
 pub const MAX_ALLOW_HOSTS: usize = 200;
+
+/// The file the hook creates in the state folder when the agent's session
+/// starts, or at its first decided call of a CI job (after `ci init`,
+/// before `ci finalize`): from then on claude-code-action's one identity
+/// token is no longer allowed, and only a step started later may finalize
+/// (doc 16 N5). It holds the hook's start time in clock ticks since boot
+/// (the agent started no later). In network mode the folder is root's.
+pub const AGENT_STARTED: &str = "agent-started";
+
+/// Record that the agent started, once: written aside and linked in, so a
+/// reader never sees a half-written file and a second hook changes nothing.
+pub fn mark_agent_started(state_dir: &Path) {
+    let path = state_dir.join(AGENT_STARTED);
+    if path.exists() {
+        return;
+    }
+    let ticks = crate::procs::Table::system()
+        .own_start()
+        .map(|t| t.to_string())
+        .unwrap_or_default();
+    let aside = state_dir.join(format!(".{AGENT_STARTED}.{}", std::process::id()));
+    if fs::write(&aside, ticks).is_ok() {
+        let _ = fs::hard_link(&aside, &path);
+    }
+    let _ = fs::remove_file(&aside);
+}
+
+/// When the agent started (see [`AGENT_STARTED`]): `None` when it has not;
+/// a time that cannot be read is the latest possible, so no step counts as
+/// started after it.
+#[must_use]
+pub fn agent_started_at(state_dir: &Path) -> Option<u64> {
+    let text = fs::read_to_string(state_dir.join(AGENT_STARTED)).ok()?;
+    Some(text.trim().parse().unwrap_or(u64::MAX))
+}
+
+/// The pack a CI run with an OIDC token host adds (doc 16 N5).
+pub(crate) const OIDC_PACK: &str = "ci-oidc";
+
+/// The pack that keeps the dashboard from the job's user, before and after
+/// `ci finalize` (which sends the receipt as root).
+pub(crate) const DASHBOARD_PACK: &str = "ci-dashboard";
+
+/// Clampd's hosted dashboard, normalised ([`dashboard_url`]) as a receipt's
+/// audience (doc 29 §3.3, §6.4).
+pub(crate) const DEFAULT_DASHBOARD: &str = "https://api.clampd.dev";
+
+/// The rule for a dashboard URL (the `dashboard` input, the receipt's
+/// audience and address): an `https://` URL to a host name
+/// ([`crate::url::HttpsUrl`]), normalised with the host lowercased, port
+/// 443 dropped and no trailing slash. No query or percent escapes, and the
+/// path holds letters, digits and `-._~` only, with no `.` or `..`
+/// segments, so it cannot be read two ways.
+///
+/// # Errors
+/// Not such a URL.
+pub fn dashboard_url(given: &str) -> Result<String, String> {
+    let bad = |why: &str| format!("dashboard {given:?}: {why}");
+    let u = crate::url::HttpsUrl::parse(given.trim()).map_err(|e| bad(&e))?;
+    let path = u.path.trim_end_matches('/');
+    if path.split('/').skip(1).any(|seg| {
+        seg == "."
+            || seg == ".."
+            || !seg
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+    }) {
+        return Err(bad(
+            "no query or percent escapes; the path may hold letters, digits and -._~ only",
+        ));
+    }
+    let port = if u.port == 443 {
+        String::new()
+    } else {
+        format!(":{}", u.port)
+    };
+    Ok(format!("https://{}{port}{path}", u.host))
+}
+
+/// The host of a dashboard URL, when it is one ([`dashboard_url`]).
+#[must_use]
+pub fn dashboard_host(url: &str) -> Option<String> {
+    dashboard_url(url)
+        .ok()
+        .and_then(|u| crate::url::HttpsUrl::parse(&u).ok())
+        .map(|u| u.host)
+}
 
 /// A host for `allow-hosts`: a DNS name of two labels or more, lower case,
 /// with an optional leading `*.` (each entry also allows its subdomains).
@@ -128,6 +237,54 @@ pub fn allow_host(given: &str) -> Option<String> {
 }
 
 impl CiRun {
+    /// Whether the proxy decides this run's identity-token requests (doc 16
+    /// N5): network mode with GitHub's hosts, and a token host at init.
+    #[must_use]
+    pub fn oidc(&self) -> bool {
+        self.network && self.github && !self.oidc_host.is_empty()
+    }
+
+    /// The packs this run adds after the built-in ones, in order: with
+    /// `egress: allowlist` its pack and the workflow's hosts (doc 16
+    /// §12.3); with an OIDC token host the identity-token pack and the
+    /// dashboard's, before and after `ci finalize` (doc 16 N5).
+    #[must_use]
+    pub fn packs(&self) -> Vec<clampd_policy::load::Pack> {
+        let builtin = clampd_policy::load::Pack::builtin;
+        let mut out = Vec::new();
+        if self.allowlist() {
+            out.extend(builtin(EGRESS_PACK));
+            out.extend(self.allow_hosts_pack());
+        }
+        // The dashboard stays out of reach of the job's user after `ci
+        // finalize` too: root's `ci finalize` sends the receipt, and the
+        // proxy never sees root's connections (doc 16 N5).
+        if self.oidc() {
+            out.extend(builtin(OIDC_PACK));
+            out.extend(builtin(DASHBOARD_PACK));
+        }
+        out
+    }
+
+    /// The dashboards kept from the job's user (doc 16 N5): Clampd's hosted
+    /// one always, and the workflow's own.
+    #[must_use]
+    pub fn dashboards(&self) -> Vec<String> {
+        let mut out = vec![DEFAULT_DASHBOARD.to_owned()];
+        if let Some(d) = self.named_dashboard()
+            && !out.contains(&d)
+        {
+            out.push(d);
+        }
+        out
+    }
+
+    /// The dashboard the workflow named (normalised), if it named one.
+    #[must_use]
+    pub fn named_dashboard(&self) -> Option<String> {
+        dashboard_url(&self.dashboard).ok()
+    }
+
     /// Whether this run's connections reach only listed hosts.
     #[must_use]
     pub fn allowlist(&self) -> bool {
@@ -136,7 +293,7 @@ impl CiRun {
 
     /// The `allow-hosts` as a pack that extends the allowlist, if any.
     #[must_use]
-    pub fn allow_hosts_pack(&self) -> Option<clampd_policy::load::Pack> {
+    fn allow_hosts_pack(&self) -> Option<clampd_policy::load::Pack> {
         if self.allow_hosts.is_empty() {
             return None;
         }
@@ -495,6 +652,28 @@ fn toml_str(s: &str) -> String {
 }
 
 /// Markdown for one line of a table cell: no pipes, no newlines, no HTML.
+/// A lookup's call (`https://<name>/`) without a search domain the job's
+/// resolver appended to `<name>`: the name as it was asked.
+fn as_asked(call: &str, domains: &[String]) -> String {
+    let Ok(u) = crate::url::HttpsUrl::parse(call) else {
+        return call.to_owned();
+    };
+    let Some(name) = domains.iter().find_map(|d| {
+        u.host
+            .strip_suffix(d.to_ascii_lowercase().as_str())
+            .and_then(|n| n.strip_suffix('.'))
+            .filter(|n| !n.is_empty())
+    }) else {
+        return call.to_owned();
+    };
+    let port = if u.port == 443 {
+        String::new()
+    } else {
+        format!(":{}", u.port)
+    };
+    format!("https://{name}{port}{}", u.path)
+}
+
 fn cell(s: &str) -> String {
     s.chars()
         .take(160)
@@ -571,7 +750,12 @@ pub fn markdown(
         // otherwise bury the agent's stops (ci-demo run 52256336216).
         let mut rows: Vec<(bool, &str, String, String, usize)> = Vec::new();
         for s in &report.stops {
-            let call = cell(s.summary.as_deref().unwrap_or("(erased)"));
+            let shown = s.summary.as_deref().unwrap_or("(erased)");
+            let call = cell(&if s.tool == RESOLVE_TOOL {
+                as_asked(shown, &run.search_domains)
+            } else {
+                shown.to_owned()
+            });
             let why = cell(&s.why());
             // One row per call as shown; blocked if any of them was.
             match rows
@@ -850,6 +1034,64 @@ mod tests {
         assert_eq!(m.matches("[[exception]]").count(), 1, "{m}");
     }
 
+    /// S25: after a suspension each refused name was also looked up with
+    /// the runner's search domain appended; both are one row.
+    #[test]
+    fn a_name_and_its_search_domain_form_are_one_row() {
+        let mut r = Report::default();
+        let lookup = |name: &str| {
+            let mut s = stop(&["containment.suspend"]);
+            s.insert("tool".into(), json!(RESOLVE_TOOL));
+            (s, json!({"summary": format!("https://{name}/")}))
+        };
+        let domain = "abc123.phxx.internal.cloudapp.net";
+        for name in [
+            "api.github.com".to_owned(),
+            format!("api.github.com.{domain}"),
+            format!("api.github.com.{}", domain.to_ascii_uppercase()),
+            "other.example".to_owned(),
+        ] {
+            let (s, body) = lookup(&name);
+            r.add(&s, Some(&body));
+        }
+        // Another tool's host is shown as it is.
+        r.add(
+            &stop(&["containment.suspend"]),
+            Some(&json!({"summary": format!("https://api.github.com.{domain}/")})),
+        );
+        let run = CiRun {
+            search_domains: vec![domain.into()],
+            ..CiRun::default()
+        };
+        let m = markdown(&run, &r, "intact", "", "2027-01-02", "2027-02-01");
+        assert!(
+            m.contains("| ProxyResolve | https://api.github.com/ (3 times) |"),
+            "{m}"
+        );
+        assert!(
+            m.contains("| ProxyResolve | https://other.example/ |"),
+            "{m}"
+        );
+        assert!(
+            m.contains(&format!("| Read | https://api.github.com.{domain}/ |")),
+            "{m}"
+        );
+        assert_eq!(m.matches("| ProxyResolve |").count(), 2, "{m}");
+        // Only a whole label: no domain is not stripped, nor the name itself.
+        assert_eq!(
+            as_asked("https://xcloudapp.net/", &["cloudapp.net".into()]),
+            "https://xcloudapp.net/"
+        );
+        assert_eq!(
+            as_asked("https://cloudapp.net/", &["cloudapp.net".into()]),
+            "https://cloudapp.net/"
+        );
+        assert_eq!(
+            as_asked("https://a.b.cloudapp.net:8443/x", &["cloudapp.net".into()]),
+            "https://a.b:8443/x"
+        );
+    }
+
     #[test]
     fn the_first_existing_marker_wins() {
         let dir = tempfile::tempdir().unwrap();
@@ -861,5 +1103,58 @@ mod tests {
         );
         fs::write(&a, r#"{"repository":"o/a","run_id":"1"}"#).unwrap();
         assert_eq!(CiRun::load(&[a, b]).unwrap().repository, "o/a");
+    }
+
+    fn ids(run: &CiRun) -> Vec<String> {
+        run.packs().into_iter().map(|p| p.id).collect()
+    }
+
+    #[test]
+    fn the_oidc_packs_follow_the_marker() {
+        let mut run = CiRun {
+            network: true,
+            github: true,
+            ..CiRun::default()
+        };
+        // No token host: nothing changes.
+        assert!(!run.oidc());
+        assert!(ids(&run).is_empty());
+        run.oidc_host = "pipelines.actions.githubusercontent.com".into();
+        assert!(run.oidc());
+        assert_eq!(ids(&run), ["clampd/ci-oidc", "clampd/ci-dashboard"]);
+        // After finalize too: only root's `ci finalize` sends the receipt.
+        run.finalized = true;
+        assert_eq!(ids(&run), ["clampd/ci-oidc", "clampd/ci-dashboard"]);
+        // Without --github the token host is not decrypted, so not decided.
+        run.github = false;
+        assert!(!run.oidc());
+        run.github = true;
+        run.egress = "allowlist".into();
+        run.allow_hosts = vec!["crates.io".into()];
+        assert_eq!(
+            ids(&run),
+            [
+                "clampd/ci-egress",
+                "workflow/allow-hosts",
+                "clampd/ci-oidc",
+                "clampd/ci-dashboard"
+            ]
+        );
+    }
+
+    #[test]
+    fn every_dashboard_is_named_once() {
+        let mut run = CiRun::default();
+        assert_eq!(run.dashboards(), [DEFAULT_DASHBOARD]);
+        run.dashboard = "https://api.clampd.dev".into();
+        assert_eq!(run.dashboards(), [DEFAULT_DASHBOARD]);
+        run.dashboard = "https://d.example.com".into();
+        assert_eq!(
+            run.dashboards(),
+            [DEFAULT_DASHBOARD, "https://d.example.com"]
+        );
+        // A marker holding a bad value adds nothing.
+        run.dashboard = "nonsense".into();
+        assert_eq!(run.dashboards(), [DEFAULT_DASHBOARD]);
     }
 }

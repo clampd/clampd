@@ -20,7 +20,12 @@ use crate::dns::{self, Bad, Query};
 use crate::relay::Checks;
 
 /// The tool name the baseline maps to `net.resolve`.
-pub const TOOL: &str = "ProxyResolve";
+pub const TOOL: &str = clampd_hook::ci::RESOLVE_TOOL;
+
+/// Why a lookup was answered undecided: GitHub's own name in a suspended
+/// job.
+pub const SUSPENDED_GITHUB: &str =
+    "dns: GitHub's own name, answered in a suspended job for the runner";
 
 /// Names remembered for one job; past this, new names are not remembered
 /// (and their connections fail the name check: closed, not open).
@@ -30,10 +35,13 @@ const MAX_IPS: usize = 256;
 /// The largest DNS message read (UDP from a client, either way over TCP).
 const MAX_MESSAGE: usize = 65_535;
 
-/// What this resolver answered, for the job: name → every IP it gave.
+/// What this resolver answered, for the job: name → every IP it gave; and
+/// the names the proxy resolves itself ([`Resolver::pin`]), each with its
+/// latest answer only.
 #[derive(Debug, Default)]
 pub struct Resolved {
     names: Mutex<HashMap<String, HashSet<IpAddr>>>,
+    pinned: Mutex<HashMap<String, HashSet<IpAddr>>>,
 }
 
 impl Resolved {
@@ -57,28 +65,58 @@ impl Resolved {
         }
     }
 
-    /// Whether this resolver gave `ip` for `name`. A name that is itself
-    /// this IP (a ClientHello naming an address) also counts.
+    /// `name`'s addresses are now exactly `ips` (the proxy's own lookup):
+    /// an address it no longer gives is no longer the name's. An empty
+    /// answer keeps the last one.
+    pub fn pin(&self, name: &str, ips: &[IpAddr]) {
+        if ips.is_empty() {
+            return;
+        }
+        if let Ok(mut pinned) = self.pinned.lock() {
+            pinned.insert(
+                name.to_owned(),
+                ips.iter().take(MAX_IPS).map(|ip| canonical(*ip)).collect(),
+            );
+        }
+    }
+
+    /// Whether this resolver gave `ip` for `name`, or `name` is pinned to
+    /// it. A name that is itself this IP (a ClientHello naming an address)
+    /// also counts.
     #[must_use]
     pub fn gave(&self, name: &str, ip: IpAddr) -> bool {
         let ip = canonical(ip);
         if name.parse::<IpAddr>().is_ok_and(|n| canonical(n) == ip) {
             return true;
         }
-        self.names
-            .lock()
-            .is_ok_and(|n| n.get(name).is_some_and(|s| s.contains(&ip)))
+        self.gave_any(&[name], ip)
     }
 
-    /// Whether this resolver gave `ip` for any of `names`: is this address
-    /// one of GitHub's, as this job resolved them (doc 16 §11.3).
+    /// Whether this resolver gave `ip` for any of `names`, or one is pinned
+    /// to it: is this address one of GitHub's, as this job resolved them
+    /// (doc 16 §11.3).
     #[must_use]
     pub fn gave_any(&self, names: &[&str], ip: IpAddr) -> bool {
         let ip = canonical(ip);
+        let has = |m: &Mutex<HashMap<String, HashSet<IpAddr>>>| {
+            m.lock().is_ok_and(|n| {
+                names
+                    .iter()
+                    .any(|name| n.get(*name).is_some_and(|s| s.contains(&ip)))
+            })
+        };
+        has(&self.names) || has(&self.pinned)
+    }
+
+    /// Whether the job resolved `ip` for a name other than `except`: an
+    /// allowed host that shares the address (a CDN's, say).
+    #[must_use]
+    pub fn shared(&self, ip: IpAddr, except: &[String]) -> bool {
+        let ip = canonical(ip);
         self.names.lock().is_ok_and(|n| {
-            names
-                .iter()
-                .any(|name| n.get(*name).is_some_and(|s| s.contains(&ip)))
+            n.iter().any(|(name, ips)| {
+                ips.contains(&ip) && !except.iter().any(|e| e.eq_ignore_ascii_case(name))
+            })
         })
     }
 
@@ -265,12 +303,31 @@ impl Resolver {
                 return dns::refused_bare(packet);
             }
         };
+        // GitHub's own names stay answered in a suspended job: the runner's
+        // lookups come through the system resolver like the agent's, so
+        // they cannot be told apart, and the runner must still reach GitHub
+        // (S25 run 3). The agent's connections to them are still refused.
+        let c = Arc::clone(checks);
+        let runners = crate::runner::is_github_own(&q.name)
+            && tokio::task::spawn_blocking(move || c.suspended())
+                .await
+                .unwrap_or(false);
+        if runners {
+            checks.passed(
+                &crate::connect::Connection {
+                    name: Some(q.name.clone()),
+                    dest: self.upstream,
+                },
+                SUSPENDED_GITHUB,
+            );
+        }
         let call = to_call(&q, &self.session, self.cwd.as_deref());
         let c = Arc::clone(checks);
-        let allowed = matches!(
-            tokio::task::spawn_blocking(move || c.decide(&call)).await,
-            Ok(Answer::Allow)
-        );
+        let allowed = runners
+            || matches!(
+                tokio::task::spawn_blocking(move || c.decide(&call)).await,
+                Ok(Answer::Allow)
+            );
         if !allowed {
             return Some(dns::refused(packet, &q));
         }
@@ -299,6 +356,33 @@ impl Resolver {
                 ));
                 Some(dns::servfail(packet, &q))
             }
+        }
+    }
+
+    /// Ask the upstream for `names`' addresses (A and AAAA) and pin each
+    /// name to them ([`Resolved::pin`]), as the proxy's own lookups, never
+    /// decided as the job's: a connection to them is then known for what it
+    /// is even when the job never asked for the name (doc 16 N5). A name
+    /// that does not resolve now keeps its last addresses and is tried
+    /// again next time.
+    pub async fn pin(&self, names: &[String]) {
+        for (n, name) in names.iter().enumerate() {
+            let mut ips = Vec::new();
+            for qtype in [1u16, 28] {
+                let id = u16::try_from(n)
+                    .unwrap_or(0)
+                    .wrapping_mul(2)
+                    .wrapping_add(qtype)
+                    ^ 0x5a5a;
+                let Some(packet) = dns::question(id, name, qtype) else {
+                    continue;
+                };
+                let Ok(q) = dns::query(&packet) else { continue };
+                if let Some((_, a)) = self.forward(&packet, &q, false).await {
+                    ips.extend(a.ips);
+                }
+            }
+            self.resolved.pin(&name.to_ascii_lowercase(), &ips);
         }
     }
 
@@ -374,7 +458,9 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         deny: Vec<&'static str>,
+        suspended: bool,
         calls: Mutex<Vec<HookCall>>,
+        passed: Mutex<Vec<String>>,
     }
 
     impl Checks for Fake {
@@ -389,6 +475,12 @@ mod tests {
         }
         fn closed(&self, _: &Connection, _: &Closed) {}
         fn failed(&self, _: Option<&Connection>, _: &str) {}
+        fn suspended(&self) -> bool {
+            self.suspended
+        }
+        fn passed(&self, conn: &Connection, _: &str) {
+            self.passed.lock().unwrap().push(conn.name.clone().unwrap());
+        }
     }
 
     /// A UDP socket and a TCP listener on the same free port. The port the
@@ -458,6 +550,31 @@ mod tests {
         buf
     }
 
+    /// S25 run 3: in a suspended job (every decision refuses), GitHub's own
+    /// names are still answered, undecided and recorded, for the runner;
+    /// any other name is refused.
+    #[tokio::test]
+    async fn a_suspended_job_still_resolves_githubs_own_names() {
+        let fake = Arc::new(Fake {
+            deny: vec![""],
+            suspended: true,
+            ..Fake::default()
+        });
+        let (at, _, seen) = resolver(Arc::clone(&fake)).await;
+        let own = "results-receiver.actions.githubusercontent.com";
+        let reply = udp_ask(at, &ask(5, own, 1)).await;
+        assert_eq!(reply[3] & 0x0f, 0, "answered");
+        let reply = udp_ask(at, &ask(6, "drop.example", 1)).await;
+        assert_eq!(reply[3] & 0x0f, 5, "REFUSED");
+        assert_eq!(*seen.lock().unwrap(), 1);
+        assert_eq!(*fake.passed.lock().unwrap(), [own]);
+        assert_eq!(
+            fake.calls.lock().unwrap().len(),
+            1,
+            "only the other decided"
+        );
+    }
+
     #[tokio::test]
     async fn an_allowed_name_is_answered_and_remembered() {
         let fake = Arc::new(Fake::default());
@@ -477,6 +594,39 @@ mod tests {
         assert_eq!(calls[0].client, Client::Proxy);
         assert_eq!(calls[0].args["url"], "https://api.github.com/");
         assert_eq!(calls[0].args["type"], "A");
+    }
+
+    #[tokio::test]
+    async fn pinned_names_are_asked_upstream_and_never_decided() {
+        let (up, seen) = upstream().await;
+        let resolved = Arc::new(Resolved::default());
+        let r = Resolver::new("s".into(), None, up, Arc::clone(&resolved));
+        r.pin(&["T.Actions.example".into(), "bad..name".into()])
+            .await;
+        assert!(resolved.gave("t.actions.example", "192.0.2.7".parse().unwrap()));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            2,
+            "A and AAAA, and nothing for a bad name"
+        );
+    }
+
+    #[test]
+    fn a_pinned_name_has_its_latest_addresses_only() {
+        let r = Resolved::default();
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        r.pin("d.example", &[ip("192.0.2.1"), ip("192.0.2.2")]);
+        r.pin("d.example", &[ip("192.0.2.3")]);
+        assert!(!r.gave("d.example", ip("192.0.2.1")));
+        assert!(r.gave("d.example", ip("192.0.2.3")));
+        r.pin("d.example", &[]);
+        assert!(r.gave("d.example", ip("192.0.2.3")));
+        // What the job resolved is kept apart: a host sharing the address.
+        assert!(!r.shared(ip("192.0.2.3"), &["d.example".into()]));
+        r.remember("cdn.example", &[ip("192.0.2.3")]);
+        r.remember("d.example", &[ip("192.0.2.4")]);
+        assert!(r.shared(ip("192.0.2.3"), &["d.example".into()]));
+        assert!(!r.shared(ip("192.0.2.4"), &["D.example".into()]));
     }
 
     #[tokio::test]

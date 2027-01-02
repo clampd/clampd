@@ -1,0 +1,9 @@
+id = "clampd/ci-dashboard"
+version = "0.3.22"
+min_engine = "0.3.22"   # refused_in_observe, oidc.request, net.dashboard
+status = "stable"
+description = "A CI run with network mode and `id-token: write` (doc 16 N5): no process of the job's user can ask for a token for the Clampd dashboard's audience or reach the dashboard, so only root's `ci finalize` sends the receipt. An attempt is an attack and suspends the job. Loaded only then."
+
+# Block tier: refused in every mode, and an attack (doc 21 §4).
+[tiers]
+block = ["ci.dashboard"]

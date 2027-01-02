@@ -248,6 +248,10 @@ pub fn run(client: Client, input: &[u8], env: &Env) -> Rendered {
         // Masking runs only the redact detectors (doc 12 §6, OI-83).
         Ok(Parsed::Output(o)) => return crate::redact::output(&o, env, managed),
         Ok(Parsed::Prompt(p)) => return crate::redact::prompt(&p, env, managed),
+        Ok(Parsed::SessionStart) => {
+            mark_agent_started(None, env);
+            return protocol::render(client, &Answer::Allow);
+        }
         Ok(Parsed::NotADecision) => return protocol::render(client, &Answer::Allow),
         Err(why) => {
             let local = Local::open(env, managed, &mut fails);
@@ -609,19 +613,16 @@ pub(crate) fn engine_for(
         }
         // A CI run adds the CI pack after the baseline (doc 11 §10).
         let mut policy: Policy = workspace::policy(cand, env.ci.is_some());
-        // `egress: allowlist` (doc 16 §12.3): its rule, and the workflow's
-        // hosts, after the built-in packs.
-        if let Some(run) = env.ci.as_ref().filter(|r| r.allowlist()) {
+        // What the run's marker adds (`egress: allowlist`, identity tokens,
+        // doc 16 §12.3 and N5), after the built-in packs.
+        if let Some(run) = env.ci.as_ref() {
             let at = policy
                 .packs
                 .iter()
                 .take_while(|p| p.origin == "built-in")
                 .count();
-            if let Some(p) = clampd_policy::load::Pack::builtin(crate::ci::EGRESS_PACK) {
-                policy.packs.insert(at, p);
-            }
-            if let Some(p) = run.allow_hosts_pack() {
-                policy.packs.insert((at + 1).min(policy.packs.len()), p);
+            for (k, p) in run.packs().into_iter().enumerate() {
+                policy.packs.insert(at + k, p);
             }
         }
         let declared = policy.mode();
@@ -1103,6 +1104,69 @@ fn internal_error(tool: &str) -> Answer {
     ))
 }
 
+/// The agent's session start or first call in a CI job, not `ci init`'s
+/// self-test, a step after finalize, or the proxy's own calls (`client`
+/// `None`: a session start): recorded before anything is decided (doc 16
+/// N5).
+fn mark_agent_started(client: Option<Client>, env: &Env) {
+    if client != Some(Client::Proxy)
+        && env
+            .ci
+            .as_ref()
+            .is_some_and(|r| !r.initializing && !r.finalized)
+    {
+        crate::ci::mark_agent_started(&env.state_dir);
+    }
+}
+
+/// Suspend `scope` and record it in the evidence (doc 21 §4); `None`
+/// without a state database.
+fn write_suspension(
+    local: &mut Local,
+    scope: &str,
+    actor: &str,
+    reason: &str,
+    client: Option<&str>,
+    now: i64,
+) -> Option<Result<u64, StoreError>> {
+    let written = local
+        .store
+        .as_mut()
+        .map(|s| s.suspend(scope, actor, reason, client, now));
+    if let Some(Ok(epoch)) = &written {
+        let mut m = Map::new();
+        m.insert("scope".into(), json!(scope));
+        m.insert("level".into(), json!("suspend"));
+        m.insert("actor".into(), json!(actor));
+        m.insert("reason".into(), json!(reason));
+        m.insert("epoch".into(), json!(epoch));
+        local.append(Kind::Containment, now, m, b"");
+    }
+    written
+}
+
+/// A CI run attempt's suspension scope.
+fn run_scope(run: &crate::ci::CiRun) -> String {
+    format!("ci:{}", run.run_ref())
+}
+
+/// Suspend this CI run attempt outside a tool call, as an attack rule's
+/// refusal would (doc 21 §4): `ci finalize` called by anything but the
+/// workflow's own step (doc 16 N5). `actor` names the rule.
+///
+/// # Errors
+/// Not a CI run, or the suspension could not be written.
+pub fn suspend_ci_run(env: &Env, actor: &str, reason: &str) -> Result<u64, String> {
+    let scope = run_scope(env.ci.as_ref().ok_or("not a CI run")?);
+    let mut fails = Vec::new();
+    let mut local = Local::open(env, user_mode_is_managed(&env.config_dir), &mut fails);
+    match write_suspension(&mut local, &scope, actor, reason, Some("clampd"), env.now) {
+        Some(Ok(epoch)) => Ok(epoch),
+        Some(Err(e)) => Err(e.to_string()),
+        None => Err("no state database".into()),
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 /// The scope a call's suspension is read and written under (doc 21 §4,
 /// §8): in CI the run attempt, shared by the proxy and every agent session
@@ -1113,9 +1177,7 @@ fn internal_error(tool: &str) -> Answer {
 fn containment_scope(session: &str, env: &Env) -> Option<String> {
     match &env.ci {
         Some(run) if run.finalized || run.initializing => None,
-        Some(run) if !run.repository.is_empty() && !run.run_id.is_empty() => {
-            Some(format!("ci:{}", run.run_ref()))
-        }
+        Some(run) if !run.repository.is_empty() && !run.run_id.is_empty() => Some(run_scope(run)),
         _ => Some(session.to_owned()),
     }
 }
@@ -1256,6 +1318,7 @@ fn decide_call(
     if managed && local.store.is_none() {
         return finish(local, fails, &internal_error(&call.tool));
     }
+    mark_agent_started(Some(client), env);
 
     // Suspended (doc 21 §8)? Read before the replay cache: an answer
     // remembered from before a suspension or resume is never given again.
@@ -1372,7 +1435,11 @@ fn decide_call(
         // is the user's explicit stop (doc 21 §8).
         let approval = if halted.is_some() {
             Approval::NotHeld
-        } else if decided.decision.mode == EnforceMode::Observe && verdict != Verdict::Allow {
+        } else if decided.decision.mode == EnforceMode::Observe
+            && verdict != Verdict::Allow
+            && !decided.refused_in_observe
+        {
+            // A rule marked `refused_in_observe` is refused all the same.
             Approval::Observed
         } else if verdict == Verdict::Hold && env.ci.is_some() {
             Approval::Ci
@@ -1491,19 +1558,10 @@ fn decide_call(
         match (decision.mode, scope.as_deref()) {
             (EnforceMode::Enforce, Some(sc)) => {
                 let reason = format!("after the {} call it refused", call.tool);
-                let written = local
-                    .store
-                    .as_mut()
-                    .map(|s| s.suspend(sc, &trigger, &reason, Some(client.name()), env.now));
+                let written =
+                    write_suspension(local, sc, &trigger, &reason, Some(client.name()), env.now);
                 match written {
                     Some(Ok(epoch)) => {
-                        let mut m = Map::new();
-                        m.insert("scope".into(), json!(sc));
-                        m.insert("level".into(), json!("suspend"));
-                        m.insert("actor".into(), json!(trigger));
-                        m.insert("reason".into(), json!(reason));
-                        m.insert("epoch".into(), json!(epoch));
-                        local.append(Kind::Containment, env.now, m, b"");
                         halted = Some(Halted {
                             scope: sc.to_owned(),
                             actor: trigger,

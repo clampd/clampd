@@ -226,6 +226,10 @@ fn a_reviewed_base_exception_applies_and_the_run_is_summarized() {
     assert!(text(&o).contains("trusted, as on "), "{}", text(&o));
     let settings = fs::read_to_string(j.home.join(".claude/settings.json")).unwrap();
     assert!(settings.contains("hook claude-code"), "{settings}");
+    assert!(
+        settings.contains("\"SessionStart\""),
+        "ci init marks the agent started: {settings}"
+    );
 
     let aws = format!("{}/.aws/credentials", j.home.display());
     assert_eq!(read(&j, "s1", &aws), "", "allowed by the base exception");
@@ -429,4 +433,91 @@ fn credentials_reach_the_trusted_fetch_without_network_mode() {
         run.contains("\"github\": false") && !run.contains("t0ken"),
         "{run}"
     );
+}
+
+/// Doc 16 N5: `--dashboard` is checked before anything else and recorded;
+/// `ci finalize` sends the receipt itself and says what became of it (here:
+/// no `id-token: write`).
+#[test]
+fn finalize_sends_the_receipt_to_the_dashboard_init_recorded() {
+    let j = job(false);
+    let o = clampd(
+        &j,
+        &["ci", "init", "--dashboard", "http://d.example.com"],
+        &[],
+    );
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(text(&o).contains("not an https:// URL"), "{}", text(&o));
+    assert!(!j.home.join(".clampd/ci-run.json").exists());
+
+    let o = clampd(
+        &j,
+        &["ci", "init", "--dashboard", "https://D.example.com/"],
+        &[],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let marker = j.home.join(".clampd/ci-run.json");
+    let run: serde_json::Value = serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
+    assert_eq!(run["dashboard"], "https://d.example.com");
+    let o = clampd(&j, &["ci", "finalize"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let output = fs::read_to_string(&j.output).unwrap();
+    assert!(
+        output.contains("receipt=not sent: the job needs permissions: id-token: write\n"),
+        "{output}"
+    );
+    let summary = fs::read_to_string(&j.summary).unwrap();
+    assert!(
+        summary.contains("Receipt to d.example.com not sent"),
+        "{summary}"
+    );
+}
+
+/// Doc 16 N5: a second `ci finalize` keeps the first bundle, and trusts the
+/// job user's folder only while its manifest is the one recorded.
+#[test]
+fn a_second_finalize_keeps_the_first_bundle_and_checks_it() {
+    let j = job(false);
+    let o = clampd(&j, &["ci", "init"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let o = clampd(&j, &["ci", "finalize"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let manifest = j.temp.join("clampd-evidence/manifest.json");
+    let first = fs::read(&manifest).unwrap();
+    let run: serde_json::Value =
+        serde_json::from_slice(&fs::read(j.home.join(".clampd/ci-run.json")).unwrap()).unwrap();
+    assert_eq!(run["manifest"], clampd_hook::install::hash(&first));
+    let o = clampd(&j, &["ci", "finalize"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_eq!(fs::read(&manifest).unwrap(), first, "not rebuilt");
+    assert!(
+        !fs::read_to_string(&j.output)
+            .unwrap()
+            .contains("evidence=untrusted")
+    );
+    fs::write(&manifest, b"{\"forged\": true}").unwrap();
+    let o = clampd(&j, &["ci", "finalize"], &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let output = fs::read_to_string(&j.output).unwrap();
+    assert!(
+        output.contains("evidence=untrusted: manifest.json changed since the first ci finalize"),
+        "{output}"
+    );
+    assert!(
+        fs::read_to_string(&j.summary)
+            .unwrap()
+            .contains("not the first `ci finalize`'s")
+    );
+    #[cfg(unix)]
+    {
+        fs::remove_file(&manifest).unwrap();
+        std::os::unix::fs::symlink(j.home.join(".clampd/ci-run.json"), &manifest).unwrap();
+        let o = clampd(&j, &["ci", "finalize"], &[]);
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        assert!(
+            fs::read_to_string(&j.output)
+                .unwrap()
+                .contains("evidence=untrusted: ")
+        );
+    }
 }

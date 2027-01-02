@@ -30,6 +30,9 @@ pub struct Closed {
     pub bytes_in: u64,
     /// How long it was open.
     pub ms: u64,
+    /// The runner's own, to GitHub: tunnelled undecided
+    /// ([`crate::runner`]).
+    pub runner: bool,
 }
 
 fn url_for(host: &str, port: u16) -> String {

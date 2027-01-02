@@ -289,6 +289,7 @@ impl Bundle {
             store: lists,
             hosts: host_lists,
             names: name_lists,
+            values: value_lists,
         } = parsed;
         let detectors = detect::compile_with(
             &sources.detectors,
@@ -296,6 +297,7 @@ impl Bundle {
                 strictness,
                 host_lists,
                 name_lists,
+                value_lists,
                 verified,
             },
         )

@@ -29,6 +29,10 @@ pub(super) struct DetectorSpec {
     pub confidence: String,
     #[serde(default = "yes")]
     pub exemptable: bool,
+    /// Its refusal stands in observe mode too (doc 16 N5): for rules whose
+    /// call, once let through, cannot be taken back.
+    #[serde(default)]
+    pub refused_in_observe: bool,
     #[serde(default)]
     pub unicode: bool,
     #[serde(default)]
@@ -137,6 +141,9 @@ pub(super) struct Conditions {
     /// A `[[name_list]]` id: the name is one edit from a listed name and
     /// not listed itself (doc 23 §15).
     pub near_list: Option<String>,
+    /// A `[[value_list]]` id: the field equals a listed value exactly
+    /// (case-sensitive).
+    pub value_in_list: Option<String>,
     pub num_gt: Option<i64>,
     pub num_lt: Option<i64>,
     pub entropy_gt: Option<f64>,

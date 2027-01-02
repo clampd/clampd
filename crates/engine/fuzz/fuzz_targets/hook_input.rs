@@ -77,6 +77,11 @@ fuzz_target!(|data: &[u8]| {
             }
             assert_eq!(r.exit, 0);
         }
+        // Claude Code's session start: nothing to decide (doc 16 N5).
+        Ok(Parsed::SessionStart) => {
+            let v: Value = serde_json::from_slice(data).expect("parsed input is JSON");
+            assert_eq!(v["hook_event_name"], "SessionStart");
+        }
         Ok(Parsed::NotADecision) => {
             let v: Value = serde_json::from_slice(data).expect("parsed input is JSON");
             if client == Client::ClaudeCode && v.get("cursor_version").is_none() {

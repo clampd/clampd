@@ -17,10 +17,13 @@ pub mod guard;
 pub mod ids;
 pub mod install;
 pub mod mcp_config;
+pub mod procs;
 pub mod protocol;
 pub mod redact;
+pub mod regular;
 pub mod run;
 pub mod scripts;
+pub mod url;
 pub mod workspace;
 
 pub use protocol::{Client, Rendered};
