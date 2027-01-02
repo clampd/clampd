@@ -55,6 +55,11 @@ pub struct Decided {
     /// same call again (doc 24). A hold from posture, coverage, containment
     /// or any other guardrail is never refused first.
     pub refuse_first: bool,
+    /// A refusal that stands in observe mode too: a detector marked
+    /// `refused_in_observe` found something in a call that is not allowed
+    /// (doc 16 N5). Only the refusal: a suspension it proposes is recorded
+    /// as any other in observe mode.
+    pub refused_in_observe: bool,
 }
 
 /// An exception the user may write for a held call.
@@ -214,6 +219,7 @@ impl Engine {
                 trace,
                 remember: Vec::new(),
                 refuse_first: false,
+                refused_in_observe: false,
             };
         }
 
@@ -641,11 +647,14 @@ impl Engine {
         if decision.verdict != Verdict::Hold && !tier_deny_only {
             remember.clear();
         }
+        let refused_in_observe = decision.verdict.effective() != Verdict::Allow
+            && detection.findings.iter().any(|f| f.refused_in_observe);
         Decided {
             decision,
             trace,
             remember,
             refuse_first,
+            refused_in_observe,
         }
     }
 }

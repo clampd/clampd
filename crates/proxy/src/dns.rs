@@ -252,6 +252,26 @@ fn read_name(packet: &[u8], at: &mut usize) -> Option<String> {
     Some(name)
 }
 
+/// A recursive query for `name` of type `qtype` (class IN), with an EDNS
+/// record; `None` for a name that is not one.
+#[must_use]
+pub(crate) fn question(id: u16, name: &str, qtype: u16) -> Option<Vec<u8>> {
+    let mut p = id.to_be_bytes().to_vec();
+    p.extend([0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 1]);
+    for l in name.trim_end_matches('.').split('.') {
+        let len = u8::try_from(l.len())
+            .ok()
+            .filter(|n| (1..=63).contains(n))?;
+        p.push(len);
+        p.extend(l.as_bytes());
+    }
+    p.push(0);
+    p.extend(qtype.to_be_bytes());
+    p.extend([0, 1]);
+    p.extend([0, 0, 41, 4, 0xd0, 0, 0, 0, 0, 0, 0]); // OPT
+    Some(p)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -259,17 +279,7 @@ pub(crate) mod tests {
     /// A query for `name` of type `qtype`, with an EDNS record as
     /// `systemd-resolved` sends one.
     pub(crate) fn ask(id: u16, name: &str, qtype: u16) -> Vec<u8> {
-        let mut p = id.to_be_bytes().to_vec();
-        p.extend([0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 1]);
-        for l in name.split('.') {
-            p.push(u8::try_from(l.len()).unwrap());
-            p.extend(l.as_bytes());
-        }
-        p.push(0);
-        p.extend(qtype.to_be_bytes());
-        p.extend([0, 1]);
-        p.extend([0, 0, 41, 4, 0xd0, 0, 0, 0, 0, 0, 0]); // OPT
-        p
+        super::question(id, name, qtype).unwrap()
     }
 
     /// A response to `query` with a CNAME to `alias` then these addresses,

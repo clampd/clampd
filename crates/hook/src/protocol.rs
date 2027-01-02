@@ -87,6 +87,9 @@ pub enum Parsed {
     /// A prompt to check before it reaches the model (Claude Code
     /// `UserPromptSubmit`, doc 12 §6).
     Prompt(PromptEvent),
+    /// A session started (Claude Code `SessionStart`): nothing to decide;
+    /// in CI it marks the agent started (doc 16 N5).
+    SessionStart,
     /// A valid event that is not a decision point: answered with no output.
     NotADecision,
 }
@@ -210,6 +213,7 @@ fn parse_claude_code(v: &Value) -> Result<Parsed, Unreadable> {
                 None => Parsed::NotADecision,
             });
         }
+        Some("SessionStart") => return Ok(Parsed::SessionStart),
         Some(_) => return Ok(Parsed::NotADecision),
         None => return Err(Unreadable("hook input has no hook_event_name")),
     }

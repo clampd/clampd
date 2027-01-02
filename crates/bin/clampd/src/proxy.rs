@@ -34,7 +34,8 @@ fn session() -> String {
 /// GitHub's hosts for this job (doc 16 §11): the credentials from the
 /// standard input (from `ci init`, once), the job CA, whose certificate is
 /// written for `ci init` to install, and the protected branches, read with
-/// the real token before the agent starts.
+/// the real token before the agent starts; and the job's OIDC token host
+/// when `ci init` recorded one (doc 16 N5).
 async fn github(run: &clampd_hook::ci::CiRun) -> Result<clampd_proxy::intercept::GitHub, String> {
     use clampd_proxy::github::{Job, Repo, Secrets};
     use clampd_proxy::intercept::{Credentials, GitHub, MAX_CREDENTIALS, web_config};
@@ -54,7 +55,13 @@ async fn github(run: &clampd_hook::ci::CiRun) -> Result<clampd_proxy::intercept:
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-    let ca = clampd_proxy::ca::JobCa::new(now, &run.run_ref())?;
+    // The job's OIDC token host too, when it has one (doc 16 N5).
+    let token_host: Vec<String> = run
+        .oidc()
+        .then(|| run.oidc_host.clone())
+        .into_iter()
+        .collect();
+    let ca = clampd_proxy::ca::JobCa::with_hosts(now, &run.run_ref(), &token_host)?;
     clampd_hook::install::write_atomic(
         std::path::Path::new(clampd_hook::ci::JOB_CA_PEM),
         ca.pem().as_bytes(),
@@ -94,14 +101,34 @@ async fn github(run: &clampd_hook::ci::CiRun) -> Result<clampd_proxy::intercept:
         protected,
     };
     let secrets = Secrets::new(creds.secrets.iter().map(String::as_str));
-    GitHub::new(
+    let gh = GitHub::new(
         ca,
         creds.token,
         run.placeholder.clone(),
         job,
         secrets,
         clampd_hook::redact::builtin_redactor(),
-    )
+    )?;
+    if !run.oidc() {
+        return Ok(gh);
+    }
+    eprintln!(
+        "clampd proxy: deciding identity-token requests to {}; the runner's {} recorded processes are tunnelled",
+        run.oidc_host,
+        run.runner.len()
+    );
+    Ok(gh.with_oidc(
+        clampd_proxy::oidc::Oidc::new(
+            &run.oidc_host,
+            &run.dashboards(),
+            run.named_dashboard().as_deref(),
+            run.runner.clone(),
+        )
+        .with_started(
+            std::path::Path::new(clampd_hook::ci::SYSTEM_STATE)
+                .join(clampd_hook::ci::AGENT_STARTED),
+        ),
+    ))
 }
 
 /// `dns`: the resolver's address and its upstream.
@@ -162,7 +189,7 @@ pub(crate) fn run(
             None => (session(), std::env::var("GITHUB_WORKSPACE").ok()),
         };
         let checks = Arc::new(HookChecks::new(session.clone(), Box::new(crate::hook::env)));
-        let resolved = match dns {
+        let (resolved, resolver) = match dns {
             Some((at, upstream)) => {
                 // TCP on the port UDP got (the same one when `at` names it).
                 let bound = async {
@@ -191,16 +218,16 @@ pub(crate) fn run(
                     Arc::clone(&resolved),
                 ));
                 tokio::spawn(Arc::clone(&r).serve_udp(udp, Arc::clone(&checks)));
-                let c = Arc::clone(&checks);
+                let (c, served) = (Arc::clone(&checks), Arc::clone(&r));
                 tokio::spawn(async move {
-                    if let Err(e) = r.serve_tcp(tcp, c).await {
+                    if let Err(e) = served.serve_tcp(tcp, c).await {
                         eprintln!("clampd proxy: the resolver's TCP listener: {e}");
                     }
                 });
                 eprintln!("clampd proxy: resolving on {at} through {upstream}");
-                Some(resolved)
+                (Some(resolved), Some(r))
             }
-            None => None,
+            None => (None, None),
         };
         eprintln!("clampd proxy: listening on {addr}, session {session}");
         let dest: Box<clampd_proxy::relay::Destination> = match to {
@@ -224,6 +251,19 @@ pub(crate) fn run(
             stop_tx,
             std::time::Duration::from_secs(1),
         ));
+        // The token host's and the named dashboard's addresses, known from
+        // the start and kept current (doc 16 N5): a connection to them by
+        // address, or under another name, is refused.
+        if let (Some(r), Some(o)) = (resolver, github.as_ref().and_then(|g| g.oidc())) {
+            let names = o.pinned_names();
+            r.pin(&names).await;
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    r.pin(&names).await;
+                }
+            });
+        }
         let mut proxy = Proxy::new(session, cwd, dest).with_stop(stop_rx);
         if let Some(r) = resolved {
             proxy = proxy.with_resolved(r);

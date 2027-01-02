@@ -99,13 +99,116 @@ pub struct CiRun {
     /// on purpose: nothing is suspended for them (doc 21 §16). Absent, or
     /// in a damaged marker, it is false.
     pub initializing: bool,
+    /// The host of `ACTIONS_ID_TOKEN_REQUEST_URL` at `ci init --network
+    /// --github` (doc 16 N5, spike S24): the proxy decrypts it and decides
+    /// each identity-token request. Empty: the job has no `id-token:
+    /// write`, and nothing about identity tokens changes.
+    pub oidc_host: String,
+    /// The runner's own `Runner.Worker` and `Runner.Listener`, found at
+    /// init among `ci init`'s ancestors: their connections to
+    /// [`CiRun::oidc_host`] are tunnelled, never decrypted.
+    pub runner: Vec<crate::procs::Proc>,
+    /// The workflow's Clampd dashboard (`--dashboard`, the action's
+    /// `dashboard` input), normalised as the receipt's audience (doc 29
+    /// §3.3); empty: no receipt is sent. See [`CiRun::dashboards`].
+    pub dashboard: String,
+    /// The sha256 of the evidence bundle's `manifest.json` the first `ci
+    /// finalize` built (the one a receipt vouches for); empty before it. A
+    /// second `ci finalize` checks the folder against it.
+    pub manifest: String,
 }
 
 /// The pack a CI run adds with `egress: allowlist` (doc 16 §12.3).
 pub const EGRESS_PACK: &str = "ci-egress";
-
 /// At most this many `allow-hosts`.
 pub const MAX_ALLOW_HOSTS: usize = 200;
+
+/// The file the hook creates in the state folder when the agent's session
+/// starts, or at its first decided call of a CI job (after `ci init`,
+/// before `ci finalize`): from then on claude-code-action's one identity
+/// token is no longer allowed, and only a step started later may finalize
+/// (doc 16 N5). It holds the hook's start time in clock ticks since boot
+/// (the agent started no later). In network mode the folder is root's.
+pub const AGENT_STARTED: &str = "agent-started";
+
+/// Record that the agent started, once: written aside and linked in, so a
+/// reader never sees a half-written file and a second hook changes nothing.
+pub fn mark_agent_started(state_dir: &Path) {
+    let path = state_dir.join(AGENT_STARTED);
+    if path.exists() {
+        return;
+    }
+    let ticks = crate::procs::Table::system()
+        .own_start()
+        .map(|t| t.to_string())
+        .unwrap_or_default();
+    let aside = state_dir.join(format!(".{AGENT_STARTED}.{}", std::process::id()));
+    if fs::write(&aside, ticks).is_ok() {
+        let _ = fs::hard_link(&aside, &path);
+    }
+    let _ = fs::remove_file(&aside);
+}
+
+/// When the agent started (see [`AGENT_STARTED`]): `None` when it has not;
+/// a time that cannot be read is the latest possible, so no step counts as
+/// started after it.
+#[must_use]
+pub fn agent_started_at(state_dir: &Path) -> Option<u64> {
+    let text = fs::read_to_string(state_dir.join(AGENT_STARTED)).ok()?;
+    Some(text.trim().parse().unwrap_or(u64::MAX))
+}
+
+/// The pack a CI run with an OIDC token host adds (doc 16 N5).
+pub(crate) const OIDC_PACK: &str = "ci-oidc";
+
+/// The pack that keeps the dashboard from the job's user, before and after
+/// `ci finalize` (which sends the receipt as root).
+pub(crate) const DASHBOARD_PACK: &str = "ci-dashboard";
+
+/// Clampd's hosted dashboard, normalised ([`dashboard_url`]) as a receipt's
+/// audience (doc 29 §3.3, §6.4).
+pub(crate) const DEFAULT_DASHBOARD: &str = "https://api.clampd.dev";
+
+/// The rule for a dashboard URL (the `dashboard` input, the receipt's
+/// audience and address): an `https://` URL to a host name
+/// ([`crate::url::HttpsUrl`]), normalised with the host lowercased, port
+/// 443 dropped and no trailing slash. No query or percent escapes, and the
+/// path holds letters, digits and `-._~` only, with no `.` or `..`
+/// segments, so it cannot be read two ways.
+///
+/// # Errors
+/// Not such a URL.
+pub fn dashboard_url(given: &str) -> Result<String, String> {
+    let bad = |why: &str| format!("dashboard {given:?}: {why}");
+    let u = crate::url::HttpsUrl::parse(given.trim()).map_err(|e| bad(&e))?;
+    let path = u.path.trim_end_matches('/');
+    if path.split('/').skip(1).any(|seg| {
+        seg == "."
+            || seg == ".."
+            || !seg
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+    }) {
+        return Err(bad(
+            "no query or percent escapes; the path may hold letters, digits and -._~ only",
+        ));
+    }
+    let port = if u.port == 443 {
+        String::new()
+    } else {
+        format!(":{}", u.port)
+    };
+    Ok(format!("https://{}{port}{path}", u.host))
+}
+
+/// The host of a dashboard URL, when it is one ([`dashboard_url`]).
+#[must_use]
+pub fn dashboard_host(url: &str) -> Option<String> {
+    dashboard_url(url)
+        .ok()
+        .and_then(|u| crate::url::HttpsUrl::parse(&u).ok())
+        .map(|u| u.host)
+}
 
 /// A host for `allow-hosts`: a DNS name of two labels or more, lower case,
 /// with an optional leading `*.` (each entry also allows its subdomains).
@@ -128,6 +231,54 @@ pub fn allow_host(given: &str) -> Option<String> {
 }
 
 impl CiRun {
+    /// Whether the proxy decides this run's identity-token requests (doc 16
+    /// N5): network mode with GitHub's hosts, and a token host at init.
+    #[must_use]
+    pub fn oidc(&self) -> bool {
+        self.network && self.github && !self.oidc_host.is_empty()
+    }
+
+    /// The packs this run adds after the built-in ones, in order: with
+    /// `egress: allowlist` its pack and the workflow's hosts (doc 16
+    /// §12.3); with an OIDC token host the identity-token pack and the
+    /// dashboard's, before and after `ci finalize` (doc 16 N5).
+    #[must_use]
+    pub fn packs(&self) -> Vec<clampd_policy::load::Pack> {
+        let builtin = clampd_policy::load::Pack::builtin;
+        let mut out = Vec::new();
+        if self.allowlist() {
+            out.extend(builtin(EGRESS_PACK));
+            out.extend(self.allow_hosts_pack());
+        }
+        // The dashboard stays out of reach of the job's user after `ci
+        // finalize` too: root's `ci finalize` sends the receipt, and the
+        // proxy never sees root's connections (doc 16 N5).
+        if self.oidc() {
+            out.extend(builtin(OIDC_PACK));
+            out.extend(builtin(DASHBOARD_PACK));
+        }
+        out
+    }
+
+    /// The dashboards kept from the job's user (doc 16 N5): Clampd's hosted
+    /// one always, and the workflow's own.
+    #[must_use]
+    pub fn dashboards(&self) -> Vec<String> {
+        let mut out = vec![DEFAULT_DASHBOARD.to_owned()];
+        if let Some(d) = self.named_dashboard()
+            && !out.contains(&d)
+        {
+            out.push(d);
+        }
+        out
+    }
+
+    /// The dashboard the workflow named (normalised), if it named one.
+    #[must_use]
+    pub fn named_dashboard(&self) -> Option<String> {
+        dashboard_url(&self.dashboard).ok()
+    }
+
     /// Whether this run's connections reach only listed hosts.
     #[must_use]
     pub fn allowlist(&self) -> bool {
@@ -136,7 +287,7 @@ impl CiRun {
 
     /// The `allow-hosts` as a pack that extends the allowlist, if any.
     #[must_use]
-    pub fn allow_hosts_pack(&self) -> Option<clampd_policy::load::Pack> {
+    fn allow_hosts_pack(&self) -> Option<clampd_policy::load::Pack> {
         if self.allow_hosts.is_empty() {
             return None;
         }
@@ -861,5 +1012,58 @@ mod tests {
         );
         fs::write(&a, r#"{"repository":"o/a","run_id":"1"}"#).unwrap();
         assert_eq!(CiRun::load(&[a, b]).unwrap().repository, "o/a");
+    }
+
+    fn ids(run: &CiRun) -> Vec<String> {
+        run.packs().into_iter().map(|p| p.id).collect()
+    }
+
+    #[test]
+    fn the_oidc_packs_follow_the_marker() {
+        let mut run = CiRun {
+            network: true,
+            github: true,
+            ..CiRun::default()
+        };
+        // No token host: nothing changes.
+        assert!(!run.oidc());
+        assert!(ids(&run).is_empty());
+        run.oidc_host = "pipelines.actions.githubusercontent.com".into();
+        assert!(run.oidc());
+        assert_eq!(ids(&run), ["clampd/ci-oidc", "clampd/ci-dashboard"]);
+        // After finalize too: only root's `ci finalize` sends the receipt.
+        run.finalized = true;
+        assert_eq!(ids(&run), ["clampd/ci-oidc", "clampd/ci-dashboard"]);
+        // Without --github the token host is not decrypted, so not decided.
+        run.github = false;
+        assert!(!run.oidc());
+        run.github = true;
+        run.egress = "allowlist".into();
+        run.allow_hosts = vec!["crates.io".into()];
+        assert_eq!(
+            ids(&run),
+            [
+                "clampd/ci-egress",
+                "workflow/allow-hosts",
+                "clampd/ci-oidc",
+                "clampd/ci-dashboard"
+            ]
+        );
+    }
+
+    #[test]
+    fn every_dashboard_is_named_once() {
+        let mut run = CiRun::default();
+        assert_eq!(run.dashboards(), [DEFAULT_DASHBOARD]);
+        run.dashboard = "https://api.clampd.dev".into();
+        assert_eq!(run.dashboards(), [DEFAULT_DASHBOARD]);
+        run.dashboard = "https://d.example.com".into();
+        assert_eq!(
+            run.dashboards(),
+            [DEFAULT_DASHBOARD, "https://d.example.com"]
+        );
+        // A marker holding a bad value adds nothing.
+        run.dashboard = "nonsense".into();
+        assert_eq!(run.dashboards(), [DEFAULT_DASHBOARD]);
     }
 }

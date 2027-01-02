@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
+use clampd_hook::procs::Proc;
 use serde::{Deserialize, Serialize};
 
 /// Where the proxy listens for redirected TCP.
@@ -232,32 +233,18 @@ pub(crate) fn own_names_line(hostname: &str, domains: &[String], hosts: &str) ->
     ))
 }
 
-/// From `/proc/<pid>/stat`: the parent pid and the start time (clock
-/// ticks since boot), which together with the pid name one process.
-pub(crate) fn stat_fields(stat: &str) -> Option<(u32, u64)> {
-    // `pid (comm) state ppid …`: the name may hold spaces and parentheses.
-    let rest = &stat[stat.rfind(')')? + 1..];
-    let f: Vec<&str> = rest.split_whitespace().collect();
-    // After the name: state is field 3, ppid 4, starttime 22.
-    Some((f.get(1)?.parse().ok()?, f.get(19)?.parse().ok()?))
-}
-
-/// The real uid from `/proc/<pid>/status`.
-pub(crate) fn status_uid(status: &str) -> Option<u32> {
-    status
-        .lines()
-        .find_map(|l| l.strip_prefix("Uid:"))?
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()
-}
-
-/// One process: its pid and its start time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub(crate) struct Proc {
-    pub pid: u32,
-    pub start: u64,
+/// The host of the job's `ACTIONS_ID_TOKEN_REQUEST_URL` (doc 16 N5): an
+/// `https://` URL on port 443 whose host is a DNS name. The path and query
+/// (the job's ids) are dropped: only the host is recorded.
+pub(crate) fn token_host(url: &str) -> Result<String, String> {
+    let u = clampd_hook::url::HttpsUrl::parse(url)
+        .map_err(|e| format!("ACTIONS_ID_TOKEN_REQUEST_URL: {e}"))?;
+    if u.port != 443 {
+        return Err(
+            "ACTIONS_ID_TOKEN_REQUEST_URL: the token host is decided on port 443 only".into(),
+        );
+    }
+    Ok(u.host)
 }
 
 /// The processes `ci init` found before the agent (root-owned).
@@ -265,6 +252,13 @@ pub(crate) struct Proc {
 pub(crate) struct Recorded {
     pub uid: u32,
     pub procs: BTreeSet<Proc>,
+}
+
+/// What `ci init` recorded of the processes before the agent.
+pub(crate) fn recorded(paths: &Paths) -> Option<Recorded> {
+    std::fs::read(paths.procs())
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
 }
 
 /// Where the root-owned network files live.
@@ -380,7 +374,7 @@ pub(crate) fn init(
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn reap(_: &Paths, _: &str) -> Vec<String> {
+pub(crate) fn reap(_: &Paths, _: &str, _: bool) -> Vec<String> {
     Vec::new()
 }
 
@@ -395,8 +389,9 @@ mod linux {
     use super::{
         DNS_PORT, DOCKER_SOCKETS, JobUser, PROXY_PORT, Paths, Proc, ROOT_GROUPS, Recorded, SUDOERS,
         TABLE, listed_commands, names_user, own_names_line, resolved_upstream, ruleset,
-        search_domains, stat_fields, status_uid, sudo_commands, sudoers,
+        search_domains, sudo_commands, sudoers,
     };
+    use clampd_hook::procs::Table;
 
     fn run(program: &str, args: &[&str], stdin: Option<&str>) -> Result<String, String> {
         let mut c = Command::new(program);
@@ -428,21 +423,15 @@ mod linux {
     }
 
     /// The processes of `uid` now.
-    fn processes(uid: u32) -> Vec<(Proc, u32)> {
-        let Ok(dir) = std::fs::read_dir("/proc") else {
-            return Vec::new();
-        };
-        dir.filter_map(|e| {
-            let pid: u32 = e.ok()?.file_name().to_str()?.parse().ok()?;
-            let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-            if status_uid(&status)? != uid {
-                return None;
-            }
-            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-            let (ppid, start) = stat_fields(&stat)?;
-            Some((Proc { pid, start }, ppid))
-        })
-        .collect()
+    fn processes(uid: u32) -> Vec<Proc> {
+        Table::system()
+            .processes(uid)
+            .into_iter()
+            .map(|(pid, n)| Proc {
+                pid,
+                start: n.start,
+            })
+            .collect()
     }
 
     fn write_root(path: &Path, bytes: &[u8], mode: u32) -> Result<(), String> {
@@ -477,7 +466,7 @@ mod linux {
         // 1. The job user's processes before the agent: the runner's own.
         let recorded = Recorded {
             uid: user.uid,
-            procs: processes(user.uid).into_iter().map(|(p, _)| p).collect(),
+            procs: processes(user.uid).into_iter().collect(),
         };
         let bytes = serde_json::to_vec(&recorded).map_err(|e| e.to_string())?;
         write_root(&paths.procs(), &bytes, 0o600)?;
@@ -711,35 +700,35 @@ mod linux {
         Ok(())
     }
 
-    /// End every process of the job user that `ci init` did not record,
-    /// except `keep_from`'s ancestors, and the user's `systemd --user`
-    /// manager; remove the user's crontab and `at` jobs (doc 16 §10.3).
-    /// What it ended, one line each.
-    pub(crate) fn reap(paths: &Paths, user: &str) -> Vec<String> {
-        let Some(rec) = std::fs::read(paths.procs())
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Recorded>(&b).ok())
-        else {
+    /// End every process of the job's user not recorded before the agent
+    /// (and its `systemd --user` manager), and its crontab and `at` jobs
+    /// (doc 16 §10.3). `keep_callers`: spare this command's own chain (the
+    /// workflow's verified step and sudo); otherwise only this process is
+    /// spared, its callers included in what ends. What it ended, one line
+    /// each.
+    pub(crate) fn reap(paths: &Paths, user: &str, keep_callers: bool) -> Vec<String> {
+        let Some(rec) = super::recorded(paths) else {
             return vec!["no record of the processes before the agent: nothing ended".into()];
         };
-        // This command's own chain (the action's post step, sudo).
-        let mut keep = std::collections::BTreeSet::new();
+        let table = Table::system();
+        let mut keep = std::collections::BTreeSet::from([std::process::id()]);
         let mut pid = std::process::id();
-        while pid > 1 && keep.insert(pid) {
-            pid = std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .ok()
-                .and_then(|s| stat_fields(&s))
-                .map_or(1, |(ppid, _)| ppid);
+        while keep_callers && pid > 1 {
+            pid = table.node(pid).map_or(1, |n| n.ppid);
+            if !keep.insert(pid) {
+                break;
+            }
         }
         let mut ended = Vec::new();
-        for (p, _) in processes(rec.uid) {
-            if keep.contains(&p.pid) {
+        for (pid, n) in table.processes(rec.uid) {
+            if keep.contains(&pid) {
                 continue;
             }
-            let comm = std::fs::read_to_string(format!("/proc/{}/comm", p.pid))
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
+            let p = Proc {
+                pid,
+                start: n.start,
+            };
+            let comm = n.comm;
             let manager = comm == "systemd" || comm == "(sd-pam)";
             if rec.procs.contains(&p) && !manager {
                 continue;
@@ -874,18 +863,6 @@ mod tests {
     }
 
     #[test]
-    fn proc_stat_is_read_past_a_tricky_name() {
-        let stat =
-            "4242 (a) b (c) S 17 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 987654 1000 10";
-        assert_eq!(stat_fields(stat), Some((17, 987_654)));
-        assert_eq!(stat_fields("garbage"), None);
-        assert_eq!(
-            status_uid("Name:\tx\nUid:\t1001\t1001\t1001\t1001\n"),
-            Some(1001)
-        );
-    }
-
-    #[test]
     fn the_job_user_comes_from_sudo() {
         let v = |pairs: &'static [(&'static str, &'static str)]| {
             move |k: &str| {
@@ -905,5 +882,33 @@ mod tests {
         assert!(job_user(&v(&[])).is_err());
         assert!(job_user(&v(&[("SUDO_USER", "root"), ("SUDO_UID", "0")])).is_err());
         assert!(job_user(&v(&[("SUDO_USER", "a b"), ("SUDO_UID", "5")])).is_err());
+    }
+
+    #[test]
+    fn the_token_host_is_read_from_the_url_without_its_ids() {
+        let url = "https://Pipelines.Actions.GitHubusercontent.com/abc123/00000000-0000-0000-0000-000000000000/idtoken/1/2?api-version=2.0";
+        assert_eq!(
+            token_host(url).as_deref(),
+            Ok("pipelines.actions.githubusercontent.com")
+        );
+        assert_eq!(
+            token_host("https://t.example.com:443/x").as_deref(),
+            Ok("t.example.com")
+        );
+        assert_eq!(
+            token_host("https://t.example.com?x").as_deref(),
+            Ok("t.example.com")
+        );
+        for bad in [
+            "http://t.example.com/x",
+            "https://t.example.com:8443/x",
+            "https://u:p@t.example.com/x",
+            "https://localhost/x",
+            "https://10.0.0.1/x",
+            "https:/t.example.com",
+            "",
+        ] {
+            assert!(token_host(bad).is_err(), "{bad}");
+        }
     }
 }

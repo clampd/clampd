@@ -20,7 +20,7 @@
 use super::matcher::{LazyRegex, Scoped, build_regex};
 use super::spec::Conditions;
 use super::spec::File;
-use super::{HostLists, Lists, NameLists, Prefilter};
+use super::{HostLists, Lists, NameLists, Prefilter, ValueLists};
 use crate::pack::{CompileError, Source};
 use regex::bytes::Regex;
 use std::sync::Arc;
@@ -82,10 +82,11 @@ impl Redactor {
         let mut response = Vec::new();
         let mut errors = Vec::new();
         // Masking reads no lists: `not_in_list` is removed below.
-        let (hosts, names) = (HostLists::new(), NameLists::new());
+        let (hosts, names, values) = (HostLists::new(), NameLists::new(), ValueLists::new());
         let lists = Lists {
             hosts: &hosts,
             names: &names,
+            values: &values,
         };
         for src in sources {
             let file: File = match toml::from_str(&src.toml) {

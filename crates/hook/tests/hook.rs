@@ -810,6 +810,15 @@ fn recorded_claude_code_events_parse() {
 #[test]
 fn a_verified_bundle_skips_its_inline_tests_next_time() {
     let mut h = h();
+    // A policy no other test compiles (a profile file is named by its path):
+    // the process keeps its last engine, and a parallel test's engine for
+    // the same sources skips the compile this test counts.
+    fs::create_dir_all(&h.env.config_dir).unwrap();
+    fs::write(
+        h.env.config_dir.join("profile.toml"),
+        "[profile]\nmode = \"laptop_dev\"\n",
+    )
+    .unwrap();
     assert_eq!(reason(&bash(&h, "ls")), None);
     let c = rusqlite_count(&h);
     assert_eq!(c, 1, "the first call records the verified digest");
@@ -820,10 +829,9 @@ fn a_verified_bundle_skips_its_inline_tests_next_time() {
     );
     assert_eq!(rusqlite_count(&h), 1);
     // A different policy is a different digest.
-    fs::create_dir_all(&h.env.config_dir).unwrap();
     fs::write(
         h.env.config_dir.join("profile.toml"),
-        "[profile]\nmode = \"laptop_dev\"\n# changed\n",
+        "[profile]\nmode = \"laptop_dev\"\nenforce = \"observe\"\n",
     )
     .unwrap();
     h.env.now += 10_000;
@@ -1408,6 +1416,46 @@ fn observe_mode_records_masking_without_doing_it() {
     assert_eq!(rec.meta["observed"], true);
 }
 
+/// A laptop installed by 0.3.21 (three events, no `SessionStart`) is
+/// intact after an upgrade: its calls are decided as before.
+#[test]
+fn a_0_3_21_install_stays_intact() {
+    use clampd_hook::install::{self, Installed, Record as InstallRecord, Scope};
+    let h = h();
+    let settings = h._dir.path().join("home/.claude/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let command = "/home/dev/.clampd/bin/clampd hook claude-code";
+    let entry = |block: bool| {
+        let mut e = json!({"type": "command", "command": command, "timeout": 10, "clampd": "managed-entry-v1"});
+        if block {
+            e["onFailure"] = json!("block");
+        }
+        e
+    };
+    let text = serde_json::to_string_pretty(&json!({"hooks": {
+        "PreToolUse": [{"matcher": "*", "hooks": [entry(true)]}],
+        "PostToolUse": [{"matcher": "*", "hooks": [entry(false)]}],
+        "UserPromptSubmit": [{"hooks": [entry(false)]}],
+    }}))
+    .unwrap();
+    fs::write(&settings, &text).unwrap();
+    fs::create_dir_all(&h.env.state_dir).unwrap();
+    let mut record = InstallRecord::default();
+    record.put(Installed {
+        client: "claude-code".into(),
+        scope: Scope::User,
+        path: settings.clone(),
+        command: command.into(),
+        backup: None,
+        post_hash: install::hash(text.as_bytes()),
+        at: NOW,
+    });
+    record.save(&h.env.state_dir).unwrap();
+    assert!(install::intact(&text, command));
+    assert_eq!(reason(&bash(&h, "ls -la")), None);
+    assert!(reason(&bash(&h, "rm -rf ~")).is_some());
+}
+
 /// Spike S11: code the rules cannot read (`node -e` writing the settings
 /// file) can remove Clampd's entry. A call that still reaches the hook
 /// finds the entry gone and is refused (OI-112).
@@ -1984,4 +2032,51 @@ fn a_rule_the_hook_cannot_carry_out_refuses_the_call() {
     let why = reason(&bash(&h, "make report")).expect("refused");
     assert!(why.contains("cannot do"), "{why}");
     assert_eq!(reason(&bash(&h, "make build")), None, "other calls run");
+}
+
+/// Doc 16 N5: the agent's first call in a CI job is recorded, so the
+/// proxy stops allowing claude-code-action's one token; `ci init`'s
+/// self-test (while initializing) and later steps (after finalize) are not
+/// the agent.
+#[test]
+fn the_agents_first_ci_call_is_recorded_not_the_self_test() {
+    let mut h = h();
+    let flag = h.env.state_dir.join(clampd_hook::ci::AGENT_STARTED);
+    h.env.ci = Some(clampd_hook::ci::CiRun {
+        initializing: true,
+        ..Default::default()
+    });
+    bash(&h, "ls");
+    assert!(!flag.exists(), "the self-test is not the agent");
+    h.env.ci = Some(clampd_hook::ci::CiRun {
+        finalized: true,
+        ..Default::default()
+    });
+    bash(&h, "ls");
+    assert!(!flag.exists(), "after finalize is not the agent");
+    h.env.ci = Some(clampd_hook::ci::CiRun::default());
+    bash(&h, "ls");
+    assert!(flag.exists());
+    bash(&h, "ls");
+    assert!(flag.exists());
+}
+
+/// Doc 16 N5: the agent's session start marks it started, before any call
+/// (and before any project hook or MCP server runs); it decides nothing.
+#[test]
+fn a_ci_session_start_marks_the_agent_started() {
+    let mut h = h();
+    let flag = h.env.state_dir.join(clampd_hook::ci::AGENT_STARTED);
+    let mut e = event(&h, "", json!({}), None);
+    e["hook_event_name"] = json!("SessionStart");
+    let r = send(&h, &e);
+    assert_eq!((r.exit, r.stdout.as_str()), (0, ""));
+    assert!(!flag.exists(), "not a CI run");
+    // `ci init` made the state folder.
+    std::fs::create_dir_all(&h.env.state_dir).unwrap();
+    h.env.ci = Some(clampd_hook::ci::CiRun::default());
+    let r = send(&h, &e);
+    assert_eq!((r.exit, r.stdout.as_str()), (0, ""));
+    assert!(flag.exists());
+    assert!(clampd_hook::ci::agent_started_at(&h.env.state_dir).is_some());
 }

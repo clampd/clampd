@@ -94,6 +94,43 @@ const GITHUB_NAMES: [&str; 5] = [
     "ssh.github.com",
 ];
 
+/// A connection's facts for the job's OIDC token host and dashboards (doc
+/// 16 N5), as `not_intercepted` mirrors GitHub's: at the token host's
+/// addresses, anything but HTTPS naming it (which is decrypted, or the
+/// runner's own) is traffic the proxy cannot read. Naming a dashboard, or
+/// at the named dashboard's addresses under any name, it is a connection
+/// to the dashboard (`net.dashboard`, an attack), unless the address is
+/// also one the job resolved for another, allowed, name: then it is
+/// refused as `dashboard_address_shared`, not taken for an attack.
+fn oidc_facts(
+    o: &crate::oidc::Oidc,
+    resolved: Option<&Resolved>,
+    conn: &Connection,
+    https_port: u16,
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let ip = conn.dest.ip();
+    let name = conn.name.as_deref();
+    let gave = |host: &str| resolved.is_some_and(|r| r.gave_any(&[host], ip));
+    if gave(o.host())
+        && !(name.is_some_and(|n| o.is_token_host(n)) && conn.dest.port() == https_port)
+    {
+        out.push((crate::oidc::REQUEST.into(), "not_intercepted".into()));
+    }
+    if let Some(d) = name.filter(|n| o.is_dashboard_host(n)) {
+        out.push((crate::oidc::DASHBOARD.into(), d.to_ascii_lowercase()));
+    } else if let Some(d) = o.named_host().filter(|h| gave(h)) {
+        if resolved.is_some_and(|r| r.shared(ip, o.dashboard_hosts())) {
+            if out.is_empty() {
+                out.push((crate::oidc::REQUEST.into(), crate::oidc::SHARED.into()));
+            }
+        } else {
+            out.push((crate::oidc::DASHBOARD.into(), d.to_owned()));
+        }
+    }
+    out
+}
+
 /// The ClientHello is read from at most this many bytes.
 const PEEK_MAX: usize = 16 * 1024;
 
@@ -112,6 +149,9 @@ pub struct Proxy {
     pub peek_timeout: Duration,
     /// How long to wait for the upstream to accept.
     pub connect_timeout: Duration,
+    /// The port decrypted hosts are reached on: HTTPS, 443 (tests use
+    /// their fake upstream's).
+    pub https_port: u16,
     /// Set when the job is suspended: open connections are reset.
     stop: Option<tokio::sync::watch::Receiver<bool>>,
 }
@@ -138,6 +178,7 @@ impl Proxy {
             github: None,
             peek_timeout: Duration::from_secs(5),
             connect_timeout: Duration::from_secs(10),
+            https_port: 443,
             stop: None,
         }
     }
@@ -210,10 +251,11 @@ impl Proxy {
             checks.failed(Some(&conn), REFUSED);
             return reset(stream);
         }
-        // GitHub's hosts over HTTPS: decrypted, each request decided.
+        // GitHub's hosts over HTTPS, and the job's OIDC token host unless
+        // the runner itself opened the connection: decrypted, each request
+        // decided.
         if let (Some(gh), Some(host)) = (&self.github, &conn.name)
-            && github::is_github(host)
-            && dest.port() == 443
+            && self.decrypts(gh, host, &stream, dest).await
         {
             let target = Target {
                 host: host.to_ascii_lowercase(),
@@ -304,6 +346,38 @@ impl Proxy {
         );
     }
 
+    /// Whether a connection named `host` is decrypted: GitHub's hosts on
+    /// [`Proxy::https_port`]; the OIDC token host there unless the runner's own recorded
+    /// `Runner.Worker` or `Runner.Listener` holds the socket (doc 16 N5,
+    /// S24 condition 2), which is tunnelled as it is.
+    async fn decrypts(
+        &self,
+        gh: &Arc<GitHub>,
+        host: &str,
+        stream: &TcpStream,
+        dest: SocketAddr,
+    ) -> bool {
+        if dest.port() != self.https_port {
+            return false;
+        }
+        if github::is_github(host) {
+            return true;
+        }
+        if !gh.oidc().is_some_and(|o| o.is_token_host(host)) {
+            return false;
+        }
+        let Ok(peer) = stream.peer_addr() else {
+            return true;
+        };
+        let gh = Arc::clone(gh);
+        let runner = tokio::task::spawn_blocking(move || {
+            gh.oidc().is_some_and(|o| o.runner_owns(peer, dest))
+        })
+        .await
+        .unwrap_or(false);
+        !runner
+    }
+
     /// Decide on the blocking pool; anything but an allow refuses (a hold
     /// has nobody to ask in a tunnel, doc 16 §3), and so does a failure.
     async fn allowed<C: Checks>(&self, conn: &Connection, checks: &Arc<C>) -> bool {
@@ -323,11 +397,19 @@ impl Proxy {
             let decrypted = conn
                 .name
                 .as_deref()
-                .is_some_and(|n| github::is_github(n) && conn.dest.port() == 443);
+                .is_some_and(|n| github::is_github(n) && conn.dest.port() == self.https_port);
             if !decrypted && r.gave_any(&GITHUB_NAMES, conn.dest.ip()) {
                 call.facts
                     .push((intercept::FACT.into(), "not_intercepted".into()));
             }
+        }
+        if let Some(o) = self.github.as_ref().and_then(|g| g.oidc()) {
+            call.facts.extend(oidc_facts(
+                o,
+                self.resolved.as_deref(),
+                conn,
+                self.https_port,
+            ));
         }
         let c = Arc::clone(checks);
         match tokio::task::spawn_blocking(move || c.decide(&call)).await {
@@ -690,6 +772,243 @@ mod tests {
                 c.args
             );
         }
+    }
+
+    /// Doc 16 N5 (S24 condition 2): the token host is decrypted, except a
+    /// connection the runner's recorded process holds, which is tunnelled
+    /// as it came; a reused pid is not the runner. `/proc` is a fake made
+    /// for the client's real socket.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_runners_own_connection_to_the_token_host_is_tunnelled() {
+        use crate::ca::JobCa;
+        use crate::github::{Job, Secrets};
+        use crate::oidc::Oidc;
+        use clampd_hook::procs::Proc;
+        const HOST: &str = "run-actions-9-azure-test.actions.githubusercontent.com";
+        fn hex(a: SocketAddr) -> String {
+            let SocketAddr::V4(v4) = a else {
+                unreachable!()
+            };
+            format!(
+                "{:08X}:{:04X}",
+                u32::from_ne_bytes(v4.ip().octets()),
+                a.port()
+            )
+        }
+        for (start, tunnelled) in [(5555_u64, true), (6000, false)] {
+            let fake = Arc::new(Fake::default());
+            let up = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let up_addr = up.local_addr().unwrap();
+            let got = Arc::new(Mutex::new(Vec::<u8>::new()));
+            let g = Arc::clone(&got);
+            tokio::spawn(async move {
+                while let Ok((mut s, _)) = up.accept().await {
+                    let g = Arc::clone(&g);
+                    tokio::spawn(async move {
+                        let mut buf = [0u8; 4096];
+                        while let Ok(n) = s.read(&mut buf).await {
+                            if n == 0 {
+                                break;
+                            }
+                            g.lock().unwrap().extend(&buf[..n]);
+                            let _ = s.write_all(&buf[..n]).await;
+                        }
+                    });
+                }
+            });
+            let root = tempfile::tempdir().unwrap();
+            let gh = GitHub::new(
+                JobCa::with_hosts(1_798_400_000, "o/r#1.1", &[HOST.to_owned()]).unwrap(),
+                "real".into(),
+                "placeholder".into(),
+                Job::default(),
+                Secrets::new([]),
+                None,
+            )
+            .unwrap()
+            .with_oidc(
+                Oidc::new(
+                    HOST,
+                    &[],
+                    None,
+                    vec![Proc {
+                        pid: 900,
+                        start: 5555,
+                    }],
+                )
+                .with_proc_root(root.path().to_path_buf()),
+            );
+            let lst = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = lst.local_addr().unwrap();
+            let mut proxy = Proxy::new("gha:1:1".into(), None, Box::new(move |_| Ok(up_addr)))
+                .with_github(Arc::new(gh));
+            // The fake upstream's port stands in for 443.
+            proxy.https_port = up_addr.port();
+            proxy.peek_timeout = Duration::from_secs(2);
+            tokio::spawn(Arc::new(proxy).serve(lst, Arc::clone(&fake)));
+            let mut c = TcpStream::connect(addr).await.unwrap();
+            // The client's socket, held by pid 900 (started at `start`).
+            let me = c.local_addr().unwrap();
+            std::fs::create_dir_all(root.path().join("net")).unwrap();
+            std::fs::write(
+                root.path().join("net/tcp"),
+                format!(
+                    "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   1: {} {} 01 00000000:00000000 00:00000000 00000000  1001        0 77 1 0 20 4 30 10 -1\n",
+                    hex(me),
+                    hex(up_addr)
+                ),
+            )
+            .unwrap();
+            let p = root.path().join("900");
+            std::fs::create_dir_all(p.join("fd")).unwrap();
+            std::fs::write(
+                p.join("stat"),
+                format!(
+                    "900 (Runner.Worker) S 1 900 900 0 -1 0 0 0 0 0 0 0 0 0 20 0 9 0 {start} 100 10"
+                ),
+            )
+            .unwrap();
+            std::os::unix::fs::symlink("socket:[77]", p.join("fd/7")).unwrap();
+            let msg = hello(HOST.as_bytes());
+            c.write_all(&msg).await.unwrap();
+            let mut back = vec![0u8; msg.len()];
+            let r = tokio::time::timeout(Duration::from_secs(2), c.read_exact(&mut back)).await;
+            settle().await;
+            if tunnelled {
+                assert!(matches!(r, Ok(Ok(_))), "{r:?}");
+                assert_eq!(back, msg, "the hello went through untouched");
+            } else {
+                // Decrypted: the proxy answered the hello itself (with the
+                // job CA) and nothing reached the upstream.
+                assert!(
+                    got.lock().unwrap().is_empty(),
+                    "a reused pid was taken for the runner"
+                );
+            }
+            // Decided at connect either way.
+            assert_eq!(fake.calls.lock().unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_to_a_dashboard_carries_the_fact() {
+        use crate::ca::JobCa;
+        use crate::github::{Job, Secrets};
+        use crate::oidc::Oidc;
+        let up = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up_addr = up.local_addr().unwrap();
+        tokio::spawn(async move { while up.accept().await.is_ok() {} });
+        let gh = GitHub::new(
+            JobCa::new(1_798_400_000, "o/r#1.1").unwrap(),
+            "real".into(),
+            "placeholder".into(),
+            Job::default(),
+            Secrets::new([]),
+            None,
+        )
+        .unwrap()
+        .with_oidc(Oidc::new(
+            "t.actions.githubusercontent.com",
+            &["https://clampd.acme.example/api".into()],
+            Some("https://clampd.acme.example/api"),
+            Vec::new(),
+        ));
+        let fake = Arc::new(Fake::default());
+        let lst = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = lst.local_addr().unwrap();
+        let proxy = Proxy::new("gha:1:1".into(), None, Box::new(move |_| Ok(up_addr)))
+            .with_github(Arc::new(gh));
+        tokio::spawn(Arc::new(proxy).serve(lst, Arc::clone(&fake)));
+        for name in [&b"Clampd.Acme.example"[..], b"example.com"] {
+            let mut c = TcpStream::connect(addr).await.unwrap();
+            c.write_all(&hello(name)).await.unwrap();
+            let mut b = [0u8; 1];
+            let _ = tokio::time::timeout(Duration::from_millis(300), c.read(&mut b)).await;
+        }
+        settle().await;
+        let calls = fake.calls.lock().unwrap();
+        let dash = |c: &HookCall| c.facts.iter().any(|(k, _)| k == crate::oidc::DASHBOARD);
+        assert!(
+            calls[0]
+                .facts
+                .contains(&(crate::oidc::DASHBOARD.into(), "clampd.acme.example".into()))
+        );
+        assert!(!dash(&calls[1]));
+    }
+
+    #[test]
+    fn the_token_hosts_and_dashboards_addresses_are_kept_to_their_names() {
+        use crate::oidc::{DASHBOARD, Oidc, REQUEST, SHARED};
+        let o = Oidc::new(
+            "t.actions.githubusercontent.com",
+            &[
+                "https://api.clampd.dev".into(),
+                "https://clampd.acme.example".into(),
+            ],
+            Some("https://clampd.acme.example"),
+            Vec::new(),
+        );
+        let r = Resolved::default();
+        r.pin(
+            "t.actions.githubusercontent.com",
+            &["192.0.2.30".parse().unwrap()],
+        );
+        // The job resolved the hosted dashboard, and a CDN host that shares
+        // an address with the named one.
+        r.remember("api.clampd.dev", &["192.0.2.40".parse().unwrap()]);
+        r.pin(
+            "clampd.acme.example",
+            &["192.0.2.20".parse().unwrap(), "192.0.2.21".parse().unwrap()],
+        );
+        r.remember("cdn.example", &["192.0.2.21".parse().unwrap()]);
+        let c = |name: Option<&str>, dest: &str| Connection {
+            name: name.map(str::to_owned),
+            dest: dest.parse().unwrap(),
+        };
+        let facts = |conn: Connection| oidc_facts(&o, Some(&r), &conn, 443);
+        let unread = (REQUEST.to_owned(), "not_intercepted".to_owned());
+        let dash = |d: &str| (DASHBOARD.to_owned(), d.to_owned());
+        // The token host by name on 443: decrypted (or the runner's).
+        assert!(facts(c(Some("T.actions.githubusercontent.com"), "192.0.2.30:443")).is_empty());
+        // No name, another name, another port at its address; v4-mapped.
+        for conn in [
+            c(None, "192.0.2.30:443"),
+            c(Some("alias.example"), "192.0.2.30:443"),
+            c(Some("t.actions.githubusercontent.com"), "192.0.2.30:80"),
+            c(None, "[::ffff:192.0.2.30]:443"),
+        ] {
+            assert_eq!(facts(conn), std::slice::from_ref(&unread));
+        }
+        // Either dashboard by name anywhere.
+        assert_eq!(
+            facts(c(Some("API.clampd.dev"), "198.51.100.1:443")),
+            [dash("api.clampd.dev")]
+        );
+        assert_eq!(
+            facts(c(Some("clampd.acme.example"), "198.51.100.1:443")),
+            [dash("clampd.acme.example")]
+        );
+        // The named one by address under any name.
+        assert_eq!(
+            facts(c(None, "192.0.2.20:22")),
+            [dash("clampd.acme.example")]
+        );
+        assert_eq!(
+            facts(c(Some("other.example"), "192.0.2.20:443")),
+            [dash("clampd.acme.example")]
+        );
+        // An address it shares with a host the job resolved: refused, not
+        // an attack.
+        assert_eq!(
+            facts(c(Some("cdn.example"), "192.0.2.21:443")),
+            [(REQUEST.to_owned(), SHARED.to_owned())]
+        );
+        // The hosted one, not named, by name only.
+        assert!(facts(c(Some("cdn2.example"), "192.0.2.40:443")).is_empty());
+        // Elsewhere, nothing; without the resolver, only names count.
+        assert!(facts(c(Some("example.com"), "198.51.100.1:443")).is_empty());
+        assert!(oidc_facts(&o, None, &c(None, "192.0.2.30:443"), 443).is_empty());
     }
 
     #[tokio::test]

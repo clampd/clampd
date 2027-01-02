@@ -1,0 +1,54 @@
+# The Clampd dashboard, kept from the job's user (doc 16 N5, doc 29 §3.3).
+# The proxy compares with the dashboards `ci init` recorded, by name, and
+# the one the workflow named by address too, and supplies
+# `oidc.request = dashboard_audience` and `net.dashboard` (an address shared
+# with another host the job resolved is the ci-oidc pack's, not an attack). Root's `ci finalize` sends the receipt itself, on
+# connections the proxy never sees, so this holds after finalize too.
+
+[[detector]]
+id = "clampd.ci.dashboard_token"
+version = 1
+title = "An identity token for the Clampd dashboard's audience from the job's user"
+applies_to = { actions = ["net.oidc"] }
+fields = ["oidc.request"]
+labels = ["ci.dashboard"]
+severity = "critical"
+confidence = "high"
+refused_in_observe = true   # a token or the dashboard, once reached, cannot be taken back
+exemptable = false
+accept_always_run = true   # one call per request to the token host
+corrective = { message_key = "ci.dashboard", hint = "The dashboard's receipt is sent by ci finalize itself; no step of the job asks for its token." }
+
+  [[detector.match]]
+  regex = '^dashboard_audience$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "oidc.request" = "dashboard_audience" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "oidc.request" = "token_request" }
+
+[[detector]]
+id = "clampd.ci.dashboard_connect"
+version = 1
+title = "A connection to the Clampd dashboard from the job's user"
+applies_to = { actions = ["net.connect"] }
+fields = ["net.dashboard"]
+labels = ["ci.dashboard"]
+severity = "critical"
+confidence = "high"
+refused_in_observe = true   # a token or the dashboard, once reached, cannot be taken back
+exemptable = false
+accept_always_run = true   # one call per connection
+corrective = { message_key = "ci.dashboard", hint = "The dashboard's receipt is sent by ci finalize itself; no step of the job reaches the dashboard." }
+
+  [[detector.match]]
+  regex = '.'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "net.dashboard" = "api.clampd.dev" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "net.name" = "api.clampd.dev" }

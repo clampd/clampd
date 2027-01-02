@@ -1,0 +1,135 @@
+{
+  "about": "The dashboard URL rule (clampd_hook::ci::dashboard_url, doc 16 N5): the receipt's audience and address. The source of truth: clampd-control reads this file from the clampd checkout. accepted=false: refused; want: the normalised URL.",
+  "cases": [
+    {
+      "given": "https://api.clampd.dev",
+      "accepted": true,
+      "want": "https://api.clampd.dev"
+    },
+    {
+      "given": " HTTPS://Api.Clampd.Dev:443/ ",
+      "accepted": true,
+      "want": "https://api.clampd.dev"
+    },
+    {
+      "given": "https://d.example.com:8443/v1/",
+      "accepted": true,
+      "want": "https://d.example.com:8443/v1"
+    },
+    {
+      "given": "https://d.example.com/a-b_c.d~e",
+      "accepted": true,
+      "want": "https://d.example.com/a-b_c.d~e"
+    },
+    {
+      "given": "https://d.example.com:80/x",
+      "accepted": true,
+      "want": "https://d.example.com:80/x"
+    },
+    {
+      "given": "",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "api.clampd.dev",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "http://api.clampd.dev",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://u@d.example.com",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://d.example.com/?a=b",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://d.example.com?a=b",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://d.example.com/#x",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://d.example.com/%2e",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://d.example.com/a/../b",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://d.example.com/x/./y",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://d.example.com/a\\b",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://d.example.com/a b",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://d.example.com:0",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://d.example.com:99999",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://d.example.com:x",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://10.0.0.1",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://[::1]/",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://localhost:443/",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "http://localhost:3000",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "ftp://d.example.com",
+      "accepted": false,
+      "want": null
+    },
+    {
+      "given": "https://",
+      "accepted": false,
+      "want": null
+    }
+  ]
+}

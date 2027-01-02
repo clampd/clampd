@@ -667,6 +667,16 @@ impl AllOf {
                 }
             });
         }
+        if let Some(id) = c.value_in_list {
+            let values = lists
+                .values
+                .get(&id)
+                .ok_or_else(|| format!("value_in_list: no value list {id:?} in the bundle"))?;
+            conds.push(Cond::EqualsAny {
+                values: values.clone(),
+                case_sensitive: true,
+            });
+        }
         for (id, near) in [(c.name_in_list, false), (c.near_list, true)] {
             let Some(id) = id else { continue };
             let list = lists.names.get(&id).ok_or_else(|| {

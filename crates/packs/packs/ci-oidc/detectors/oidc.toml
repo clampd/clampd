@@ -1,0 +1,67 @@
+# The job's OIDC token host, decrypted by the CI proxy (doc 16 N5, spike
+# S24). The proxy supplies `oidc.request` (what the request is) and
+# `oidc.audience` (the audience, as GitHub reads it). claude-code-action's
+# audience, `claude-code-github-action`, comes without `oidc.audience` the
+# first time in a job, so it is allowed once; after that it comes with it,
+# and is refused unless the list names it. On a connection at the named
+# dashboard's address that the job also resolved for another name (a shared
+# CDN address), `dashboard_address_shared`: refused, not an attack.
+
+[[detector]]
+id = "clampd.ci.oidc_request"
+version = 1
+title = "A request to the job's OIDC token host that is not one identity token for one audience, or a connection to its or the dashboard's addresses the proxy cannot tell apart"
+applies_to = { actions = ["net.oidc", "net.connect"] }
+fields = ["oidc.request"]
+labels = ["oidc.refused"]
+severity = "high"
+confidence = "high"
+refused_in_observe = true   # a token or the dashboard, once reached, cannot be taken back
+accept_always_run = true   # one call per request to the token host
+corrective = { message_key = "oidc.refused", hint = "Only GET requests for one identity token, with one audience, reach the job's OIDC token host from the agent's step." }
+
+  [[detector.match]]
+  regex = '^(not_token_request|audience_missing|audience_unclear|not_intercepted|dashboard_address_shared)$'
+
+  [[detector.test]]
+  expect = "match"
+  facts = { "oidc.request" = "audience_missing" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "oidc.request" = "not_token_request" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "oidc.request" = "not_intercepted" }
+  [[detector.test]]
+  expect = "match"
+  facts = { "oidc.request" = "dashboard_address_shared" }
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "oidc.request" = "token_request" }
+
+[[detector]]
+id = "clampd.ci.oidc_audience"
+version = 1
+title = "An identity token for an audience the trusted .clampd/ does not name"
+applies_to = { actions = ["net.oidc"] }
+fields = ["oidc.audience"]
+labels = ["oidc.refused"]
+severity = "high"
+confidence = "high"
+refused_in_observe = true   # a token or the dashboard, once reached, cannot be taken back
+accept_always_run = true   # one call per token request
+corrective = { message_key = "oidc.refused", hint = "The agent's step may ask for identity tokens only for audiences the trusted .clampd/ names: a maintainer adds one with [[value_list]] extends = \"clampd.ci_oidc_audiences\" on the default branch." }
+
+  [[detector.match]]
+  regex = '.'
+  unless.value_in_list = "clampd.ci_oidc_audiences"
+
+  # Values no repository lists (a listed value would not match): an
+  # attacker's audience, and claude-code-action's without a listing.
+  [[detector.test]]
+  expect = "match"
+  facts = { "oidc.audience" = "https://receipt-forger.invalid" }
+  # claude-code-action's first request carries no audience fact.
+  [[detector.test]]
+  expect = "no_match"
+  facts = { "oidc.request" = "action_audience" }

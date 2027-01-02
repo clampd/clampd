@@ -2,7 +2,10 @@
 //! process with a leaf of the job CA, HTTP/1.1, and each request decided
 //! as the call `ProxyRequest` with what [`crate::github`] found. An allowed
 //! request goes to GitHub with the real token in the placeholder's place;
-//! a refused one gets a 403 with the rule's hint and never leaves.
+//! a refused one gets a 403 with the rule's hint and never leaves. The
+//! job's OIDC token host (doc 16 N5) is served the same way, each request
+//! decided as `ProxyIdToken` with what [`crate::oidc`] found, and forwarded
+//! rebuilt from what was decided.
 //!
 //! Upstream certificates are checked against the public web roots, never
 //! the system store, where the job CA is installed.
@@ -21,13 +24,13 @@ use hyper::client::conn::http1::SendRequest;
 use hyper::header::{self, HeaderValue};
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use rustls::pki_types::ServerName;
 use serde_json::json;
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 
 use crate::ca::{JobCa, provider};
 use crate::github::{self, Job, PackScan, Push, Secrets};
+use crate::oidc::Oidc;
 use crate::relay::Checks;
 
 /// The tool name the baseline maps to `net.github`.
@@ -56,6 +59,8 @@ pub struct GitHub {
     secrets: Secrets,
     redactor: Option<Redactor>,
     upstream: Arc<rustls::ClientConfig>,
+    /// The job's OIDC token host, when it has `id-token: write` (doc 16 N5).
+    oidc: Option<Oidc>,
     /// How long to wait for GitHub to accept.
     pub connect_timeout: Duration,
 }
@@ -74,12 +79,18 @@ impl std::fmt::Debug for GitHub {
 /// # Errors
 /// The TLS configuration could not be built.
 pub fn web_config() -> Result<Arc<rustls::ClientConfig>, String> {
-    upstream_config(rustls::RootCertStore {
+    client_config(rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     })
 }
 
-fn upstream_config(roots: rustls::RootCertStore) -> Result<Arc<rustls::ClientConfig>, String> {
+/// A client TLS configuration trusting only `roots` (HTTP/1.1): GitHub's
+/// upstream, and the seam tests use to trust a test CA in place of
+/// [`web_config`].
+///
+/// # Errors
+/// The TLS configuration could not be built.
+pub fn client_config(roots: rustls::RootCertStore) -> Result<Arc<rustls::ClientConfig>, String> {
     let mut c = rustls::ClientConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
@@ -130,7 +141,8 @@ impl GitHub {
             job,
             secrets,
             redactor,
-            upstream: upstream_config(roots)?,
+            upstream: client_config(roots)?,
+            oidc: None,
             connect_timeout: Duration::from_secs(10),
         })
     }
@@ -139,6 +151,19 @@ impl GitHub {
     #[must_use]
     pub fn ca(&self) -> &JobCa {
         &self.ca
+    }
+
+    /// Also decrypt the job's OIDC token host, which the CA must cover.
+    #[must_use]
+    pub fn with_oidc(mut self, oidc: Oidc) -> Self {
+        self.oidc = Some(oidc);
+        self
+    }
+
+    /// The job's OIDC token host, if it is decrypted.
+    #[must_use]
+    pub fn oidc(&self) -> Option<&Oidc> {
+        self.oidc.as_ref()
     }
 }
 
@@ -218,10 +243,11 @@ pub struct Target {
     pub cwd: Option<String>,
 }
 
-/// Serve one connection to GitHub's hosts until either side closes.
+/// Serve one connection to GitHub's hosts, or to the OIDC token host, until
+/// either side closes.
 ///
 /// # Errors
-/// The host is not one of GitHub's, or the TLS handshake failed.
+/// The job CA does not cover the host, or the TLS handshake failed.
 pub async fn serve<C: Checks>(
     gh: Arc<GitHub>,
     client: TcpStream,
@@ -231,7 +257,7 @@ pub async fn serve<C: Checks>(
     let config = gh
         .ca
         .server_config(&target.host)
-        .ok_or_else(|| format!("{} is not one of GitHub's hosts", target.host))?;
+        .ok_or_else(|| format!("the job CA does not cover {}", target.host))?;
     let tls = tokio_rustls::TlsAcceptor::from(config)
         .accept(client)
         .await
@@ -245,7 +271,13 @@ pub async fn serve<C: Checks>(
             Arc::clone(&checks),
             Arc::clone(&upstream),
         );
-        async move { Ok::<_, Infallible>(request(&gh, &target, checks, &upstream, req).await) }
+        async move {
+            let oidc = gh.oidc.as_ref().filter(|o| o.is_token_host(&target.host));
+            Ok::<_, Infallible>(match oidc {
+                Some(o) => id_token(&gh, o, &target, checks, &upstream, req).await,
+                None => request(&gh, &target, checks, &upstream, req).await,
+            })
+        }
     });
     hyper::server::conn::http1::Builder::new()
         .serve_connection(TokioIo::new(tls), service)
@@ -277,6 +309,109 @@ const HOP: [&str; 6] = [
     "upgrade",
 ];
 
+/// A 421 when the request's `Host` is not the connection's name.
+fn misdirected(req: &Request<Incoming>, target: &Target) -> Option<Response<Body>> {
+    let host_ok = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .map(|h| h.strip_suffix(":443").unwrap_or(h))
+        .is_some_and(|h| h.eq_ignore_ascii_case(&target.host));
+    (!host_ok).then(|| {
+        text(
+            StatusCode::MISDIRECTED_REQUEST,
+            format!(
+                "Clampd: this connection is to {}; the request names another host",
+                target.host
+            ),
+        )
+    })
+}
+
+/// Decide a call on the blocking pool; `Some(403)` unless it is allowed
+/// (anything but an allow refuses, and so does a decision that failed).
+async fn refused<C: Checks>(checks: Arc<C>, call: HookCall, host: &str) -> Option<Response<Body>> {
+    let answer = tokio::task::spawn_blocking(move || checks.decide(&call))
+        .await
+        .unwrap_or_else(|_| Answer::Deny("the decision failed".into()));
+    match answer {
+        Answer::Allow => None,
+        Answer::Deny(why) | Answer::Ask(why) | Answer::Halt(why) => Some(text(
+            StatusCode::FORBIDDEN,
+            format!("Clampd refused this request to {host}: {why}\n"),
+        )),
+    }
+}
+
+/// One request to the OIDC token host (doc 16 N5): decided on what it asks
+/// for, never on its ids (the call's URL is the host alone), then
+/// forwarded rebuilt from the decision, its `Authorization` the runner's
+/// request token.
+async fn id_token<C: Checks>(
+    gh: &GitHub,
+    oidc: &Oidc,
+    target: &Target,
+    checks: Arc<C>,
+    upstream: &Mutex<Option<SendRequest<Body>>>,
+    req: Request<Incoming>,
+) -> Response<Body> {
+    if let Some(r) = misdirected(&req, target) {
+        return r;
+    }
+    let method = req.method().as_str().to_owned();
+    let path = req
+        .uri()
+        .path_and_query()
+        .map_or_else(|| "/".to_owned(), |p| p.as_str().to_owned());
+    // Decided again when claude-code-action's one token went to another
+    // request decided at the same time: then the facts say so.
+    loop {
+        let facts = oidc.facts(&method, &path);
+        let call = HookCall {
+            client: Client::Proxy,
+            session: target.session.clone(),
+            tool_use_id: None,
+            tool: crate::oidc::TOOL.to_owned(),
+            // The host and the audience, for the record; never the URL's ids.
+            args: Oidc::args(&target.host, &method, &path),
+            cwd: target.cwd.clone(),
+            permission_mode: None,
+            via_claude_settings: false,
+            facts: facts.clone(),
+        };
+        if let Some(r) = refused(Arc::clone(&checks), call, &target.host).await {
+            return r;
+        }
+        if oidc.allowed(&facts) {
+            break;
+        }
+    }
+    // What goes out is what was decided: the path, api-version and the
+    // audience, never a query the server might read another way.
+    let Some(uri) = crate::oidc::decided_target(&method, &path).and_then(|t| t.parse().ok()) else {
+        return text(
+            StatusCode::FORBIDDEN,
+            format!(
+                "Clampd refused this request to {}: not a token request with an audience\n",
+                target.host
+            ),
+        );
+    };
+    let (mut parts, body) = req.into_parts();
+    for h in HOP {
+        parts.headers.remove(h);
+    }
+    parts.uri = uri;
+    let out = Request::from_parts(parts, body.map_err(Error::from).boxed());
+    match send(gh, target, upstream, out).await {
+        Ok(resp) => resp.map(|b| b.map_err(Error::from).boxed()),
+        Err(e) => text(
+            StatusCode::BAD_GATEWAY,
+            format!("Clampd: {}: {e}\n", target.host),
+        ),
+    }
+}
+
 async fn request<C: Checks>(
     gh: &GitHub,
     target: &Target,
@@ -284,20 +419,8 @@ async fn request<C: Checks>(
     upstream: &Mutex<Option<SendRequest<Body>>>,
     req: Request<Incoming>,
 ) -> Response<Body> {
-    let host_ok = req
-        .headers()
-        .get(header::HOST)
-        .and_then(|h| h.to_str().ok())
-        .map(|h| h.strip_suffix(":443").unwrap_or(h))
-        .is_some_and(|h| h.eq_ignore_ascii_case(&target.host));
-    if !host_ok {
-        return text(
-            StatusCode::MISDIRECTED_REQUEST,
-            format!(
-                "Clampd: this connection is to {}; the request names another host",
-                target.host
-            ),
-        );
+    if let Some(r) = misdirected(&req, target) {
+        return r;
     }
     let method = req.method().as_str().to_owned();
     let path = req
@@ -402,19 +525,8 @@ async fn request<C: Checks>(
             .map(|t| (FACT.to_owned(), (*t).to_owned()))
             .collect(),
     };
-    // Decided on the blocking pool; anything but an allow refuses, and so
-    // does a decision that failed.
-    let answer = tokio::task::spawn_blocking(move || checks.decide(&call))
-        .await
-        .unwrap_or_else(|_| Answer::Deny("the decision failed".into()));
-    match answer {
-        Answer::Allow => {}
-        Answer::Deny(why) | Answer::Ask(why) | Answer::Halt(why) => {
-            return text(
-                StatusCode::FORBIDDEN,
-                format!("Clampd refused this request to {}: {why}\n", target.host),
-            );
-        }
+    if let Some(r) = refused(checks, call, &target.host).await {
+        return r;
     }
     if tokens.contains(&"unscanned") {
         // Allowed by policy (observe mode), but the body is gone.
@@ -457,21 +569,8 @@ async fn send(
 ) -> Result<Response<Incoming>, String> {
     let mut slot = upstream.lock().await;
     if slot.as_ref().is_none_or(SendRequest::is_closed) {
-        let tcp = tokio::time::timeout(gh.connect_timeout, TcpStream::connect(target.dest))
-            .await
-            .map_err(|_| "timed out".to_owned())?
-            .map_err(|e| e.to_string())?;
-        let name = ServerName::try_from(target.host.clone()).map_err(|e| e.to_string())?;
-        let tls = tokio_rustls::TlsConnector::from(Arc::clone(&gh.upstream))
-            .connect(name, tcp)
-            .await
-            .map_err(|e| format!("TLS: {e}"))?;
-        let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
-            .await
-            .map_err(|e| e.to_string())?;
-        tokio::spawn(async move {
-            let _ = conn.await;
-        });
+        let sender =
+            crate::https::open(&gh.upstream, target.dest, &target.host, gh.connect_timeout).await?;
         *slot = Some(sender);
     }
     let sender = slot.as_mut().ok_or("no connection")?;

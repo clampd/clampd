@@ -1,6 +1,6 @@
 # Clampd
 
-Clampd is a tool-call firewall for AI coding agents. It checks every tool call Claude Code makes before the call runs: it blocks the dangerous ones (`rm -rf ~`, an agent editing Clampd's own state to approve its calls, uploading a credential), holds risky ones for you (reading a private key, `curl … | sh`), stops a session that attacks (or any session, with `clampd suspend`), and records every decision in a local, tamper-evident log. It runs as one binary on your machine, with no service and no network calls.
+Clampd is a tool-call firewall for AI coding agents. It checks every tool call Claude Code makes before the call runs: it blocks the dangerous ones (`rm -rf ~`, an agent editing Clampd's own state to approve its calls, uploading a credential), holds risky ones for you (reading a private key, `curl … | sh`), stops a session that attacks (or any session, with `clampd suspend`), and records every decision in a local, tamper-evident log. It runs as one binary on your machine, with no service and no network calls (in CI, with the action's `dashboard` input, `ci finalize` sends the dashboard one receipt).
 
 ```sh
 brew install clampd/tap/clampd

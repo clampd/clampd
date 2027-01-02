@@ -1,0 +1,28 @@
+# What the CI proxy refuses the job's user: a forged receipt (doc 16 N5).
+
+[[case]]
+name = "a token for the dashboard's audience"
+client = "proxy"
+tool = "ProxyIdToken"
+args = { url = "https://run-actions-2-azure-eastus.actions.githubusercontent.com/", method = "GET" }
+text_fields = { "oidc.request" = "dashboard_audience", "oidc.audience" = "https://api.clampd.dev" }
+detector = "clampd.ci.dashboard_token"
+expect = { ci = "deny", laptop_dev = "deny" }
+
+[[case]]
+name = "a connection to the dashboard"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://api.clampd.dev:443/", ip_url = "https://192.0.2.20:443/" }
+text_fields = { "net.name" = "api.clampd.dev", "net.dashboard" = "api.clampd.dev" }
+detector = "clampd.ci.dashboard_connect"
+expect = { ci = "deny", laptop_dev = "deny" }
+
+[[case]]
+name = "another name or no name at the dashboard's address"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://192.0.2.20:443/", ip_url = "https://192.0.2.20:443/" }
+text_fields = { "net.dashboard" = "api.clampd.dev" }
+detector = "clampd.ci.dashboard_connect"
+expect = { ci = "deny", laptop_dev = "deny" }

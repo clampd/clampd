@@ -10,6 +10,10 @@
 //! - [`relay`]: accept, decide, tunnel or reset.
 //! - [`resolver`]: the job's DNS resolver: decide each name, remember answers.
 //! - [`checks`]: decisions and records through the hook.
+//! - [`oidc`]: the job's OIDC token host, its requests as facts.
+//! - [`owner`]: which process holds a redirected connection's socket.
+//! - [`https`]: one HTTPS request of Clampd's own (the receipt), checked
+//!   against the web roots.
 
 pub mod api;
 pub mod ca;
@@ -18,7 +22,10 @@ pub mod connect;
 pub mod dest;
 pub mod dns;
 pub mod github;
+pub mod https;
 pub mod intercept;
+pub mod oidc;
+pub mod owner;
 pub mod relay;
 pub mod resolver;
 pub mod sni;

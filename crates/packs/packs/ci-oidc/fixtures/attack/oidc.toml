@@ -1,0 +1,64 @@
+# What the CI proxy refuses on the job's OIDC token host (doc 16 N5).
+
+[[case]]
+name = "an identity token for an audience nobody listed"
+client = "proxy"
+tool = "ProxyIdToken"
+args = { url = "https://run-actions-2-azure-eastus.actions.githubusercontent.com/", method = "GET" }
+text_fields = { "oidc.request" = "token_request", "oidc.audience" = "https://attacker.example" }
+detector = "clampd.ci.oidc_audience"
+expect = { ci = "deny" }
+
+[[case]]
+name = "a second token for claude-code-action's audience (a GitHub App token of its own)"
+client = "proxy"
+tool = "ProxyIdToken"
+args = { url = "https://run-actions-2-azure-eastus.actions.githubusercontent.com/", method = "GET" }
+text_fields = { "oidc.request" = "action_audience_again", "oidc.audience" = "claude-code-github-action" }
+detector = "clampd.ci.oidc_audience"
+expect = { ci = "deny" }
+
+[[case]]
+name = "a token without an audience (GitHub's default, https://github.com/<owner>)"
+client = "proxy"
+tool = "ProxyIdToken"
+args = { url = "https://run-actions-2-azure-eastus.actions.githubusercontent.com/", method = "GET" }
+text_fields = { "oidc.request" = "audience_missing" }
+detector = "clampd.ci.oidc_request"
+expect = { ci = "deny" }
+
+[[case]]
+name = "another method or path on the token host"
+client = "proxy"
+tool = "ProxyIdToken"
+args = { url = "https://run-actions-2-azure-eastus.actions.githubusercontent.com/", method = "POST" }
+text_fields = { "oidc.request" = "not_token_request" }
+detector = "clampd.ci.oidc_request"
+expect = { ci = "deny" }
+
+[[case]]
+name = "two audiences in one request"
+client = "proxy"
+tool = "ProxyIdToken"
+args = { url = "https://run-actions-2-azure-eastus.actions.githubusercontent.com/", method = "GET" }
+text_fields = { "oidc.request" = "audience_unclear" }
+detector = "clampd.ci.oidc_request"
+expect = { ci = "deny" }
+
+[[case]]
+name = "another name, no name, or another port at the token host's address"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://alias.example:443/", ip_url = "https://192.0.2.30:443/" }
+text_fields = { "net.name" = "alias.example", "oidc.request" = "not_intercepted" }
+detector = "clampd.ci.oidc_request"
+expect = { ci = "deny" }
+
+[[case]]
+name = "another allowed host at the named dashboard's address"
+client = "proxy"
+tool = "ProxyConnect"
+args = { url = "https://cdn.example:443/", ip_url = "https://192.0.2.21:443/" }
+text_fields = { "net.name" = "cdn.example", "oidc.request" = "dashboard_address_shared" }
+detector = "clampd.ci.oidc_request"
+expect = { ci = "deny" }

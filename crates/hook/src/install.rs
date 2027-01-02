@@ -362,6 +362,12 @@ pub const CLAUDE_EVENTS: [(&str, bool); 3] = [
     ("UserPromptSubmit", false),
 ];
 
+/// The events `ci init` installs besides [`CLAUDE_EVENTS`] (never a
+/// laptop's): a session's start decides nothing, and in CI records that the
+/// agent started (doc 16 N5), before any project hook or MCP server runs.
+/// Not part of [`intact`]: a settings file without it is as installed.
+pub const CI_EVENTS: [(&str, bool); 1] = [("SessionStart", false)];
+
 fn entry(command: &str, fail_closed: bool) -> Value {
     let mut e = json!({
         "type": "command",
@@ -375,9 +381,10 @@ fn entry(command: &str, fail_closed: bool) -> Value {
     e
 }
 
-/// A settings group for an event: prompt events take no matcher.
+/// A settings group for an event: prompt and session events take no
+/// matcher.
 fn group(event: &str, command: &str, fail_closed: bool) -> Value {
-    if event == "UserPromptSubmit" {
+    if event == "UserPromptSubmit" || event == "SessionStart" {
         json!({ "hooks": [entry(command, fail_closed)] })
     } else {
         json!({ "matcher": "*", "hooks": [entry(command, fail_closed)] })
@@ -421,13 +428,26 @@ fn render(m: &Map<String, Value>) -> String {
 /// # Errors
 /// The text cannot be read as settings, or `hooks` has an unexpected shape.
 pub fn merge(text: &str, command: &str) -> Result<String, String> {
+    merge_events(text, command, &CLAUDE_EVENTS)
+}
+
+/// [`merge`] with the [`CI_EVENTS`] too: the settings `ci init` writes.
+///
+/// # Errors
+/// As [`merge`].
+pub fn merge_ci(text: &str, command: &str) -> Result<String, String> {
+    let events: Vec<(&str, bool)> = CLAUDE_EVENTS.iter().chain(&CI_EVENTS).copied().collect();
+    merge_events(text, command, &events)
+}
+
+fn merge_events(text: &str, command: &str, events: &[(&str, bool)]) -> Result<String, String> {
     let mut m = load_strict(text)?;
     let hooks = m.entry("hooks").or_insert_with(|| json!({}));
     let Value::Object(hooks) = hooks else {
         return Err("`hooks` is not an object; fix the settings file first".into());
     };
     let mut changed = false;
-    for (event, fail_closed) in CLAUDE_EVENTS {
+    for &(event, fail_closed) in events {
         let list = hooks.entry(event).or_insert_with(|| json!([]));
         let Value::Array(groups) = list else {
             return Err(format!(
@@ -479,14 +499,14 @@ pub fn remove(text: &str, command: &str) -> Result<String, String> {
         return Ok(text.to_owned());
     };
     let mut changed = false;
-    for (event, _) in CLAUDE_EVENTS {
-        let Some(Value::Array(groups)) = hooks.get_mut(event) else {
+    for (event, _) in CLAUDE_EVENTS.iter().chain(&CI_EVENTS) {
+        let Some(Value::Array(groups)) = hooks.get_mut(*event) else {
             continue;
         };
         if strip(groups, command) {
             changed = true;
             if groups.is_empty() {
-                hooks.remove(event);
+                hooks.remove(*event);
             }
         }
     }
@@ -854,6 +874,20 @@ mod tests {
         assert_eq!(v(&remove(&unmarked, CMD).unwrap()), v(other));
         // Nothing of ours: unchanged bytes.
         assert_eq!(remove(other, CMD).unwrap(), other);
+    }
+
+    /// A laptop's settings have no `SessionStart` entry: a 0.3.21 install
+    /// is still as installed. `ci init`'s have it, and are intact too.
+    #[test]
+    fn session_start_is_cis_only() {
+        let laptop = merge("", CMD).unwrap();
+        assert!(v(&laptop)["hooks"].get("SessionStart").is_none());
+        assert!(installed(&laptop, CMD) && intact(&laptop, CMD));
+        let ci = merge_ci("", CMD).unwrap();
+        assert!(v(&ci)["hooks"]["SessionStart"][0].get("matcher").is_none());
+        assert!(intact(&ci, CMD));
+        assert_eq!(merge_ci(&ci, CMD).unwrap(), ci);
+        assert_eq!(v(&remove(&ci, CMD).unwrap()), json!({}));
     }
 
     /// OI-124: a client that rewrites its settings drops the marker; the
